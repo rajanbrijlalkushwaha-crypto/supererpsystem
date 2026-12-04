@@ -47,6 +47,8 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
    everyone sees the "updating" page and the screens get a short answer, instead of a broken or closed site.
    /__alive always answers — the update script uses it to check the ERP has started. */
 const UPDATING_FLAG = path.join(__dirname, '.updating');
+// the ERP starting = the update is done: a flag left behind (update window closed half way) never keeps it on the updating page
+try { require('fs').unlinkSync(UPDATING_FLAG); } catch { /* not there */ }
 app.get('/__alive', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('text').send('ok'); });
 app.use((req, res, next) => {
   if (!require('fs').existsSync(UPDATING_FLAG)) return next();

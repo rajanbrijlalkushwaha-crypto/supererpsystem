@@ -22,8 +22,9 @@ rem  run from a copy in TEMP: the update replaces this file, and Windows misread
 if /i not "%~1"=="/run" (copy /y "%~f0" "%TEMP%\epsilon-erp-update.cmd" >nul & call "%TEMP%\epsilon-erp-update.cmd" /run "%~dp0." & exit /b)
 cd /d "%~2"
 set "ERPDIR=%~2"
-rem  while this runs, the ERP shows everyone the "updating" page (removed again at the end, also when it fails)
-> "%ERPDIR%\.updating" echo updating
+rem  the ERP keeps working while the update downloads and builds (the new screens are built in build-new);
+rem  only the restart at the end stops it for a few seconds. No "updating" page.
+if exist "%ERPDIR%\.updating" del /f /q "%ERPDIR%\.updating" >nul 2>nul
 
 rem  Run this on the SERVER. It takes the latest code from GitHub, builds it and restarts the ERP.
 rem  Your data is safe: the Database folder, .env and .secrets are never in GitHub and are never touched.
@@ -49,6 +50,11 @@ git remote get-url origin >nul 2>nul || git remote add origin %REPO%
 git remote set-url origin %REPO%
 
 echo [1/4] Downloading the latest code...
+rem  the version of the last update that finished - to skip the steps nothing changed for
+rem  (no record, or the last update failed half way: everything is done again)
+set OLDHEAD=
+if exist "%ERPDIR%\.update-done" set /p OLDHEAD=<"%ERPDIR%\.update-done"
+if exist "%ERPDIR%\.update-done" del /f /q "%ERPDIR%\.update-done" >nul 2>nul
 git fetch origin %BRANCH%
 if errorlevel 1 goto fail
 git reset --hard origin/%BRANCH%
@@ -56,16 +62,48 @@ if errorlevel 1 goto fail
 git branch -M %BRANCH% >nul 2>nul
 git branch --set-upstream-to=origin/%BRANCH% >nul 2>nul
 
-echo.
-echo [2/4] Installing new packages (if any)...
-call npm install --no-audit --no-fund
-if errorlevel 1 goto fail
-pushd frontend
-call npm install --no-audit --no-fund
-if errorlevel 1 (popd & goto fail)
+rem  what changed: server packages, screen packages, screens
+set NEED_PKG=1
+set NEED_FPKG=1
+set NEED_BUILD=1
+if defined OLDHEAD (
+  git diff --quiet %OLDHEAD% HEAD -- package.json package-lock.json && if exist node_modules set NEED_PKG=
+  git diff --quiet %OLDHEAD% HEAD -- frontend/package.json frontend/package-lock.json && if exist frontend\node_modules set NEED_FPKG=
+  git diff --quiet %OLDHEAD% HEAD -- frontend && if exist frontend\build\index.html set NEED_BUILD=
+)
+if defined NEED_FPKG set NEED_BUILD=1
 
 echo.
-echo [3/4] Building the screens (takes a few minutes - everyone sees the "updating" page meanwhile)...
+echo [2/4] Installing new packages (if any)...
+set STOPPED=
+if defined NEED_PKG (
+  call npm install --no-audit --no-fund
+  if errorlevel 1 (
+    rem  the running ERP keeps some package files locked - stop it and try again (it is started again at the end)
+    echo       retrying with the ERP stopped...
+    call :stoperp
+    call npm install --no-audit --no-fund
+    if errorlevel 1 goto fail
+  )
+) else echo       server packages: no change - skipped
+pushd frontend
+if defined NEED_FPKG (
+  call npm install --no-audit --no-fund
+  if errorlevel 1 (
+    echo       retrying...
+    call npm install --no-audit --no-fund
+    if errorlevel 1 (popd & goto fail)
+  )
+) else echo       screen packages: no change - skipped
+
+if not defined NEED_BUILD (
+  echo.
+  echo [3/4] Screens: no change - build skipped
+  popd
+  goto restart
+)
+echo.
+echo [3/4] Building the screens (takes a few minutes - the ERP keeps working meanwhile)...
 set DISABLE_ESLINT_PLUGIN=true
 set CI=false
 set GENERATE_SOURCEMAP=false
@@ -93,26 +131,18 @@ if exist build-old rmdir /s /q build-old
 if not exist build\index.html (echo The new screens could not be put in place. & popd & goto fail)
 popd
 
+:restart
 echo.
-echo [4/4] Restarting the ERP with PM2 (stop, then start - no extra window)...
+echo [4/4] Restarting the ERP...
 if not defined ERPDIR set "ERPDIR=%CD%"
+rem  pm2-start.cmd fixes what stops the ERP from starting (ports, packages, database module, PM2) and waits
+rem  until it answers - with the ERP in its own window as the last way
 call "%ERPDIR%\pm2-start.cmd" quiet
 if errorlevel 1 goto failstart
-rem  safety net: if the ERP does not answer after the PM2 start, show why and start it the old way (own window)
-powershell -NoProfile -Command "for ($i=0; $i -lt 6; $i++) { try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 http://localhost:%PORT%/__alive; exit 0 } catch { Start-Sleep -Seconds 5 } }; exit 1"
-if errorlevel 1 (
-  color 0E
-  echo.
-  echo The ERP did not start with PM2. Its last messages:
-  call pm2 logs epsilon-erp --lines 30 --nostream
-  call pm2 delete epsilon-erp >nul 2>nul
-  echo.
-  echo Starting the ERP in its own window instead - keep the "Epsilon ERP" window open.
-  start "Epsilon ERP" cmd /k "cd /d "%ERPDIR%" && node server.js"
-)
 title Epsilon ERP - Update from GitHub
-rem  the new ERP is up: everyone gets the ERP again (the open "updating" pages open it by themselves)
 del /f /q "%ERPDIR%\.updating" >nul 2>nul
+rem  this version is fully installed and built - the next update skips what did not change since
+git rev-parse HEAD > "%ERPDIR%\.update-done" 2>nul
 
 echo.
 echo ============================================
@@ -136,11 +166,34 @@ exit /b 1
 
 :fail
 del /f /q "%ERPDIR%\.updating" >nul 2>nul
+rem  the update could not finish - make sure the ERP runs anyway
+call :alive
+if errorlevel 1 (
+  echo.
+  echo The update could not finish - starting the ERP again...
+  call "%ERPDIR%\pm2-start.cmd" quiet
+)
 color 0C
 echo.
 echo ============================================
-echo   UPDATE FAILED - the ERP that was running is NOT stopped.
+echo   UPDATE FAILED - the ERP keeps running.
 echo   Read the error above, fix it, and run this again.
 echo ============================================
 pause
 exit /b 1
+
+rem  does the ERP answer?  errorlevel 0 = yes
+:alive
+powershell -NoProfile -Command "try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:%PORT%/__alive; exit 0 } catch { exit 1 }"
+exit /b %errorlevel%
+
+rem  stops the running ERP (so its package files are not locked); the end of the update starts it again
+:stoperp
+set STOPPED=1
+set PM2_HOME=C:\ProgramData\pm2
+call pm2 stop epsilon-erp >nul 2>nul
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr /R /C:":%PORT% .*LISTENING"') do (
+  tasklist /FI "PID eq %%p" /NH | find /I "node.exe" >nul && taskkill /F /PID %%p >nul 2>nul
+)
+timeout /t 2 /nobreak >nul
+exit /b 0

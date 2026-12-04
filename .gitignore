@@ -31,3 +31,4 @@ Database/**
 build-new/
 build-old/
 .updating
+.update-done
