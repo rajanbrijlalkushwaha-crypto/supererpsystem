@@ -3,7 +3,8 @@
  * the e-way bill / transport details and the bill it relates to. */
 import axios from 'axios';
 import { ewayOfDc, withEwayPage } from './BetaEwayPrint';
-import { previewFrame, previewPdf, withTeal, prodText, signHtml, finalPdf, partyMeta } from './printKit';
+import { addonOwner, askAddons } from './addonLink';
+import { previewFrame, previewPdf, withTeal, prodText, signHtml, finalPdf, partyMeta, jurLine } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const AMT = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -44,10 +45,10 @@ export async function printMerged(pages, pdfs = []) {   // pdfs: ready PDFs (bas
   // pages: laid-out pages from collect: true — { page, meta } (each document keeps its own signatures)
   const docs = pages.map(p => (typeof p === 'string' ? { page: p, meta: {} } : p));
   const signs = docs.map(x => x.meta?.sign && { ...x.meta.sign, label: ((String(x.page).match(/<title>([^<]*)<\/title>/) || [])[1] || '').replace(/&amp;/g, '&') }).filter(Boolean);
-  const build = async () => {
-    const htmls = await Promise.all(docs.map(x => signHtml(withTeal(x.page), x.meta?.sign)));
+  const build = async (o = {}) => {   // o.noSign: the same PDF without any signature
+    const htmls = await Promise.all(docs.map(x => signHtml(withTeal(x.page), o.noSign ? null : x.meta?.sign)));
     const r = await axios.post('/api/print-merge', { htmls, ...(pdfs.length ? { pdfs } : {}) }, { responseType: 'blob' });
-    return finalPdf(r.data, signs[0]);
+    return o.noSign ? r.data : finalPdf(r.data, signs[0]);
   };
   const title = [...docs.map(x => ((String(x.page).match(/<title>([^<]*)<\/title>/) || [])[1] || '').replace(/&amp;/g, '&')), ...(pdfs.length ? ['Portal E-Way Bill'] : [])].filter(Boolean).join(' + ') || 'Documents';
   previewPdf(await build(), title, undefined, { html: docs.map(x => x.page).join(''), mail: docs[0]?.meta?.mail, sign: signs[0], signs, rebuild: build });
@@ -108,11 +109,37 @@ export function fitPage(doc, pageMm = 281) {
 /* withValue (chosen at print time): true → rate, taxable, GST and amount; false → quantities only */
 /* ewayBlock: true → the e-way bill (when there is one) is printed as a separate page after the DC;
    false → no e-way page (e.g. printed with the portal's e-way bill, or the bill + DC PDF already has it) */
-export async function printDC({ dc, company, user, withValue: wv, collect, ewayBlock = true, ewayFrom = null }) {
+export async function printDC({ dc, company, user, withValue: wv, collect, ewayBlock = true, ewayFrom = null, addons: aoGiven }) {
   const co = company || {};
+  const showAo = await askAddons((dc.addons || []).filter(a => n(a.qty) > 0).length, 'delivery challan', { given: aoGiven, collect });
+  if (showAo === null) return undefined;   // cancelled
   const logo = await logoOf(co);
   const items = (dc.items || []).filter(it => n(it.qty) > 0);
-  const addons = (dc.addons || []).filter(a => n(a.qty) > 0);
+  let addons = showAo ? (dc.addons || []).filter(a => n(a.qty) > 0) : [];
+  // an older DC does not keep which product an add-on goes with — take it from the order
+  if (addons.some(a => a.forItemIdx == null) && dc.linkedSalesOrderId && co.companyId) {
+    try {
+      const o = (await axios.get(`/api/sales-orders/${dc.linkedSalesOrderId}`, { params: { companyId: co.companyId } })).data || {};
+      addons = addons.map(a => {
+        if (a.forItemIdx != null) return a;
+        const oa = a.addonIdx != null ? (o.addons || [])[Number(a.addonIdx)] : (o.addons || []).find(x => x && String(x.description || '').toLowerCase().trim() === String(a.description || '').toLowerCase().trim());
+        const fi = oa ? addonOwner(oa, o.items || []) : -1;
+        return fi >= 0 ? { ...a, forItemIdx: fi } : a;
+      });
+    } catch { /* printed with the add-ons after the products */ }
+  }
+  /* rows in print order: each product line, its add-ons right under it (after its last line), then the rest of the add-ons */
+  const ownerOf = a => (a.forItemIdx != null && a.forItemIdx !== '' && items.some(it => it.itemIdx != null && Number(it.itemIdx) === Number(a.forItemIdx)) ? Number(a.forItemIdx) : null);
+  const seq = [];
+  let sl = 0;
+  items.forEach((it, k) => {
+    sl += 1; seq.push({ it, k, no: sl });
+    const nx = items[k + 1];
+    if (it.itemIdx == null || (nx && nx.itemIdx != null && Number(nx.itemIdx) === Number(it.itemIdx))) return;
+    addons.filter(a => ownerOf(a) === Number(it.itemIdx)).forEach((a, j) => seq.push({ a, no: `${sl}.${j + 1}`, sub: true }));
+  });
+  addons.filter(a => ownerOf(a) == null).forEach(a => { sl += 1; seq.push({ a, no: sl, sub: false }); });
+  const aoName = x => `${x.sub ? '↳ ' : ''}<b>${esc(x.a.description)}</b> <span class="ao">(Add-on${x.sub ? '' : ' · with the order'})</span>${x.a.remarks ? `<div class="ao">${esc(x.a.remarks)}</div>` : ''}`;
   const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const billAddr = tidy([dc.billingAddress, dc.billingCity, [dc.billingState, dc.billingPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const shipAddr = tidy([dc.shippingAddress, dc.shippingCity, [dc.shippingState, dc.shippingPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
@@ -140,6 +167,7 @@ export async function printDC({ dc, company, user, withValue: wv, collect, ewayB
 * { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 body { font-family:Arial, Helvetica, sans-serif; font-size:8.6pt; color:#000; background:#fff; line-height:1.35; }
 table { width:100%; border-collapse:collapse; font-size:inherit; }
+.doc { padding:0 1px 1px; }   /* keeps the outer border lines (half outside the table) inside the page */
 .doc > table { margin-top:-1px; } .doc > table:first-child { margin-top:0; }
 .doc > table > tbody > tr > td, .doc > table > thead > tr > th { border:1px solid #000; padding:4px 6px; vertical-align:top; }
 .c { text-align:center; } .r { text-align:right; white-space:nowrap; }
@@ -175,6 +203,7 @@ tr:has(.esig-n) .rcv { padding-bottom:calc(11pt + 9pt + 4px); }   /* in line wit
 .foot { text-align:center; padding:4px 0 0; font-size:8.4pt; color:#000; font-weight:bold; }
 .pby { display:flex; justify-content:space-between; font-size:7.6pt; color:#000; font-weight:bold; margin-top:3px; }
 .inc { font-style:italic; color:#333; } .ao { font-size:7.6pt; color:#444; font-weight:normal; }
+tr.sub td:nth-child(2) { padding-left:18px; } tr.sub td { font-size:8.2pt; }
 @media print { @page { margin:8mm; size:A4 portrait; } tr { break-inside:avoid; } }
 </style></head><body data-sign-room="1">
 <div class="doc">
@@ -212,11 +241,16 @@ ${withValue ? `<table>
   <colgroup><col style="width:24px"><col><col style="width:58px"><col style="width:44px"><col style="width:34px"><col style="width:72px"><col style="width:78px"><col style="width:36px">${intra ? '<col style="width:62px"><col style="width:62px">' : '<col style="width:70px">'}<col style="width:82px"></colgroup>
   <thead><tr class="hd"><th>Sl</th><th>Description of Goods</th><th>HSN/SAC</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Taxable</th><th>GST</th>${intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>'}<th>Amount (₹)</th></tr></thead>
   <tbody>
-    ${lines.map(({ it, t, g }, i) => `<tr class="it"><td class="c">${i + 1}</td><td><b>${esc(it.description || it.itemName || '')}</b></td><td class="c">${esc(String(it.hsnCode || '').trim())}</td>
+    ${seq.map(x => {
+      if (x.a) {
+        return `<tr class="it${x.sub ? ' sub' : ''}"><td class="c">${x.no}</td><td>${aoName(x)}</td><td></td>
+      <td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Included</td></tr>`;
+      }
+      const { it, t, g } = lines[x.k];
+      return `<tr class="it"><td class="c">${x.no}</td><td><b>${esc(it.description || it.itemName || '')}</b></td><td class="c">${esc(String(it.hsnCode || '').trim())}</td>
       <td class="c">${QTY.format(n(it.qty))}</td><td class="c">${esc(it.unit || '')}</td><td class="r">${amt(it.rate)}</td><td class="r">${amt(t)}</td><td class="c">${QTY.format(n(it.gst))}%</td>
-      ${intra ? `<td class="r">${amt(g / 2)}</td><td class="r">${amt(g / 2)}</td>` : `<td class="r">${amt(g)}</td>`}<td class="r">${amt(t + g)}</td></tr>`).join('')}
-    ${addons.map((a, i) => `<tr class="it"><td class="c">${lines.length + i + 1}</td><td><b>${esc(a.description)}</b>${a.remarks ? `<div class="ao">${esc(a.remarks)}</div>` : ''}</td><td></td>
-      <td class="c">${QTY.format(n(a.qty))}</td><td class="c">${esc(a.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Included</td></tr>`).join('')}
+      ${intra ? `<td class="r">${amt(g / 2)}</td><td class="r">${amt(g / 2)}</td>` : `<td class="r">${amt(g)}</td>`}<td class="r">${amt(t + g)}</td></tr>`;
+    }).join('')}
     <tr class="fill" id="fillrow">${'<td></td>'.repeat(intra ? 11 : 10)}</tr>
     <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="c">${QTY.format(qtyTot)}</td><td></td><td></td><td class="r">${amt(valTot)}</td><td></td>
       ${intra ? `<td class="r">${amt(gstTot / 2)}</td><td class="r">${amt(gstTot / 2)}</td>` : `<td class="r">${amt(gstTot)}</td>`}<td class="r">${amt(valTot + gstTot)}</td></tr>
@@ -225,8 +259,9 @@ ${withValue ? `<table>
   <colgroup><col style="width:26px"><col><col style="width:70px"><col style="width:70px"><col style="width:52px"></colgroup>
   <thead><tr class="hd"><th>Sl</th><th>Description of Goods</th><th>HSN/SAC</th><th>Qty</th><th>Unit</th></tr></thead>
   <tbody>
-    ${items.map((it, i) => `<tr class="it"><td class="c">${i + 1}</td><td><b>${esc(it.description || it.itemName || '')}</b></td><td class="c">${esc(String(it.hsnCode || '').trim())}</td><td class="c">${QTY.format(n(it.qty))}</td><td class="c">${esc(it.unit || '')}</td></tr>`).join('')}
-    ${addons.map((a, i) => `<tr class="it"><td class="c">${items.length + i + 1}</td><td><b>${esc(a.description)}</b>${a.remarks ? `<div class="ao">${esc(a.remarks)}</div>` : ''}</td><td></td><td class="c">${QTY.format(n(a.qty))}</td><td class="c">${esc(a.unit || '')}</td></tr>`).join('')}
+    ${seq.map(x => (x.a
+    ? `<tr class="it${x.sub ? ' sub' : ''}"><td class="c">${x.no}</td><td>${aoName(x)}</td><td></td><td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td></tr>`
+    : `<tr class="it"><td class="c">${x.no}</td><td><b>${esc(x.it.description || x.it.itemName || '')}</b></td><td class="c">${esc(String(x.it.hsnCode || '').trim())}</td><td class="c">${QTY.format(n(x.it.qty))}</td><td class="c">${esc(x.it.unit || '')}</td></tr>`)).join('')}
     <tr class="fill" id="fillrow"><td></td><td></td><td></td><td></td><td></td></tr>
     <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="c">${QTY.format(qtyTot)}</td><td></td></tr>
   </tbody>
@@ -240,7 +275,7 @@ ${withValue ? `<table>
     <td class="sg bot"><div class="tri"><span>Prepared By</span><span>Verified By</span><span class="auth">Authorised Signatory</span></div></td></tr>
   </tbody>
 </table>
-<div class="foot">${[co.city ? `SUBJECT TO ${esc(String(co.city).toUpperCase())} JURISDICTION` : '', 'This is a Computer Generated Delivery Challan'].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
+<div class="foot">${[esc(jurLine(co)), 'This is a Computer Generated Delivery Challan'].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
 </div>
 <div class="pby"><span>Printed by Super ERP System &nbsp;|&nbsp; Created by : ${esc(createdBy)} &nbsp;|&nbsp; Printed by : ${esc(printedBy)}  &nbsp;|&nbsp; ${esc(now())}</span></div>
 </body></html>`;
@@ -248,7 +283,7 @@ ${withValue ? `<table>
   const poRef = [dc.clientOrderNo, dc.clientPoDate && `dt. ${d(dc.clientPoDate)}`].filter(Boolean).join(' ');
   const meta = {
     sign: dc.dcId ? { type: 'deliveryChallan', id: dc.dcId, perm: 'salesBill' } : null,
-    reprint: () => printDC({ dc, company, user, withValue: wv }),
+    reprint: () => printDC({ dc, company, user, withValue: wv, addons: showAo }),
     mail: {
       subject: `Material Dispatched – Delivery Challan ${dc.dcNo || dc.dcId}${dc.clientOrderNo ? ` against your PO ${poRef}` : ''} – ${prodText(items.map(it => it.description || it.itemName))}`,
       message: `Dear Sir / Madam,\n\nWe have dispatched the material${dc.clientOrderNo ? ` against your purchase order ${poRef}` : ''} under our Delivery Challan ${dc.dcNo || dc.dcId}${dc.dcDate ? ` dated ${d(dc.dcDate)}` : ''}${dc.vehicleNo ? `, vehicle no. ${dc.vehicleNo}` : ''}.\n\nThe delivery challan is attached. Kindly arrange to receive the material and share the signed copy / receipt with us.`,

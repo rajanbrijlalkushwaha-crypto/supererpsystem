@@ -17,6 +17,10 @@
  *   POST /api/whatsapp/send-file            multipart: jid, caption, file (picture → picture, else document)
  *   GET  /api/whatsapp/media/:jid/:id       a message's picture / file
  *   POST /api/whatsapp/number { phone }     the chat of a phone number (checks it is on WhatsApp)
+ *   GET  /api/whatsapp/party-phones?name=   mobile numbers of a client / vendor (its contact persons) — to send it a document
+ *
+ * Linked as a "Desktop" device with full history, so the phone sends the old chats too (as WhatsApp Desktop gets them);
+ * every group the user is in is listed, also groups with no recent message.
  */
 const express = require('express');
 const fs = require('fs');
@@ -26,12 +30,16 @@ const { ROOT, resolveUser } = require('./helpers');
 const T = require('./tenant');
 
 const router = express.Router();
+/* Baileys 7 (WhatsApp's current protocol — 6.x is refused with 428) is an ES module: loaded with import() */
 let WA = null; let waErr = '';
-try { WA = require('@whiskeysockets/baileys'); } catch (e) { waErr = e.message; }
+const waReady = import('@whiskeysockets/baileys').then(m => {
+  const make = m.makeWASocket || (typeof m.default === 'function' ? m.default : m.default?.default);
+  WA = { ...m, default: make };
+}).catch(e => { waErr = e.message; });
 let logger;
 try { logger = require('pino')({ level: 'silent' }); } catch { const s = { level: 'silent', trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return s; } }; logger = s; }
 
-const MAX_PER_CHAT = 150;
+const MAX_PER_CHAT = 500;
 const dirOf = (cid, uid) => path.join(T.userDir(cid, uid), 'whatsapp');
 const sessions = new Map();   // "cid:uid" → session
 const keyOf = (cid, uid) => `${cid}:${uid}`;
@@ -40,7 +48,7 @@ const SKIP = ['protocolMessage', 'senderKeyDistributionMessage', 'messageContext
 const okJid = j => j && !/@broadcast$|@newsletter$|^status@/.test(j);
 
 function readStore(dir) {
-  try { const s = JSON.parse(fs.readFileSync(path.join(dir, 'store.json'), 'utf8')); return { chats: s.chats || {}, names: s.names || {}, msgs: s.msgs || {} }; } catch { return { chats: {}, names: {}, msgs: {} }; }
+  try { const s = JSON.parse(fs.readFileSync(path.join(dir, 'store.json'), 'utf8')); return { chats: s.chats || {}, names: s.names || {}, msgs: s.msgs || {}, lid: s.lid || {} }; } catch { return { chats: {}, names: {}, msgs: {}, lid: {} }; }
 }
 
 /* one WhatsApp message → what the ERP shows (the raw message is kept only for pictures / files, to open them later) */
@@ -66,6 +74,7 @@ const preview = x => (x.media ? `${{ image: '📷', video: '🎥', document: '�
 function session(cid, uid) { return sessions.get(keyOf(cid, uid)); }
 
 async function start(cid, uid) {
+  await waReady;
   if (!WA) throw new Error(`WhatsApp is not installed on the server (${waErr}).`);
   const k = keyOf(cid, uid);
   const old = sessions.get(k);
@@ -77,8 +86,45 @@ async function start(cid, uid) {
   sessions.set(k, s);
   const bump = () => { s.ver += 1; };
   const save = () => { clearTimeout(s.saveT); s.saveT = setTimeout(() => { try { fs.writeFileSync(path.join(dir, 'store.json'), JSON.stringify(s.store)); } catch { /* next time */ } }, 1500); };
-  const chat = (jid, patch) => { if (!okJid(jid)) return; const c = s.store.chats[jid] || (s.store.chats[jid] = { id: jid, name: '', unread: 0, t: 0, last: '' }); Object.assign(c, patch); };
+  /* WhatsApp now names many people by a hidden id (…@lid) instead of their number. Each LID whose number is known
+     (from the contact, the message key or WhatsApp's LID map) is shown and kept as the phone-number chat. */
+  const isLid = j => /@lid$/.test(String(j || ''));
+  const isPn = j => /@s\.whatsapp\.net$/.test(String(j || ''));
+  const bare = j => { try { return WA.jidNormalizedUser(j); } catch { return j; } };
+  const cj = j => { if (!j) return j; const b = bare(j); return isLid(b) && s.store.lid[b] ? s.store.lid[b] : b; };
+  const learn = (lid, pn) => {
+    lid = bare(lid); pn = bare(pn);
+    if (!isLid(lid) || !isPn(pn) || s.store.lid[lid] === pn) return;
+    s.store.lid[lid] = pn;
+    // what was kept under the LID moves to the number's chat
+    const lc = s.store.chats[lid];
+    if (lc) {
+      const pc = s.store.chats[pn] || (s.store.chats[pn] = { id: pn, name: '', unread: 0, t: 0, last: '' });
+      if (!pc.name && lc.name) pc.name = lc.name;
+      if ((lc.t || 0) > (pc.t || 0)) { pc.t = lc.t; pc.last = lc.last; pc.lastMine = lc.lastMine; }
+      pc.unread = (pc.unread || 0) + (lc.unread || 0);
+      delete s.store.chats[lid];
+    }
+    if (s.store.msgs[lid]) {
+      const seen = new Set((s.store.msgs[pn] || []).map(m => m.id));
+      s.store.msgs[pn] = [...(s.store.msgs[pn] || []), ...s.store.msgs[lid].filter(m => !seen.has(m.id))].sort((a, b) => a.t - b.t).slice(-MAX_PER_CHAT);
+      delete s.store.msgs[lid];
+    }
+    if (s.store.names[lid] && !s.store.names[pn]) s.store.names[pn] = s.store.names[lid];
+  };
+  const learnContact = x => {
+    if (!x) return;
+    const ids = [x.id, x.lid, x.phoneNumber].filter(Boolean);
+    const lid = ids.find(isLid), pn = ids.find(isPn);
+    if (lid && pn) learn(lid, pn);
+    const nm = x.name || x.notify || x.verifiedName;
+    if (nm) ids.forEach(j => { s.store.names[bare(j)] = nm; });
+  };
+  const chat = (jid, patch) => { jid = cj(jid); if (!okJid(jid)) return; const c = s.store.chats[jid] || (s.store.chats[jid] = { id: jid, name: '', unread: 0, t: 0, last: '' }); Object.assign(c, patch); };
   const add = (jid, raw, live) => {
+    const alt = raw?.key?.remoteJidAlt;
+    if (alt) { if (isLid(jid) && isPn(alt)) learn(jid, alt); else if (isPn(jid) && isLid(alt)) learn(alt, jid); }
+    jid = cj(jid);
     if (!okJid(jid)) return;
     const x = norm(raw); if (!x) return;
     const list = s.store.msgs[jid] || (s.store.msgs[jid] = []);
@@ -94,15 +140,27 @@ async function start(cid, uid) {
   let version;
   try { ({ version } = await WA.fetchLatestBaileysVersion()); } catch { version = undefined; }
   const sock = WA.default({
-    version, auth: state, logger, printQRInTerminal: false, browser: WA.Browsers ? WA.Browsers.windows('Chrome') : ['Super ERP', 'Chrome', '1.0'],
-    markOnlineOnConnect: false, syncFullHistory: false, generateHighQualityLinkPreview: false,
+    version, auth: state, logger, printQRInTerminal: false, browser: WA.Browsers ? WA.Browsers.windows('Desktop') : ['Super ERP', 'Desktop', '1.0'],   // "Desktop": the phone sends the full history
+    markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, generateHighQualityLinkPreview: false,
     getMessage: async key => { const m = (s.store.msgs[key.remoteJid] || []).find(y => y.id === key.id); return m ? { conversation: m.text || '' } : undefined; },
   });
   s.sock = sock;
   sock.ev.on('creds.update', saveCreds);
   sock.ev.on('connection.update', u => {
     if (u.qr) { s.status = 'qr'; s.qr = u.qr; bump(); }
-    if (u.connection === 'open') { s.status = 'open'; s.qr = ''; s.retry = 0; s.me = sock.user ? { id: sock.user.id, name: sock.user.name || sock.user.verifiedName || '' } : null; bump(); }
+    if (u.connection === 'open') {
+      s.status = 'open'; s.qr = ''; s.retry = 0; s.me = sock.user ? { id: sock.user.id, name: sock.user.name || sock.user.verifiedName || '' } : null; bump();
+      // the numbers of chats still kept under a LID
+      const lids = Object.keys(s.store.chats).filter(isLid);
+      if (lids.length && sock.signalRepository?.lidMapping?.getPNsForLIDs) {
+        sock.signalRepository.lidMapping.getPNsForLIDs(lids).then(pairs => { (pairs || []).forEach(p => learn(p.lid, p.pn)); bump(); save(); }).catch(() => {});
+      }
+      // every group the user is in (also the quiet ones), with its name
+      sock.groupFetchAllParticipating().then(gs => {
+        Object.values(gs || {}).forEach(g => { if (g?.id) chat(g.id, { name: g.subject || s.store.chats[g.id]?.name || '', group: true }); });
+        bump(); save();
+      }).catch(() => {});
+    }
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       if (code === WA.DisconnectReason.loggedOut) {
@@ -120,19 +178,25 @@ async function start(cid, uid) {
       s.status = 'reconnect';
     }
   });
+  sock.ev.on('lid-mapping.update', m => { const list = Array.isArray(m) ? m : [m]; list.forEach(x => x && learn(x.lid, x.pn)); bump(); save(); });
   sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
-    (contacts || []).forEach(x => { if (x.id && (x.name || x.notify)) s.store.names[x.id] = x.name || x.notify; });
-    (chats || []).forEach(x => { if (okJid(x.id)) chat(x.id, { name: x.name || s.store.chats[x.id]?.name || '', unread: x.unreadCount || 0, t: Math.max(tsOf(x.conversationTimestamp), s.store.chats[x.id]?.t || 0) }); });
+    (contacts || []).forEach(learnContact);
+    (chats || []).forEach(x => {
+      if (x.pnJid && isLid(x.id)) learn(x.id, x.pnJid);
+      const id = cj(x.id); if (!okJid(id)) return;
+      const ts = x.conversationTimestamp || x.lastMsgTimestamp;
+      chat(id, { name: x.name || x.displayName || s.store.chats[id]?.name || '', unread: x.unreadCount || 0, ...(ts ? { t: Math.max(tsOf(ts), s.store.chats[id]?.t || 0) } : {}) });
+    });
     (messages || []).forEach(m => add(m.key?.remoteJid, m, false));
     bump(); save();
   });
   sock.ev.on('chats.upsert', list => { list.forEach(x => chat(x.id, { name: x.name || s.store.chats[x.id]?.name || '', ...(x.conversationTimestamp ? { t: tsOf(x.conversationTimestamp) } : {}) })); bump(); save(); });
-  sock.ev.on('chats.update', list => { list.forEach(x => { if (!s.store.chats[x.id]) return; if (x.name) chat(x.id, { name: x.name }); if (x.unreadCount != null && x.unreadCount >= 0) chat(x.id, { unread: x.unreadCount }); }); bump(); save(); });
-  sock.ev.on('contacts.upsert', list => { list.forEach(x => { if (x.id && (x.name || x.notify)) s.store.names[x.id] = x.name || x.notify; }); save(); });
-  sock.ev.on('contacts.update', list => { list.forEach(x => { if (x.id && (x.name || x.notify)) s.store.names[x.id] = x.name || x.notify; }); save(); });
+  sock.ev.on('chats.update', list => { list.forEach(x => { if (!s.store.chats[cj(x.id)]) return; if (x.name) chat(x.id, { name: x.name }); if (x.unreadCount != null && x.unreadCount >= 0) chat(x.id, { unread: x.unreadCount }); }); bump(); save(); });
+  sock.ev.on('contacts.upsert', list => { list.forEach(learnContact); bump(); save(); });
+  sock.ev.on('contacts.update', list => { list.forEach(learnContact); bump(); save(); });
   sock.ev.on('messages.upsert', ({ messages, type }) => { (messages || []).forEach(m => add(m.key?.remoteJid, m, type === 'notify')); bump(); save(); });
   sock.ev.on('messages.update', list => {
-    list.forEach(({ key, update }) => { const m = (s.store.msgs[key.remoteJid] || []).find(y => y.id === key.id); if (m && update.status != null) m.status = update.status; });
+    list.forEach(({ key, update }) => { const m = (s.store.msgs[cj(key.remoteJid)] || []).find(y => y.id === key.id); if (m && update.status != null) m.status = update.status; });
     bump(); save();
   });
   return s;
@@ -153,7 +217,7 @@ function resumeAll() {
   });
   if (n) console.log(`[whatsapp] reconnecting ${n} linked WhatsApp account(s)`);
 }
-setTimeout(resumeAll, 4000).unref?.();
+setTimeout(() => waReady.then(resumeAll), 4000).unref?.();
 
 const need = (req, res) => { const u = resolveUser(req); if (!u) { res.status(401).json({ error: 'Please sign in again.' }); return null; } return u; };
 const live = (req, res) => {
@@ -162,10 +226,11 @@ const live = (req, res) => {
   if (!s || s.status !== 'open' || !s.sock) { res.status(409).json({ error: 'WhatsApp is not connected — scan the QR first.' }); return null; }
   return s;
 };
-const nameOf = (s, jid) => s.store.chats[jid]?.name || s.store.names[jid] || (jid.endsWith('@g.us') ? 'Group' : `+${jid.split('@')[0].split(':')[0]}`);
+const nameOf = (s, jid) => s.store.chats[jid]?.name || s.store.names[jid] || (jid.endsWith('@g.us') ? 'Group' : jid.endsWith('@lid') ? 'WhatsApp contact' : `+${jid.split('@')[0].split(':')[0]}`);
 
-router.get('/status', (req, res) => {
+router.get('/status', async (req, res) => {
   const u = need(req, res); if (!u) return;
+  await waReady;
   const s = session(u.companyId, u.id);
   const linked = fs.existsSync(path.join(dirOf(u.companyId, u.id), 'auth', 'creds.json'));
   if (!s && linked && WA) start(u.companyId, u.id).catch(() => {});
@@ -188,9 +253,9 @@ router.post('/logout', async (req, res) => {
 
 router.get('/chats', (req, res) => {
   const s = live(req, res); if (!s) return;
-  const list = Object.values(s.store.chats).filter(c => okJid(c.id) && (c.t || (s.store.msgs[c.id] || []).length))
-    .sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 400)
-    .map(c => ({ id: c.id, name: nameOf(s, c.id), group: c.id.endsWith('@g.us'), unread: c.unread || 0, t: c.t || 0, last: c.last || '', lastMine: !!c.lastMine }));
+  const list = Object.values(s.store.chats).filter(c => okJid(c.id) && (c.t || (s.store.msgs[c.id] || []).length || c.id.endsWith('@g.us')))
+    .sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 1500)
+    .map(c => ({ id: c.id, name: nameOf(s, c.id), num: /@s\.whatsapp\.net$/.test(c.id) ? c.id.split('@')[0] : '', group: c.id.endsWith('@g.us'), unread: c.unread || 0, t: c.t || 0, last: c.last || '', lastMine: !!c.lastMine }));
   res.json(list);
 });
 
@@ -245,6 +310,31 @@ router.get('/media/:jid/:id', async (req, res) => {
     fs.mkdirSync(path.dirname(cache), { recursive: true }); fs.writeFileSync(cache, buf);
     res.send(buf);
   } catch (e) { res.status(410).json({ error: `The file is no longer on WhatsApp (${e.message}).` }); }
+});
+
+/* the mobile numbers of a client / vendor (matched by name) — the party of a printed document */
+router.get('/party-phones', (req, res) => {
+  const u = need(req, res); if (!u) return;
+  const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const want = norm(req.query.name); if (!want) return res.json([]);
+  const out = [], seen = new Set();
+  const add = (phone, name, party) => {
+    let d = String(phone || '').replace(/\D/g, ''); if (d.length === 10) d = `91${d}`; if (d.length < 11 || seen.has(d)) return;
+    seen.add(d); out.push({ phone: d, name: String(name || '').trim(), party });
+  };
+  const walk = dir => { let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+    return ents.flatMap(e => { const p = path.join(dir, e.name); if (e.isDirectory()) return walk(p); if (!e.name.endsWith('.json')) return [];
+      try { return [JSON.parse(fs.readFileSync(p, 'utf8'))]; } catch { return []; } }); };
+  let base; try { base = T.coDir(u.companyId); } catch { return res.json([]); }
+  [['Client', 'client'], ['Vendor', 'vendor']].forEach(([folder, kind]) => walk(path.join(base, folder)).forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    const party = r.clientName || r.companyName || r.vendorName || '';
+    if (norm(party) !== want) return;
+    (r.contactPersons || []).forEach(p => { add(p.mobileNumber || p.mobile, p.name, party); add(p.altMobile, p.name, party); });
+    add(r.mobile || r.mobileNumber, r.contactPerson, party); add(r.altMobile, r.contactPerson, party); add(r.whatsapp, r.contactPerson, party);
+    if (kind === 'vendor') add(r.mobile2, r.contactPerson2, party);
+  }));
+  res.json(out);
 });
 
 router.post('/number', async (req, res) => {

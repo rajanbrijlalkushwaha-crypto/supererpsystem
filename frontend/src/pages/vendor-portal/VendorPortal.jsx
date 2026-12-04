@@ -1,33 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useVendorAuth } from '../../context/VendorAuthContext';
+import { VP_CSS, DashboardTab, PosTab, DuesTab, GrnTab, BillsTab, PaymentsTab, RejectedTab, ProfileTab, money } from './VendorLedger';
 
 const F  = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 const P  = '#1D4ED8';
-const BG = '#F1F5F9';
 const BD = '#E2E8F0';
 const G  = '#059669';
 const R  = '#DC2626';
 const O  = '#D97706';
 
-const STATUS = {
-  approved:  { bg:'#ECFDF5', color:'#059669', label:'Approved' },
-  pending:   { bg:'#FFFBEB', color:'#D97706', label:'Pending' },
-  draft:     { bg:'#EFF6FF', color:'#2563EB', label:'Draft' },
-  completed: { bg:'#F0FDF4', color:'#16A34A', label:'Completed' },
-  cancelled: { bg:'#FEF2F2', color:'#DC2626', label:'Cancelled' },
-  submitted: { bg:'#F5F3FF', color:'#7C3AED', label:'Submitted' },
-  paid:      { bg:'#ECFDF5', color:'#059669', label:'Paid' },
-};
-const Badge = ({ s }) => {
-  const c = STATUS[s] || { bg:'#F1F5F9', color:'#64748B', label: s || 'Unknown' };
-  return <span style={{ padding:'2px 9px', borderRadius:20, fontSize:10, fontWeight:700, background:c.bg, color:c.color, fontFamily:F, whiteSpace:'nowrap' }}>{c.label}</span>;
-};
 
-const fmt  = n => `₹ ${Number(n||0).toFixed(2)}`;
-const fmtD = d => { if (!d) return '—'; const s=String(d).slice(0,10); const [y,m,dy]=s.split('-'); return `${dy}-${m}-${y}`; };
 const fmtSz= b => b>1048576?`${(b/1048576).toFixed(1)} MB`:`${Math.round(b/1024)} KB`;
-const fileIcon = n => { const e=(n||'').split('.').pop().toLowerCase(); return e==='pdf'?'📄':['jpg','jpeg','png'].includes(e)?'🖼':['xlsx','xls'].includes(e)?'📊':['doc','docx'].includes(e)?'📝':'📎'; };
 
 /* ─── Create Bill Modal ─── */
 function CreateBillModal({ po, token, onClose, onCreated }) {
@@ -184,9 +168,9 @@ function CreateBillModal({ po, token, onClose, onCreated }) {
                             style={{ width:'100%', height:26, padding:'0 5px', border:`1px solid ${overQty?R:BD}`, borderRadius:3, fontSize:11, fontFamily:F, textAlign:'right', outline:'none', background:overQty?'#FEF2F2':'#fff' }}/>
                         </td>
                         <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, color:'#6B7280' }}>{r.unit}</td>
-                        <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, textAlign:'right' }}>₹{Number(r.rate||0).toFixed(2)}</td>
+                        <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, textAlign:'right' }}>{money(Number(r.rate||0))}</td>
                         <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, textAlign:'right' }}>{r.gstPercent}%</td>
-                        <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, textAlign:'right', fontWeight:700, color:P }}>₹{(net+gst).toFixed(2)}</td>
+                        <td style={{ padding:'4px 7px', border:`1px solid ${BD}`, textAlign:'right', fontWeight:700, color:P }}>{money((net+gst))}</td>
                       </tr>
                     );
                   })}
@@ -194,7 +178,7 @@ function CreateBillModal({ po, token, onClose, onCreated }) {
                 <tfoot>
                   <tr style={{ background:'#EFF6FF' }}>
                     <td colSpan={8} style={{ padding:'5px 7px', fontWeight:700, textAlign:'right', fontFamily:F }}>Total</td>
-                    <td style={{ padding:'5px 7px', fontWeight:800, textAlign:'right', color:P, fontFamily:F }}>₹{totals.total.toFixed(2)}</td>
+                    <td style={{ padding:'5px 7px', fontWeight:800, textAlign:'right', color:P, fontFamily:F }}>{money(totals.total)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -202,9 +186,9 @@ function CreateBillModal({ po, token, onClose, onCreated }) {
             {/* Summary */}
             {totals.net > 0 && (
               <div style={{ display:'flex', gap:16, marginTop:6, fontSize:11, color:'#374151', fontFamily:F }}>
-                <span>Net: <strong>₹{totals.net.toFixed(2)}</strong></span>
-                <span>GST: <strong style={{color:O}}>₹{totals.gst.toFixed(2)}</strong></span>
-                <span>Total: <strong style={{color:G}}>₹{totals.total.toFixed(2)}</strong></span>
+                <span>Net: <strong>{money(totals.net)}</strong></span>
+                <span>GST: <strong style={{color:O}}>{money(totals.gst)}</strong></span>
+                <span>Total: <strong style={{color:G}}>{money(totals.total)}</strong></span>
               </div>
             )}
           </div>
@@ -241,170 +225,6 @@ function CreateBillModal({ po, token, onClose, onCreated }) {
   );
 }
 
-/* ─── PO Card ─── */
-function POCard({ po, token, payments }) {
-  const [expanded, setExpanded]   = useState(false);
-  const [showBill, setShowBill]   = useState(false);
-  const [bills, setBills]         = useState(po.vendorBills || []);
-
-  const dlUrl = (type, fn) => `/api/vendor-portal/purchase-orders/${po.orderId}/${type}/${encodeURIComponent(fn)}?token=${token}`;
-
-  const siteLine = [po.siteName, po.siteCity].filter(Boolean).join(', ') || (po.linkedSO ? `Linked SO: ${po.linkedSO}` : '—');
-
-  const poPayments = payments.filter(p =>
-    String(p.poId || p.purchaseOrderId || p.orderId || '') === String(po.orderId) ||
-    String(p.reference || '').includes(po.poNumber)
-  );
-  const paidTotal = poPayments.reduce((s,p)=>s+(Number(p.amount)||0),0);
-
-  const calcAmt = it => {
-    const base = (it.qty||0)*(it.rate||0);
-    return base + base*(it.gstPercent||0)/100;
-  };
-
-  return (
-    <div style={{ background:'#fff', border:`1px solid ${BD}`, borderRadius:10, overflow:'hidden', boxShadow:'0 1px 4px rgba(0,0,0,0.06)', marginBottom:14 }}>
-
-      {/* Card Header */}
-      <div style={{ padding:'12px 16px', background:'#F8FAFC', borderBottom:`1px solid ${BD}`, display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-        <div style={{ flex:1, minWidth:0 }}>
-          <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
-            <span style={{ fontSize:15, fontWeight:800, color:P, fontFamily:F }}>📋 {po.poNumber}</span>
-            <Badge s={po.status}/>
-          </div>
-          {/* Site Name — prominent */}
-          <div style={{ display:'flex', alignItems:'center', gap:5, marginTop:5 }}>
-            <span style={{ fontSize:12 }}>📍</span>
-            <span style={{ fontSize:12, fontWeight:600, color:'#374151', fontFamily:F }}>{siteLine}</span>
-          </div>
-        </div>
-        <div style={{ textAlign:'right', flexShrink:0 }}>
-          <div style={{ fontSize:18, fontWeight:800, color:G, fontFamily:F }}>{fmt(po.totalAmount)}</div>
-          <div style={{ fontSize:10, color:'#6B7280', fontFamily:F }}>Date: {fmtD(po.date)} {po.deliveryDate?`· Delivery: ${fmtD(po.deliveryDate)}`:''}</div>
-        </div>
-      </div>
-
-      {/* Quick info row */}
-      <div style={{ padding:'8px 16px', display:'flex', gap:20, flexWrap:'wrap', alignItems:'center', borderBottom:`1px solid ${BD}` }}>
-        <div style={{ fontSize:11, color:'#6B7280', fontFamily:F }}>
-          <span style={{ fontWeight:600, color:'#374151' }}>{po.items.length}</span> items
-          {po.paymentTerms && <> · Terms: <span style={{ fontWeight:600, color:'#374151' }}>{po.paymentTerms}</span></>}
-          {paidTotal > 0 && <> · Paid: <span style={{ fontWeight:600, color:G }}>{fmt(paidTotal)}</span></>}
-        </div>
-        <div style={{ marginLeft:'auto', display:'flex', gap:8, flexWrap:'wrap' }}>
-          <button onClick={()=>setExpanded(e=>!e)}
-            style={{ padding:'5px 12px', border:`1px solid ${BD}`, background:expanded?P:'#fff', color:expanded?'#fff':'#374151', borderRadius:5, cursor:'pointer', fontSize:11, fontWeight:600, fontFamily:F }}>
-            {expanded ? '▲ Hide Details' : '▼ View Details'}
-          </button>
-          <button onClick={()=>setShowBill(true)}
-            style={{ padding:'5px 14px', border:'none', background:G, color:'#fff', borderRadius:5, cursor:'pointer', fontSize:11, fontWeight:700, fontFamily:F }}>
-            🧾 Create Bill
-          </button>
-        </div>
-      </div>
-
-      {/* Attachments — always visible */}
-      {po.attachments.length > 0 && (
-        <div style={{ padding:'8px 16px', borderBottom:`1px solid ${BD}`, display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', background:'#FAFAFA' }}>
-          <span style={{ fontSize:11, fontWeight:700, color:'#374151', fontFamily:F, whiteSpace:'nowrap' }}>📎 Attachments:</span>
-          {po.attachments.map((a,i)=>(
-            <a key={i} href={dlUrl('attachment', a.fileName)} target="_blank" rel="noreferrer"
-              style={{ display:'inline-flex', alignItems:'center', gap:4, padding:'3px 10px', background:'#EFF6FF', border:`1px solid #BFDBFE`, borderRadius:20, fontSize:11, color:P, textDecoration:'none', fontWeight:600, fontFamily:F }}>
-              {fileIcon(a.fileName)} {a.name || a.fileName} {a.size?<span style={{color:'#93C5FD',fontSize:9}}>({fmtSz(a.size)})</span>:''}
-            </a>
-          ))}
-        </div>
-      )}
-
-      {/* Expanded: items + bills */}
-      {expanded && (
-        <div style={{ padding:'14px 16px' }}>
-
-          {/* Items */}
-          <div style={{ marginBottom:14 }}>
-            <div style={{ fontSize:11, fontWeight:700, color:P, fontFamily:F, marginBottom:6, borderBottom:`1px solid ${BD}`, paddingBottom:3 }}>Items</div>
-            <div style={{ overflowX:'auto' }}>
-              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11, fontFamily:F }}>
-                <thead>
-                  <tr style={{ background:P }}>
-                    {['#','Item','HSN','Qty','Unit','Rate','GST%','Amount'].map((h,i)=>(
-                      <th key={i} style={{ padding:'5px 8px', color:'#fff', fontWeight:700, textAlign:i>=3?'right':'left', whiteSpace:'nowrap', borderRight:'1px solid #3B82F6' }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {po.items.map((it,i)=>(
-                    <tr key={i} style={{ background:i%2===0?'#fff':'#F8FAFC' }}>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, color:'#9CA3AF' }}>{i+1}</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, fontWeight:600, color:'#1E293B' }}>
-                        {it.itemName}
-                        {it.description&&<div style={{fontSize:9,color:'#6B7280'}}>{it.description}</div>}
-                      </td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, color:'#6B7280' }}>{it.hsnCode||'—'}</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, textAlign:'right' }}>{it.qty}</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}` }}>{it.unit}</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, textAlign:'right' }}>{fmt(it.rate)}</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, textAlign:'right' }}>{it.gstPercent}%</td>
-                      <td style={{ padding:'5px 8px', border:`1px solid ${BD}`, textAlign:'right', fontWeight:700, color:P }}>{fmt(calcAmt(it))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr style={{ background:'#EFF6FF' }}>
-                    <td colSpan={7} style={{ padding:'5px 8px', fontWeight:700, textAlign:'right', fontSize:12, fontFamily:F }}>Grand Total</td>
-                    <td style={{ padding:'5px 8px', fontWeight:800, textAlign:'right', color:P, fontSize:13, fontFamily:F }}>{fmt(po.totalAmount)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Submitted Bills */}
-          {bills.length > 0 && (
-            <div>
-              <div style={{ fontSize:11, fontWeight:700, color:P, fontFamily:F, marginBottom:6, borderBottom:`1px solid ${BD}`, paddingBottom:3 }}>Your Bills ({bills.length})</div>
-              <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
-                {bills.map((b,i)=>(
-                  <div key={i} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:'#F0FDF4', border:`1px solid #A7F3D0`, borderRadius:6 }}>
-                    <span style={{ fontSize:18 }}>🧾</span>
-                    <div style={{ flex:1 }}>
-                      <div style={{ fontSize:12, fontWeight:700, color:'#065F46' }}>Invoice #{b.invoiceNo} — {fmtD(b.invoiceDate)}</div>
-                      {b.description && <div style={{ fontSize:11, color:'#374151', marginTop:2 }}>📝 {b.description}</div>}
-                      {b.notes && <div style={{ fontSize:11, color:'#374151', marginTop:2 }}>💬 {b.notes}</div>}
-                      <div style={{ fontSize:10, color:'#6B7280', marginTop:1 }}>
-                        Net: {fmt(b.netAmount)} · GST {b.gstPercent}%: {fmt(b.gstAmount)} · <strong>Total: {fmt(b.totalAmount)}</strong>
-                        {b.submittedAt && ` · Submitted: ${fmtD(b.submittedAt?.slice(0,10))}`}
-                      </div>
-                    </div>
-                    <div style={{ display:'flex', gap:6, alignItems:'center', flexShrink:0 }}>
-                      <Badge s={b.status||'submitted'}/>
-                      {b.fileName && (
-                        <a href={dlUrl('bills', b.fileName)} target="_blank" rel="noreferrer"
-                          style={{ padding:'4px 10px', background:G, color:'#fff', borderRadius:4, fontSize:10, fontWeight:700, textDecoration:'none', fontFamily:F }}>
-                          ⬇ PDF
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {showBill && (
-        <CreateBillModal
-          po={po}
-          token={token}
-          onClose={()=>setShowBill(false)}
-          onCreated={bill=>{setBills(prev=>[...prev,bill]);setShowBill(false);setExpanded(true);}}
-        />
-      )}
-    </div>
-  );
-}
-
 /* ════════════════════════ ACTIVATION PENDING ════════════════════════ */
 function ActivationPending({ vendor, vendorLogout }) {
   return (
@@ -433,242 +253,74 @@ function ActivationPending({ vendor, vendorLogout }) {
   );
 }
 
-/* ════════════════════════ DASHBOARD TAB ════════════════════════ */
-function DashboardTab({ vendor, pos, payments }) {
-  const totalPOVal    = pos.reduce((s,p)=>s+(Number(p.totalAmount)||0),0);
-  const pendingCount  = pos.filter(p=>['pending','draft'].includes(p.status)).length;
-  const completedCount= pos.filter(p=>['completed','approved'].includes(p.status)).length;
-  const amtReceived   = payments.reduce((s,p)=>s+(Number(p.amount)||0),0);
-  const outstanding   = Math.max(0, totalPOVal - amtReceived);
-
-  const recentPOs  = [...pos].sort((a,b)=>new Date(b.date||0)-new Date(a.date||0)).slice(0,5);
-  const recentPays = [...payments].sort((a,b)=>new Date(b.date||b.createdAt||0)-new Date(a.date||a.createdAt||0)).slice(0,5);
-
-  const statCards = [
-    { label:'Total POs',       val:pos.length,               icon:'📋', color:P,         sub:'purchase orders' },
-    { label:'Pending',         val:pendingCount,             icon:'⏳', color:O,         sub:'awaiting completion' },
-    { label:'Completed',       val:completedCount,           icon:'✅', color:G,         sub:'fulfilled orders' },
-    { label:'Total PO Value',  val:`₹ ${totalPOVal.toFixed(2)}`,  icon:'🧾', color:'#7C3AED', sub:'gross value' },
-    { label:'Amount Received', val:`₹ ${amtReceived.toFixed(2)}`, icon:'💰', color:G,         sub:'payments received' },
-    { label:'Outstanding',     val:`₹ ${outstanding.toFixed(2)}`, icon:'⚠', color:outstanding>0?R:'#9CA3AF', sub:'amount pending' },
-  ];
-
-  return (
-    <div style={{ padding:'20px', display:'flex', flexDirection:'column', gap:20 }}>
-
-      {/* Welcome */}
-      <div style={{ background:`linear-gradient(135deg,#1E293B,${P})`, borderRadius:10, padding:'18px 24px', display:'flex', alignItems:'center', gap:16 }}>
-        <div style={{ width:52, height:52, borderRadius:14, background:'rgba(255,255,255,0.15)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:24, flexShrink:0 }}>🏢</div>
-        <div>
-          <div style={{ fontSize:18, fontWeight:800, color:'#fff' }}>Welcome back, {vendor?.name}!</div>
-          <div style={{ fontSize:12, color:'rgba(255,255,255,0.65)', marginTop:3 }}>Vendor ID: {vendor?.vendorId} · {vendor?.email}</div>
-        </div>
-      </div>
-
-      {/* Stat cards */}
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:12 }}>
-        {statCards.map((c,i)=>(
-          <div key={i} style={{ background:'#fff', borderRadius:8, border:`1px solid ${BD}`, padding:'14px 18px', boxShadow:'0 1px 4px rgba(0,0,0,0.05)' }}>
-            <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:6 }}>
-              <span style={{ fontSize:18 }}>{c.icon}</span>
-              <span style={{ fontSize:11, fontWeight:600, color:'#6B7280', fontFamily:F }}>{c.label}</span>
-            </div>
-            <div style={{ fontSize:22, fontWeight:800, color:c.color, fontFamily:F }}>{c.val}</div>
-            <div style={{ fontSize:10, color:'#9CA3AF', marginTop:3, fontFamily:F }}>{c.sub}</div>
-          </div>
-        ))}
-      </div>
-
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
-
-        {/* Recent POs */}
-        <div style={{ background:'#fff', borderRadius:8, border:`1px solid ${BD}`, overflow:'hidden' }}>
-          <div style={{ background:P, padding:'10px 14px', fontSize:12, fontWeight:700, color:'#fff' }}>📋 Recent Purchase Orders</div>
-          {recentPOs.length === 0
-            ? <div style={{ padding:'20px', textAlign:'center', fontSize:12, color:'#9CA3AF' }}>No purchase orders yet.</div>
-            : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11 }}>
-                <thead>
-                  <tr style={{ background:'#F8FAFC' }}>
-                    {['PO No.','Date','Amount','Status'].map(h=>(
-                      <th key={h} style={{ padding:'6px 10px', fontWeight:600, color:'#374151', textAlign:'left', borderBottom:`1px solid ${BD}`, fontFamily:F }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentPOs.map((po,i)=>(
-                    <tr key={i} style={{ background:i%2===0?'#fff':'#F8FAFC' }}>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, fontWeight:600, color:P, fontFamily:F }}>{po.poNumber}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, color:'#6B7280', fontFamily:F }}>{fmtD(po.date)}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, fontWeight:700, color:G, fontFamily:F }}>{fmt(po.totalAmount)}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, fontFamily:F }}><Badge s={po.status}/></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-          }
-        </div>
-
-        {/* Recent Payments */}
-        <div style={{ background:'#fff', borderRadius:8, border:`1px solid ${BD}`, overflow:'hidden' }}>
-          <div style={{ background:'#065F46', padding:'10px 14px', fontSize:12, fontWeight:700, color:'#fff' }}>💰 Recent Payments</div>
-          {recentPays.length === 0
-            ? <div style={{ padding:'20px', textAlign:'center', fontSize:12, color:'#9CA3AF' }}>No payment records yet.</div>
-            : <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11 }}>
-                <thead>
-                  <tr style={{ background:'#F8FAFC' }}>
-                    {['Date','Description','Amount','Mode'].map(h=>(
-                      <th key={h} style={{ padding:'6px 10px', fontWeight:600, color:'#374151', textAlign:'left', borderBottom:`1px solid ${BD}`, fontFamily:F }}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentPays.map((p,i)=>(
-                    <tr key={i} style={{ background:i%2===0?'#fff':'#F8FAFC' }}>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, color:'#6B7280', fontFamily:F }}>{fmtD(p.date||p.createdAt)}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, fontFamily:F, maxWidth:120, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.description||p.narration||'—'}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, fontWeight:700, color:G, fontFamily:F }}>₹ {Number(p.amount||0).toFixed(2)}</td>
-                      <td style={{ padding:'7px 10px', borderBottom:`1px solid ${BD}`, color:'#6B7280', fontFamily:F }}>{p.mode||p.paymentMode||'—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-          }
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ════════════════════════ MAIN PORTAL ════════════════════════ */
+const EMPTY = { pos: [], grns: [], bills: [], payments: [], returns: [], totals: {} };
 export default function VendorPortal() {
   const { vendor, vendorLogout } = useVendorAuth();
-  const [tab,      setTab]      = useState('dashboard');
-  const [pos,      setPOs]      = useState([]);
-  const [payments, setPayments] = useState([]);
-  const [loading,  setLoading]  = useState(true);
+  const [tab, setTab] = useState('dashboard');
+  const [pos, setPOs] = useState([]);
+  const [st, setSt] = useState(EMPTY);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
   const token = localStorage.getItem('vendorToken') || '';
 
   useEffect(() => {
     const headers = { Authorization: `Bearer ${token}` };
-    setLoading(true);
+    setLoading(true); setErr('');
     Promise.all([
       axios.get('/api/vendor-portal/purchase-orders', { headers }),
-      axios.get('/api/vendor-portal/payments',        { headers }),
+      axios.get('/api/vendor-portal/statement', { headers }),
     ])
-      .then(([r1,r2])=>{ setPOs(r1.data||[]); setPayments(r2.data||[]); })
-      .catch(console.error)
-      .finally(()=>setLoading(false));
+      .then(([r1, r2]) => { setPOs(Array.isArray(r1.data) ? r1.data : []); setSt(r2.data && r2.data.totals ? r2.data : EMPTY); })
+      .catch(e => setErr(e.response?.data?.error || 'Could not load your data. Please sign in again.'))
+      .finally(() => setLoading(false));
   }, [token]);
 
   if (vendor?.pending) return <ActivationPending vendor={vendor} vendorLogout={vendorLogout}/>;
 
+  const T = st.totals || {};
+  const toDeliver = (st.pos || []).filter(p => !p.cancelled && p.items.some(i => i.pending > 0)).length;
   const TABS = [
-    { id:'dashboard', label:'🏠 Dashboard' },
-    { id:'pos',       label:'📋 Purchase Orders' },
-    { id:'payments',  label:'💰 Payments' },
-    { id:'profile',   label:'👤 Profile' },
+    ['dashboard', 'Dashboard'],
+    ['pos', 'Purchase orders', toDeliver || null],
+    ['grn', 'Material received', (st.grns || []).length || null],
+    ['bills', 'Bills', (st.bills || []).length || null],
+    ['payments', 'Payments', (st.payments || []).length || null],
+    ['dues', 'Dues', T.dues > 0.5 ? money(T.dues) : null],
+    ['rejected', 'Material rejected', (st.returns || []).length || null, true],
+    ['profile', 'Profile'],
   ];
 
   return (
-    <div style={{ fontFamily:F, background:BG, minHeight:'100vh', display:'flex', flexDirection:'column' }}>
-
-      {/* Header */}
-      <div style={{ background:'linear-gradient(135deg,#1E293B,#1D4ED8)', padding:'11px 24px', display:'flex', alignItems:'center', justifyContent:'space-between', flexShrink:0 }}>
-        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
-          <div style={{ fontSize:12, fontWeight:700, color:'#fff', background:'rgba(255,255,255,0.12)', padding:'5px 10px', borderRadius:6 }}>⚡ Super ERP System</div>
-          <div style={{ fontSize:12, color:'rgba(255,255,255,0.7)' }}>Vendor Portal</div>
-        </div>
-        <div style={{ display:'flex', alignItems:'center', gap:10 }}>
-          <div style={{ textAlign:'right' }}>
-            <div style={{ fontSize:13, fontWeight:700, color:'#fff' }}>{vendor?.name}</div>
-            <div style={{ fontSize:10, color:'rgba(255,255,255,0.6)' }}>ID: {vendor?.vendorId} · {vendor?.email}</div>
-          </div>
-          <button onClick={vendorLogout} style={{ padding:'5px 12px', borderRadius:6, cursor:'pointer', background:'rgba(255,255,255,0.1)', border:'1px solid rgba(255,255,255,0.25)', color:'#fff', fontSize:12, fontFamily:F }}>Logout</button>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div style={{ background:'#fff', borderBottom:`1px solid ${BD}`, display:'flex', padding:'0 20px', flexShrink:0 }}>
-        {TABS.map(t=>(
-          <button key={t.id} onClick={()=>setTab(t.id)} style={{ padding:'10px 16px', cursor:'pointer', fontFamily:F, fontWeight:tab===t.id?700:500, fontSize:12, background:'transparent', border:'none', borderBottom:tab===t.id?`2px solid ${P}`:'2px solid transparent', color:tab===t.id?P:'#64748B', marginBottom:-1 }}>{t.label}</button>
+    <div className="vp">
+      <style>{VP_CSS}</style>
+      <header className="vp-top">
+        <div className="vp-brand"><i aria-hidden="true">S</i>Super ERP<small>Vendor Portal</small></div>
+        <div className="vp-who"><b>{vendor?.name}</b><small>ID {vendor?.vendorId} · {vendor?.email}</small></div>
+        <button type="button" className="vp-out" onClick={vendorLogout}>Logout</button>
+      </header>
+      <nav className="vp-nav" aria-label="Sections">
+        {TABS.map(([id, label, n, alert]) => (
+          <button key={id} type="button" className={tab === id ? 'on' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+            {label}{n != null && <span className={`n${alert ? ' alert' : ''}`}>{n}</span>}
+          </button>
         ))}
-      </div>
-
-      {/* Body */}
-      <div style={{ flex:1, overflowY:'auto' }}>
-        {loading ? (
-          <div style={{ textAlign:'center', padding:60, color:'#94A3B8', fontSize:14 }}>Loading your data…</div>
-        ) : (
-          <>
-            {tab === 'dashboard' && <DashboardTab vendor={vendor} pos={pos} payments={payments}/>}
-
-            {/* PO Cards */}
-            {tab === 'pos' && (
-              <div style={{ padding:'16px 20px' }}>
-                {pos.length === 0
-                  ? <div style={{ textAlign:'center', padding:60, color:'#94A3B8', fontSize:13 }}>No purchase orders found for your account.</div>
-                  : pos.map(po => <POCard key={po.orderId} po={po} token={token} payments={payments}/>)
-                }
-              </div>
-            )}
-
-            {/* Payments */}
-            {tab === 'payments' && (
-              <div style={{ padding:'16px 20px' }}>
-                {payments.length === 0
-                  ? <div style={{ textAlign:'center', padding:60, color:'#94A3B8', fontSize:13 }}>No payment records found.</div>
-                  : (
-                  <div style={{ background:'#fff', borderRadius:8, border:`1px solid ${BD}`, overflow:'hidden' }}>
-                    <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
-                      <thead>
-                        <tr>
-                          {['Date','Description','Amount','Mode','Status'].map(h=>(
-                            <th key={h} style={{ padding:'9px 12px', background:P, color:'#fff', fontSize:11, fontWeight:700, textAlign:'left', fontFamily:F }}>{h}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {payments.map((p,i)=>(
-                          <tr key={i} style={{ background:i%2===0?'#fff':'#F8FAFC' }}>
-                            <td style={{ padding:'9px 12px', borderBottom:`1px solid ${BD}`, fontFamily:F }}>{fmtD(p.date||p.createdAt)}</td>
-                            <td style={{ padding:'9px 12px', borderBottom:`1px solid ${BD}`, fontFamily:F }}>{p.description||p.narration||'—'}</td>
-                            <td style={{ padding:'9px 12px', borderBottom:`1px solid ${BD}`, fontWeight:700, color:G, fontFamily:F }}>₹ {Number(p.amount||0).toFixed(2)}</td>
-                            <td style={{ padding:'9px 12px', borderBottom:`1px solid ${BD}`, fontFamily:F }}>{p.mode||p.paymentMode||'—'}</td>
-                            <td style={{ padding:'9px 12px', borderBottom:`1px solid ${BD}`, fontFamily:F }}><Badge s={p.status}/></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Profile */}
-            {tab === 'profile' && (
-              <div style={{ padding:'16px 20px' }}>
-                <div style={{ maxWidth:480, background:'#fff', borderRadius:10, border:`1px solid ${BD}`, overflow:'hidden' }}>
-                  <div style={{ background:`linear-gradient(135deg,#1E293B,${P})`, padding:'18px 20px', display:'flex', alignItems:'center', gap:14 }}>
-                    <div style={{ width:48, height:48, borderRadius:12, background:'rgba(255,255,255,0.18)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:22, flexShrink:0 }}>🏢</div>
-                    <div>
-                      <div style={{ fontSize:15, fontWeight:700, color:'#fff' }}>{vendor?.name}</div>
-                      <div style={{ fontSize:11, color:'rgba(255,255,255,0.65)', marginTop:2 }}>Vendor ID: {vendor?.vendorId}</div>
-                    </div>
-                  </div>
-                  <div style={{ padding:'14px 18px' }}>
-                    {[['Email', vendor?.email],['Company ID', vendor?.companyId],['Vendor ID', vendor?.vendorId],['Portal Access','Active']].map(([l,v])=>(
-                      <div key={l} style={{ display:'flex', padding:'9px 0', borderBottom:`1px solid #F1F5F9` }}>
-                        <span style={{ fontSize:12, color:'#6B7280', fontWeight:600, minWidth:140 }}>{l}</span>
-                        <span style={{ fontSize:12, color:'#1E293B' }}>{v||'—'}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
+      </nav>
+      <main className="vp-main">
+        {loading ? <div className="vp-loading">Loading your data…</div>
+          : err ? <div className="vp-loading" style={{ color: 'var(--bad)' }}>{err}</div>
+            : <>
+              {tab === 'dashboard' && <DashboardTab vendor={vendor} st={st} go={setTab}/>}
+              {tab === 'pos' && <PosTab pos={pos} st={st} token={token}
+                renderBill={(po, onClose, onCreated) => <CreateBillModal po={po} token={token} onClose={onClose} onCreated={onCreated}/>}/>}
+              {tab === 'grn' && <GrnTab st={st}/>}
+              {tab === 'bills' && <BillsTab st={st}/>}
+              {tab === 'payments' && <PaymentsTab st={st}/>}
+              {tab === 'dues' && <DuesTab st={st}/>}
+              {tab === 'rejected' && <RejectedTab st={st}/>}
+              {tab === 'profile' && <ProfileTab vendor={vendor}/>}
+            </>}
+      </main>
     </div>
   );
 }

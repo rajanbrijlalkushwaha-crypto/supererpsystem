@@ -34,7 +34,7 @@ const extOf = name => String(name || '').split('.').pop().slice(0, 4);
 
 const newItem = () => ({ _id: uid(), type: 'Manufactured', source: 'buy', itemCode: '', description: '', hsnCode: '', dueDate: '', qty: 1, unit: 'NOS', rate: '', gst: 18, bom: [] });
 /* a charge is either a typed amount (mode 'amount') or a % of the products' taxable value (mode 'pct') */
-const newCharge = () => ({ _id: uid(), chargeType: 'Packing & Forwarding', description: '', mode: 'amount', pct: '', amount: '', gst: 18 });
+const newCharge = () => ({ _id: uid(), chargeType: 'Packing & Forwarding', description: '', hsnCode: '', mode: 'amount', pct: '', amount: '', gst: 18 });
 /* add-on items: supplied with the order (AC, TV, fridge, furniture…), price already inside the product rate.
    Same shape the classic order / delivery challan / PO screens use. */
 const ADDON_CATS = ['Accessory', 'Spare Part', 'AMC', 'Free Item', 'Documentation', 'Training', 'Other'];
@@ -840,7 +840,7 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
             <button type="button" className="so-add" disabled={busy} onClick={() => setCharges(xs => [...xs, newCharge()])}>+ Add charge</button></>)}
           {charges.length ? (
             <div className="so-tw"><table className="so-t">
-              <thead><tr><th /><th>Charge</th><th style={{ width: '28%' }}>Description</th><th>Calculate</th><th className="r">% / Amount</th><th className="r">Amount</th><th>GST %</th><th className="r">Total</th><th className="x" /></tr></thead>
+              <thead><tr><th /><th>Charge</th><th style={{ width: '24%' }}>Description</th><th title="Left blank: the bill uses the main product's HSN (charges that go with the goods are a composite supply)">HSN / SAC</th><th>Calculate</th><th className="r">% / Amount</th><th className="r">Amount</th><th>GST %</th><th className="r">Total</th><th className="x" /></tr></thead>
               <tbody>{charges.map((c, i) => {
                 const a = chargeAmt(c, t.iNet);
                 return (
@@ -848,6 +848,8 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
                     <td className="sn">{i + 1}</td>
                     <td style={{ width: 200 }}><select value={c.chargeType} onChange={e => setCharge(i, 'chargeType', e.target.value)} disabled={busy} aria-label="Charge">{CHARGE_TYPES.map(x => <option key={x} value={x}>{x}</option>)}</select></td>
                     <td><input value={c.description} onChange={e => setCharge(i, 'description', e.target.value)} disabled={busy} placeholder="Details (optional)" aria-label="Charge description" /></td>
+                    <td style={{ width: 100 }}><input value={c.hsnCode || ''} onChange={e => setCharge(i, 'hsnCode', e.target.value.replace(/\D/g, '').slice(0, 8))} disabled={busy} className="mono"
+                      placeholder={(items.find(it => it.hsnCode) || {}).hsnCode || 'HSN/SAC'} title="Blank: the main product's HSN is used on the bill" aria-label="Charge HSN / SAC" /></td>
                     <td style={{ width: 178 }}>
                       <div className="so-seg" role="radiogroup" aria-label="How to calculate">
                         <button type="button" role="radio" aria-checked={c.mode !== 'pct'} className={c.mode !== 'pct' ? 'on' : ''} disabled={busy} onClick={() => setCharge(i, 'mode', 'amount')}>Amount</button>

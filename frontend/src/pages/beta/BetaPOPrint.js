@@ -5,7 +5,7 @@ import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
 import { termsHtml } from './BetaTerms';
 import { vendorCode } from './vendorCode';
-import { previewFrame, previewPdf, withTeal, signHtml, prodText, finalPdf, partyMeta } from './printKit';
+import { previewFrame, previewPdf, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -203,7 +203,7 @@ ${termsHtml(po, { pay: false, skip: ['freight'] })}
   </tr></tbody>
 </table>
 </div>
-<div class="pby"><div class="jur">SUBJECT TO AHMEDABAD JURISDICTION &nbsp;|&nbsp; This is a Computer Generated Purchase Order</div><div class="pl">Printed by Super ERP System &nbsp;|&nbsp; Created by : ${esc(createdBy)} &nbsp;|&nbsp; Printed by : ${esc(who(user) || '—')} &nbsp;|&nbsp; ${esc(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div></div>
+<div class="pby"><div class="jur">${jurLine(co) ? `${esc(jurLine(co))} &nbsp;|&nbsp; ` : ''}This is a Computer Generated Purchase Order</div><div class="pl">Printed by Super ERP System &nbsp;|&nbsp; Created by : ${esc(createdBy)} &nbsp;|&nbsp; Printed by : ${esc(who(user) || '—')} &nbsp;|&nbsp; ${esc(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div></div>
 </body></html>`;
 
   // laid out at the printable A4 width so the blank row can fill the page to the bottom
@@ -238,13 +238,13 @@ ${termsHtml(po, { pay: false, skip: ['freight'] })}
       // the order + its files as one PDF, with the signatures on the order and the page signatures on the files;
       // made again (in the open preview) after each signing
       const base = withTeal('<!DOCTYPE html>' + w.document.documentElement.outerHTML);
-      const pack = async () => {
-        const pg = await signHtml(base, meta.sign);
+      const pack = async (opt = {}) => {   // opt.noSign: the same PDF without any signature
+        const pg = await signHtml(base, opt.noSign ? null : meta.sign);
         const res = await axios.post(`/api/purchase-orders/${po.orderId}/print-pack`, { companyId, html: pg }, { params: { companyId }, responseType: 'blob' });
-        return { r: res, page: pg, blob: await finalPdf(res.data, meta.sign) };
+        return { r: res, page: pg, blob: opt.noSign ? res.data : await finalPdf(res.data, meta.sign) };
       };
       const { r, page, blob } = await pack();
-      meta.rebuild = async () => (await pack()).blob;
+      meta.rebuild = async opt => (await pack(opt)).blob;
       let notPrinted = [];
       try { notPrinted = JSON.parse(decodeURIComponent(r.headers['x-not-printed'] || '%5B%5D')); } catch { notPrinted = []; }
       const t = w.document.title; fr.remove();

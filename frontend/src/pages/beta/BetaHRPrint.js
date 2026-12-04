@@ -2,6 +2,7 @@
  * Same bordered A4 look as the Sales Order / Delivery Challan; each fills the page (data-fill) and opens in the preview. */
 import axios from 'axios';
 import { brandLine } from '../../utils/printBranding';
+import { jurLine } from './printKit';
 import { salaryFor } from './BetaHRKit';
 import { escHtml as esc, nlHtml as nl, inrText as inr, pageHtml as page, showPage as printPage, LETTER_CSS, logoOf, longDate, nowText, dmy, inWords } from './BetaCertPrint';
 
@@ -13,7 +14,7 @@ ol.tc { margin:1px 0 0 16px; } ol.tc li { margin:0 0 2px; text-align:justify; fo
 tr.tot td { font-weight:bold; background:#F2F2F2; }
 .net { font-size:11pt; font-weight:bold; }`;
 const gross = s => ['basic', 'hra', 'conveyance', 'special', 'other'].reduce((t, k) => t + (Number(s?.[k]) || 0), 0);
-const jur = co => `<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>`;
+const jur = co => `<div class="foot">${esc(jurLine(co))}</div>`;
 const terms = text => `<ol class="tc">${String(text || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean).map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
 
 async function head(co, title, sub, kv) {
@@ -156,7 +157,7 @@ ${await head(co, 'SALARY SLIP', `FOR THE MONTH OF ${monthLabel(month).toUpperCas
   <td class="sg"><b>Employee</b><div class="sp"></div><div class="sl">Signature</div></td>
   <td class="sg"><b style="display:block; text-align:right">For ${esc(co.companyName || co.name)}</b><div class="sp"></div><div class="tri"><span>Prepared By</span><span>Verified By</span><span>Authorised Signatory</span></div></td>
 </tr></tbody></table>
-<div class="foot">This is a computer generated salary slip &nbsp;|&nbsp; SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">This is a computer generated salary slip &nbsp;|&nbsp; ${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`));
 }

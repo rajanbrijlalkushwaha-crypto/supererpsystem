@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { can } from '../../utils/permissions';
 import { CSS as SALES_CSS, BIG, fyOf, FyFilter, fyCounts, useClearSel } from './BetaSales';
 import { n, num, money, fdate, dash } from './BetaSalesBill';
-import POForm, { poQtyOf, mfgOf, onSoLine, soItemName, soLines } from './BetaPOForm';
+import POForm, { PO_OFF, poQtyOf, mfgOf, onSoLine, soItemName, soLines, soShowOrder } from './BetaPOForm';
 import { printPO } from './BetaPOPrint';
 import { printOrderPending } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
@@ -30,6 +30,7 @@ const ST = {
   pending:  ['P', '#F79009', 'Approval pending'],
   approved: ['A', '#16A34A', 'Approved'],
   rejected: ['R', '#D92D20', 'Rejected'],
+  cancelled: ['C', '#98A2B3', 'Cancelled'],
 };
 const stOf = s => ST[s] || ST.draft;
 
@@ -37,6 +38,9 @@ const PO_LIST_CSS = `
 /* thin black lines between columns; headings centred and wrapped */
 .sb-t.pl th { white-space:normal; overflow:visible; text-overflow:clip; line-height:1.2; text-align:center; vertical-align:middle; border-right:1px solid #A9CDD2; }
 .sb-t.pl td { border-right:1px solid #000; }
+/* a cancelled PO: greyed and struck through */
+.sb-t.pl tbody.cx td { color:#98A2B3; text-decoration:line-through; }
+.sb-t.pl tbody.cx td:last-child { text-decoration:none; }
 .sb-t.pl th:last-child { border-right:none; }
 .sb-t.pl td.r { text-align:right; }
 .sb-tbtn.ok { color:#067647; border-color:#067647; } .sb-tbtn.ok:hover:not(:disabled) { background:#067647; color:#fff; }
@@ -92,7 +96,7 @@ export default function BetaPO() {
   const soMap = useMemo(() => { const m = {}; (orders || []).forEach(o => { m[String(o.orderId)] = o; }); return m; }, [orders]);
   const posByOrder = useMemo(() => {
     const m = {};
-    (pos || []).forEach(p => { if (p.linkedSalesOrderId && p.status !== 'rejected') (m[String(p.linkedSalesOrderId)] = m[String(p.linkedSalesOrderId)] || []).push(p); });
+    (pos || []).forEach(p => { if (p.linkedSalesOrderId && !PO_OFF.includes(p.status)) (m[String(p.linkedSalesOrderId)] = m[String(p.linkedSalesOrderId)] || []).push(p); });
     return m;
   }, [pos]);
   const groups = useMemo(() => {
@@ -104,8 +108,9 @@ export default function BetaPO() {
     const done = poQtyOf(o, pos, null);
     const mf = mfgOf(o, jobs);
     const mine = posByOrder[String(o.orderId)] || [];
-    const items = soLines(o).map((it, i) => ({ it, i, done: done[i], mfg: mf.qty[i], jobs: mf.jobs[i], due: Math.max(0, n(it.qty) - done[i] - mf.qty[i]),
-      lines: mine.flatMap(p => (p.items || []).filter(pl => onSoLine(pl, it, i)).map(pl => ({ p, pl }))) })).filter(x => soItemName(x.it));
+    const sl = soLines(o);   // each product, then its add-ons
+    const items = soShowOrder(o).map(i => { const it = sl[i]; return { it, i, done: done[i], mfg: mf.qty[i], jobs: mf.jobs[i], due: Math.max(0, n(it.qty) - done[i] - mf.qty[i]),
+      lines: mine.flatMap(p => (p.items || []).filter(pl => onSoLine(pl, it, i)).map(pl => ({ p, pl }))) }; }).filter(x => soItemName(x.it));
     return { o, items, due: items.reduce((a, x) => a + x.due, 0) };
   }).sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, pos, posByOrder, jobs]);
   const pendingOrders = useMemo(() => orderRows.filter(r => r.due > 0), [orderRows]);
@@ -160,7 +165,7 @@ export default function BetaPO() {
           }}
           onEdit={p => { setNote(null); setEditing(p); }} setNote={setNote}
           onStatus={async (p, s) => {
-            try { await setStatus(p, s); setNote(`PO ${p.poNo || p.orderId} ${s === 'approved' ? 'approved' : s === 'rejected' ? 'rejected' : 'updated'}.`); return true; }
+            try { await setStatus(p, s); setNote(`PO ${p.poNo || p.orderId} ${s === 'approved' ? 'approved' : s === 'rejected' ? 'rejected' : s === 'cancelled' ? 'cancelled — its qty is back in Order Pending' : 'updated'}.`); return true; }
             catch (e) { setNote(e.response?.data?.error || 'Could not change the PO status.'); return false; }
           }}
           onDeleted={p => { setReload(x => x + 1); setNote(`Deleted PO ${p.poNo || p.orderId} (${p.vendorName || '—'}).`); }} />
@@ -187,7 +192,7 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
   const [fySel, setFySel] = useState(() => (kind === 'list' ? [fyOf(new Date())] : []));   // current FY by default on the PO list
   const [q, setQ] = useState('');
   const [selId, setSelId] = useState(null);
-  const [ask, setAsk] = useState(null);   // { kind: 'delete' | 'reject' | 'approve', p }
+  const [ask, setAsk] = useState(null);   // { kind: 'delete' | 'reject' | 'approve' | 'cancel', p }
   const [busy, setBusy] = useState(false);
   useClearSel(ask ? null : selId, setSelId, '.sb-t tbody.og, .sb-tools, .sb-ask');
   const all = useMemo(() => list || [], [list]);
@@ -198,7 +203,8 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
       && (!w.length || w.every(x => `${p.poNo || ''} ${p.orderId} ${p.vendorName || ''} ${vendorCode(p)} ${p.vendorGstin || ''} ${soMap[String(p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(p.linkedSalesOrderId)]?.customerName || ''} ${(p.items || []).map(i => i.itemName).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap]);
   const sel = shown.find(p => String(p.orderId) === String(selId)) || null;
-  const sum = k => shown.reduce((s, p) => s + n(p[k]), 0);
+  const live = shown.filter(p => p.status !== 'cancelled');
+  const sum = k => live.reduce((s, p) => s + n(p[k]), 0);
 
   const doDelete = async p => {
     setBusy(true);
@@ -221,22 +227,25 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
           </>}
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onPrint(sel)}><Svg name="file" size={13} />Print</button>
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>
+          {kind === 'list' && <button type="button" className="sb-tbtn del" disabled={!sel || busy || sel.status === 'cancelled'} title={sel?.status === 'cancelled' ? 'This PO is already cancelled' : 'Cancel this PO (it stays in the list as Cancelled)'} onClick={() => setAsk({ kind: 'cancel', p: sel })}><Svg name="x" size={13} />Cancel PO</button>}
           <button type="button" className="sb-tbtn del" disabled={!sel || busy} onClick={() => setAsk({ kind: 'delete', p: sel })}><Svg name="x" size={13} />Delete</button>
         </div>
       </>, slot)}
       {ask && (
         <div className={`sb-ask${ask.kind === 'approve' ? ' ok' : ''}`} role="alertdialog" aria-label="Confirm">
           <span>{ask.kind === 'delete' ? <><b>Delete PO {ask.p.poNo || ask.p.orderId}</b> ({ask.p.vendorName || '—'}, ₹ {money(ask.p.grandTotal)})? This cannot be undone.</>
+            : ask.kind === 'cancel' ? <><b>Cancel PO {ask.p.poNo || ask.p.orderId}</b> ({ask.p.vendorName || '—'}, ₹ {money(ask.p.grandTotal)})? It stays in the list as Cancelled; its qty goes back to Order Pending and it is left out of dues and totals.</>
             : ask.kind === 'approve' ? <><b>Approve PO {ask.p.poNo || ask.p.orderId}</b> — {ask.p.vendorName || '—'}, ₹ {money(ask.p.grandTotal)}?</>
               : <><b>Reject PO {ask.p.poNo || ask.p.orderId}</b> — {ask.p.vendorName || '—'}? It moves to Reject; it can be edited and sent again.</>}</span>
-          <button type="button" className="sb-abtn" onClick={() => setAsk(null)} disabled={busy}>Cancel</button>
+          <button type="button" className="sb-abtn" onClick={() => setAsk(null)} disabled={busy}>{ask.kind === 'cancel' ? 'No' : 'Cancel'}</button>
           {ask.kind === 'delete' && <button type="button" className="sb-abtn danger" onClick={() => doDelete(ask.p)} disabled={busy}>{busy ? 'Deleting…' : 'Yes, delete'}</button>}
           {ask.kind === 'approve' && <button type="button" className="sb-abtn" style={{ background: '#067647', borderColor: '#067647', color: '#fff' }} onClick={() => doStatus(ask.p, 'approved')} disabled={busy}>{busy ? 'Approving…' : 'Yes, approve'}</button>}
+          {ask.kind === 'cancel' && <button type="button" className="sb-abtn danger" onClick={() => doStatus(ask.p, 'cancelled')} disabled={busy}>{busy ? 'Cancelling…' : 'Yes, cancel PO'}</button>}
           {ask.kind === 'reject' && <button type="button" className="sb-abtn danger" onClick={() => doStatus(ask.p, 'rejected')} disabled={busy}>{busy ? 'Rejecting…' : 'Yes, reject'}</button>}
         </div>
       )}
       <div className="sb-kpi">
-        <div className="sb-k"><small>POs</small><b>{shown.length}</b></div>
+        <div className="sb-k"><small>POs</small><b>{live.length}{live.length < shown.length ? <small style={{ fontWeight: 500 }}> + {shown.length - live.length} cancelled</small> : null}</b></div>
         <div className="sb-k"><small>Taxable</small><b>₹ {BIG.format(sum('subTotal'))}</b></div>
         <div className="sb-k"><small>GST</small><b>₹ {BIG.format(sum('totalGST'))}</b></div>
         <div className="sb-k ok"><small>PO Amount</small><b>₹ {BIG.format(sum('grandTotal'))}</b></div>
@@ -257,7 +266,7 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
                 /* the order line of this product (its SO qty) */
                 const soQty = pl => { const it = so && soLines(so).find((x, i) => onSoLine(pl, x, i)); return it ? `${num(n(it.qty))} ${it.unit || ''}` : null; };
                 return (
-                  <tbody key={id} className={`og${selId === id ? ' sel' : ''}`} onClick={() => setSelId(id)} onDoubleClick={() => { setSelId(id); onEdit(p); }}
+                  <tbody key={id} className={`og${selId === id ? ' sel' : ''}${p.status === 'cancelled' ? ' cx' : ''}`} onClick={() => setSelId(id)} onDoubleClick={() => { setSelId(id); onEdit(p); }}
                     title="Click to select · double-click to edit" aria-selected={selId === id}>
                     {rowsOf.map((pl, i) => {
                       const v = pl ? lineVal(pl) : null, oq = pl ? soQty(pl) : null;
@@ -290,7 +299,7 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
                 );
               })}
           {!loading && shown.length > 0 && <tfoot><tr>
-            <td colSpan={9}>Total ({shown.length} POs — PO amounts incl. freight / round off)</td><td className="r">{money(sum('subTotal'))}</td><td className="r">{money(sum('totalGST'))}</td><td className="r">{money(sum('grandTotal'))}</td><td colSpan={2} />
+            <td colSpan={9}>Total ({live.length} POs{live.length < shown.length ? ', cancelled left out' : ''} — PO amounts incl. freight / round off)</td><td className="r">{money(sum('subTotal'))}</td><td className="r">{money(sum('totalGST'))}</td><td className="r">{money(sum('grandTotal'))}</td><td colSpan={2} />
           </tr></tfoot>}
         </table>
       </div>

@@ -4,8 +4,9 @@ import axios from 'axios';
 import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
-import { previewFrame, prodText, partyMeta } from './printKit';
+import { previewFrame, prodText, partyMeta, jurLine } from './printKit';
 import { ewayOfBill, withEwayPage } from './BetaEwayPrint';
+import { addonOwner, askAddons } from './addonLink';
 
 const n = v => parseFloat(v) || 0;
 const AMT = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -25,6 +26,16 @@ async function logoOf(co) {
   } catch { return ''; }
 }
 
+/* the signature boxes stand as tall as their row (the bank details beside them are often taller), so
+   "Customer's Seal & Signature" / "for <company>" stay at the top and "Authorised Signatory" at the bottom */
+function sigFill(doc) {
+  doc.querySelectorAll('td.sig > div').forEach(d => {
+    const td = d.parentElement, cs = doc.defaultView.getComputedStyle(td);
+    const h = td.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+    if (h > 0) d.style.minHeight = `${Math.floor(h)}px`;
+  });
+}
+
 /* laid out at the printable A4 size so the blank item row can stretch the invoice to the bottom of the page */
 function printHtml(html, id, collect, meta) {
   document.getElementById(id)?.remove();
@@ -37,6 +48,7 @@ function printHtml(html, id, collect, meta) {
   w.document.open(); w.document.write(html); w.document.close();
   // collect: give back the laid-out page (for one PDF with other documents) instead of printing it
   return new Promise(res => setTimeout(() => {
+    sigFill(w.document);
     fillPage(w.document);
     if (collect) { const page = '<!DOCTYPE html>' + w.document.documentElement.outerHTML; fr.remove(); res({ page, meta: meta || {} }); return; }   // for one PDF with other documents
     previewFrame(fr, undefined, meta); res();
@@ -58,8 +70,10 @@ export async function billFull(bill, co = {}) {
 }
 
 /* ewayPage: the e-way bill (when the bill has one) as a separate page after the invoice — false when it is printed elsewhere */
-export async function printSalesBill({ b: bill, order, company, user, collect, ewayPage = true }) {
+export async function printSalesBill({ b: bill, order, company, user, collect, ewayPage = true, addons: aoGiven }) {
   const co = company || {}, o = order || {};
+  const showAo = await askAddons((bill.addons || []).filter(a => n(a.qty) > 0).length, 'tax invoice', { given: aoGiven, collect });
+  if (showAo === null) return undefined;   // cancelled
   const b = await billFull(bill, co);
   const logo = await logoOf(co);
   const intra = b.gstType === 'intrastate' || (!b.gstType && n(b.totalCGST) > 0);
@@ -75,28 +89,42 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const taxCols = intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>';
   const cols = intra ? 11 : 10;
 
+  const mainHsn = String((items.find(li => !(li.unit === 'LOT' && li.itemIdx == null) && String(li.hsnCode || '').trim()) || {}).hsnCode || '').trim();
+  // add-on items right under the product they go with (older bills: the link is read from the order); the rest after all lines
+  const ads = (showAo ? b.addons || [] : []).filter(a => n(a.qty) > 0).map(a => {
+    let fi = a.forItemIdx != null && a.forItemIdx !== '' ? Number(a.forItemIdx) : -1;
+    if (a.forItemIdx == null && a.addonIdx != null && (o.addons || [])[Number(a.addonIdx)]) fi = addonOwner(o.addons[Number(a.addonIdx)], o.items || []);
+    return { a, fi: fi >= 0 && items.some(li => li.itemIdx != null && Number(li.itemIdx) === fi) ? fi : -1 };
+  });
+  const aoRow = (a, no, sub) => `<tr class="it${sub ? ' sub' : ''}">
+      <td class="c">${no}</td>
+      <td>${sub ? '↳ ' : ''}<b>${esc(a.description)}</b> <span class="mut">(add-on${sub ? '' : ' with the order'} — price included)</span>${a.remarks ? `<div class="mut">${esc(a.remarks)}</div>` : ''}</td>
+      <td class="c"></td><td class="r">${QTY.format(n(a.qty))}</td><td class="c">${esc(a.unit || '')}</td>
+      <td class="r">—</td><td class="r">—</td><td class="c"></td>${intra ? '<td class="r"></td><td class="r"></td>' : '<td class="r"></td>'}<td class="r">—</td></tr>`;
+  let sl = 0;
   const rows = items.map((li, i) => {
     const g = n(li.gstAmt ?? (n(li.cgst) + n(li.sgst) + n(li.igst)));
     const charge = li.unit === 'LOT' && li.itemIdx == null;
+    sl += 1;
+    const nx = items[i + 1], lastOfLine = li.itemIdx != null && !(nx && nx.itemIdx != null && Number(nx.itemIdx) === Number(li.itemIdx));
+    const mine = lastOfLine ? ads.filter(x => x.fi === Number(li.itemIdx)) : [];
+    const no = sl;
     return `<tr class="it">
-      <td class="c">${i + 1}</td>
+      <td class="c">${no}</td>
       <td><b>${esc(li.description)}</b>${li.chargePct ? ` <span class="mut">(${QTY.format(li.chargePct)}% of taxable)</span>` : ''}</td>
-      <td class="c">${esc(String(li.hsnCode || '').trim())}</td>
+      <td class="c">${esc(String(li.hsnCode || '').trim() || (charge ? mainHsn : ''))}</td>
       <td class="r">${charge ? '' : QTY.format(n(li.qty))}</td><td class="c">${charge ? '' : esc(li.unit || '')}</td>
       <td class="r">${charge ? '' : amt(li.rate)}</td><td class="r">${amt(li.taxable)}</td><td class="c">${QTY.format(n(li.gstPct))}%</td>
       ${intra ? `<td class="r">${amt(li.cgst ?? g / 2)}</td><td class="r">${amt(li.sgst ?? g / 2)}</td>` : `<td class="r">${amt(li.igst ?? g)}</td>`}
-      <td class="r">${amt(n(li.taxable) + g)}</td></tr>`;
-  }).join('') + (b.addons || []).filter(a => n(a.qty) > 0).map((a, k) => `<tr class="it">
-      <td class="c">${items.length + k + 1}</td>
-      <td><b>${esc(a.description)}</b> <span class="mut">(add-on — price included)</span>${a.remarks ? `<div class="mut">${esc(a.remarks)}</div>` : ''}</td>
-      <td class="c"></td><td class="r">${QTY.format(n(a.qty))}</td><td class="c">${esc(a.unit || '')}</td>
-      <td class="r">—</td><td class="r">—</td><td class="c"></td>${intra ? '<td class="r"></td><td class="r"></td>' : '<td class="r"></td>'}<td class="r">—</td></tr>`).join('');
+      <td class="r">${amt(n(li.taxable) + g)}</td></tr>${mine.map((x, j) => aoRow(x.a, `${no}.${j + 1}`, true)).join('')}`;
+  }).join('') + ads.filter(x => x.fi < 0).map(x => { sl += 1; return aoRow(x.a, sl, false); }).join('');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(b.billToName || b.partyName)}<title>Tax Invoice ${esc(b.billNo || b.billId)}</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 body { font-family:Arial, Helvetica, sans-serif; font-size:8.6pt; color:#000; background:#fff; line-height:1.35; }
 table { width:100%; border-collapse:collapse; font-size:inherit; }
+.doc { padding:0 1px 1px; }   /* keeps the outer border lines (half outside the table) inside the page */
 .doc > table { margin-top:-1px; } .doc > table:first-child { margin-top:0; }
 .doc > table > tbody > tr > td, .doc > table > thead > tr > th { border:1px solid #000; padding:4px 6px; vertical-align:top; }
 .c { text-align:center; } .r { text-align:right; white-space:nowrap; }
@@ -116,11 +144,12 @@ table { width:100%; border-collapse:collapse; font-size:inherit; }
 .kv.ew td:first-child { width:84px; }
 .hd th { background:#F5F5F5; font-weight:bold; font-size:7.8pt; text-align:center; padding:4px 3px !important; }
 tr.it td { border-top:0 !important; border-bottom:0 !important; }
+tr.sub td:nth-child(2) { padding-left:18px; }
 tr.fill td { height:10mm; border-top:0 !important; }
 tr.tot td { font-weight:bold; background:#F2F2F2; }
 .sum td { border:0 !important; padding:2px 0 !important; } .sum td:last-child { text-align:right; white-space:nowrap; }
 .sum tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !important; padding-top:4px !important; }
-.sig { height:22mm; text-align:right; vertical-align:bottom !important; }
+.sig { height:22mm; text-align:right; vertical-align:top !important; }
 .sig.cust { text-align:left; } .sig.cust span { font-size:7.6pt; color:#333; }
 .foot { display:flex; flex-direction:column; align-items:center; gap:1px; padding:4px 0 0; font-size:8pt; }
 .foot span { font-size:7.6pt; color:#333; }
@@ -201,11 +230,11 @@ tr.tot td { font-weight:bold; background:#F2F2F2; }
       ${co.pan ? `<div style="margin-top:3px">Company's PAN: <b>${esc(co.pan)}</b></div>` : ''}
       <div class="lbl" style="margin-top:5px">Declaration</div>
       <div class="mut">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div></td>
-    <td class="sig cust"><div style="height:100%; display:flex; flex-direction:column; justify-content:space-between;"><b>Customer's Seal &amp; Signature</b><span></span></div></td>
-    <td class="sig"><div style="height:100%; display:flex; flex-direction:column; justify-content:space-between;"><b>for ${esc(co.companyName || co.name || '')}</b><span>Authorised Signatory</span></div></td>
+    <td class="sig cust"><div style="min-height:22mm; display:flex; flex-direction:column; justify-content:space-between;"><b>Customer's Seal &amp; Signature</b><span></span></div></td>
+    <td class="sig"><div style="min-height:22mm; display:flex; flex-direction:column; justify-content:space-between;"><b>for ${esc(co.companyName || co.name || '')}</b><span>Authorised Signatory</span></div></td>
   </tr></tbody>
 </table>
-<div class="foot">${co.city ? `<b>SUBJECT TO ${esc(String(co.city).toUpperCase())} JURISDICTION</b>` : ''}<span>This is a Computer Generated Invoice</span></div>
+<div class="foot">${jurLine(co) ? `<b>${esc(jurLine(co))}</b>` : ''}<span>This is a Computer Generated Invoice</span></div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>Printed: ${esc(now())}</span></div>
 </body></html>`;
@@ -214,7 +243,7 @@ tr.tot td { font-weight:bold; background:#F2F2F2; }
   const poRef = [o.customerPO, o.poDate && `dt. ${d(o.poDate)}`].filter(Boolean).join(' ');
   const meta = {
     sign: bill.billId ? { type: 'salesBill', id: bill.billId, perm: 'salesBill' } : null,
-    reprint: () => printSalesBill({ b: bill, order, company, user }),
+    reprint: () => printSalesBill({ b: bill, order, company, user, addons: showAo }),
     to: o.billToEmail || o.email || undefined,
     mail: {
       subject: `Tax Invoice ${b.billNo || b.billId}${o.customerPO ? ` against your PO ${poRef}` : ''} – ${prodText(goods.map(li => li.description))}`,

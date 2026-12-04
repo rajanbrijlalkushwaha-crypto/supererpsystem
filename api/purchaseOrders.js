@@ -341,7 +341,7 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
     const poOldStatus = ex.status;
     const poNewStatus = data.status;
     const poAction = poNewStatus !== poOldStatus
-      ? (poNewStatus === 'approved' ? 'approved' : poNewStatus === 'rejected' ? 'rejected' : 'status_changed')
+      ? (poNewStatus === 'approved' ? 'approved' : poNewStatus === 'rejected' ? 'rejected' : poNewStatus === 'cancelled' ? 'cancelled' : 'status_changed')
       : 'edited';
     const poExtra = poNewStatus !== poOldStatus ? { from: poOldStatus, to: poNewStatus } : {};
     saveJson(poJsonPath(companyId, orderId), { ...data, updatedAt: new Date().toISOString(),

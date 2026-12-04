@@ -11,6 +11,7 @@ import { STATES } from './BetaGstFetch';
 import { fyOf } from './BetaSales';
 import { TermsRows, standardTerms, cleanTerms } from './BetaTerms';
 import { vendorCode } from './vendorCode';
+import { addonOwner } from './addonLink';
 
 const GST_RATES = [0, 5, 12, 18, 28];
 const CHARGE_TYPES = ['Freight', 'Packing & Forwarding', 'Loading / Unloading', 'Transport', 'Installation', 'Erection & Commissioning', 'Insurance', 'Other'];
@@ -68,16 +69,29 @@ export const soItemName = it => it.description || it.itemName || '';
 export const soLines = o => [
   ...(o.items || []),
   ...(o.addons || []).filter(a => a && String(a.description || '').trim() && n(a.qty) > 0)
-    .map(a => ({ description: a.description, qty: a.qty, unit: a.unit || 'NOS', gst: 18, additionalDesc: a.remarks || '', addon: true })),
+    .map(a => ({ description: a.description, qty: a.qty, unit: a.unit || 'NOS', gst: 18, additionalDesc: a.remarks || '', addon: true, owner: addonOwner(a, o.items || []) })),
 ];
+/* the line nos. of soLines in the order to show them: each product, then its add-ons, then the add-ons of the whole order
+   (soLines itself keeps its order — a PO line remembers its line no.) */
+export const soShowOrder = o => {
+  const ls = soLines(o), out = [];
+  ls.forEach((it, i) => {
+    if (it.addon) return;
+    out.push(i);
+    ls.forEach((x, j) => { if (x.addon && x.owner === i) out.push(j); });
+  });
+  ls.forEach((x, j) => { if (x.addon && !out.includes(j)) out.push(j); });
+  return out;
+};
 /* is this PO line the same product as that order line? (item code first, else the name) */
 export const sameItem = (pl, it) => (pl.itemCode && it.itemCode && String(pl.itemCode) === String(it.itemCode)) || (key(pl.itemName || pl.description) && key(pl.itemName || pl.description) === key(soItemName(it)));
 /* is this PO line for order line no. idx? A PO line imported from the order remembers its line (soLine) —
    needed when several order lines have the same name (Cabin, Cabin …). Older PO lines match by code / name. */
 export const onSoLine = (pl, it, idx) => (Number.isInteger(pl.soLine) ? pl.soLine === idx : sameItem(pl, it));
-/* per order line: qty already on other (not rejected) POs of this order */
+/* per order line: qty already on other (not rejected / cancelled) POs of this order */
+export const PO_OFF = ['rejected', 'cancelled'];   // POs that hold no qty
 export function poQtyOf(order, pos, skipId) {
-  const mine = (pos || []).filter(p => String(p.linkedSalesOrderId) === String(order.orderId) && p.status !== 'rejected' && String(p.orderId) !== String(skipId));
+  const mine = (pos || []).filter(p => String(p.linkedSalesOrderId) === String(order.orderId) && !PO_OFF.includes(p.status) && String(p.orderId) !== String(skipId));
   return soLines(order).map((it, idx) => mine.reduce((s, p) => s + (p.items || []).filter(pl => onSoLine(pl, it, idx)).reduce((a, pl) => a + n(pl.qty), 0), 0));
 }
 
@@ -129,7 +143,8 @@ const PO_CSS = `
 .cf-kv td.po-ro .mut { color:#98A2B3; }
 .po-srch { display:flex; }
 .po-srch input { flex:1; min-width:0; cursor:pointer; border-radius:2px 0 0 2px; background:#fff; }
-.po-for { display:flex; flex-wrap:wrap; gap:16px; font-size:12.5px; } .po-for label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.po-for { display:flex; flex-wrap:wrap; gap:6px 22px; font-size:12.5px; } .po-for label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap; flex:0 0 auto; width:auto; }
+.po-for input[type="radio"] { width:15px !important; height:15px !important; min-width:0 !important; flex:0 0 15px; margin:0; padding:0; box-shadow:none; accent-color:#0E5F68; cursor:pointer; }
 .po-rmw { display:block; margin-top:2px; font-size:11px; color:#B54708; }
 .po-clr { width:30px; flex-shrink:0; border:1px solid #C9D7DA; border-left:none; background:#fff; color:#98A2B3; cursor:pointer; font-size:16px; }
 .po-clr:hover { color:#D92D20; }
@@ -146,6 +161,8 @@ const PO_CSS = `
 .po-pks label { display:inline-flex; align-items:center; gap:6px; color:#475467; font-size:12px; white-space:nowrap; cursor:pointer; }
 .po-pkl { overflow-y:auto; flex:1; }
 .po-ot, .po-it { width:100%; border-collapse:collapse; table-layout:fixed; }
+.po-aor > td:nth-child(2) { padding-left:28px !important; }
+.po-sl { display:inline-block; min-width:20px; color:#667085; font-weight:600; }
 .po-ao { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
 .po-ot th, .po-it th { position:sticky; top:0; z-index:1; background:#D4EBEE; color:#000; font-size:11px; font-weight:700; padding:6px 8px; text-align:center; border-bottom:1px solid #A9CDD2; border-right:1px solid #A9CDD2; }
 .po-ot td, .po-it td { padding:6px 8px; border-bottom:1px solid #EDF2F3; border-right:1px solid #000; vertical-align:top; color:#101828; }
@@ -377,7 +394,8 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   const impOver = !!imp && soLines(imp.order).some((it, i) => imp.rows[i].on && n(imp.rows[i].qty) > Math.max(0, n(it.qty) - imp.done[i] - ((imp.mfg || [])[i] || 0)) + 0.0001);
   const doImport = () => {
     const { order: o, rows } = imp;
-    const picked = soLines(o).map((it, i) => ({ it, i, r: rows[i] })).filter(x => x.r.on && n(x.r.qty) > 0);
+    const sl = soLines(o);   // each product, then its add-ons
+    const picked = soShowOrder(o).map(i => ({ it: sl[i], i, r: rows[i] })).filter(x => x.r.on && n(x.r.qty) > 0);
     const out = lines.filter(l => l.itemName.trim() || n(l.rate)).map(l => ({ ...l }));
     const pairs = [];
     const linked = String(v.orderId) === String(o.orderId);
@@ -569,12 +587,15 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                 <thead><tr><th style={{ width: 34 }}><input type="checkbox" aria-label="All items" checked={imp.rows.every(r => r.on)} onChange={e => { const on = e.target.checked; setImp(x => ({ ...x, rows: x.rows.map(r => ({ ...r, on })) })); }} /></th>
                   <th>Item</th><th style={{ width: 80 }}>Unit</th><th style={{ width: 92 }}>Order Qty</th><th style={{ width: 100 }}>Already on PO</th><th style={{ width: 110 }}>Our factory</th><th style={{ width: 84 }}>Due</th><th style={{ width: 110 }}>This PO Qty</th></tr></thead>
                 <tbody>
-                  {soLines(imp.order).map((it, i) => {
+                  {(() => { const sl = soLines(imp.order); const pno = {}; sl.forEach((x, j) => { if (!x.addon) pno[j] = Object.keys(pno).length + 1; }); return soShowOrder(imp.order).map(i => {
+                    const it = sl[i];
                     const r = imp.rows[i], mq = (imp.mfg || [])[i] || 0, due = Math.max(0, n(it.qty) - imp.done[i] - mq), over = r.on && n(r.qty) > due;
+                    const own = it.addon && it.owner >= 0 ? sl[it.owner] : null;
                     return (
-                      <tr key={i} className={r.on ? 'on' : ''}>
+                      <tr key={i} className={`${r.on ? 'on' : ''}${it.addon ? ' po-aor' : ''}`}>
                         <td className="c"><input type="checkbox" checked={r.on} aria-label={`Take ${soItemName(it)}`} onChange={e => { const on = e.target.checked; setImp(x => ({ ...x, rows: x.rows.map((y, j) => (j === i ? { ...y, on } : y)) })); }} /></td>
-                        <td><b>{soItemName(it) || '—'}</b>{it.addon ? <span className="po-ao">Add-on</span> : null}{it.additionalDesc ? <small>{it.additionalDesc}</small> : null}</td>
+                        <td>{it.addon ? '↳ ' : <span className="po-sl">{pno[i]}.</span>}<b>{soItemName(it) || '—'}</b>{it.addon ? <span className="po-ao">Add-on</span> : null}
+                          {it.addon ? <small>{own ? `with ${pno[it.owner]}. ${soItemName(own)}` : 'with the whole order'}</small> : null}{it.additionalDesc ? <small>{it.additionalDesc}</small> : null}</td>
                         <td className="c">{it.unit || 'NOS'}</td>
                         <td className="c">{n(it.qty)}</td>
                         <td className={`c${imp.done[i] ? ' warn' : ' mut'}`}>{imp.done[i] || 0}</td>
@@ -585,7 +606,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                           {over && <small className="ovr">{due > 0 ? `Only ${due} left` : mq ? 'Made in our factory' : 'Already on PO'}</small>}</td>
                       </tr>
                     );
-                  })}
+                  }); })()}
                 </tbody>
               </table>
             </div>
@@ -603,7 +624,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
           <span className="ic"><Svg name="cart" size={16} /></span>
           <h1>{isEdit ? 'Edit Purchase Order' : 'Create Purchase Order'}</h1>
           <span className="grow" />
-          <span className="cf-pill">{isEdit ? (status === 'pending' ? 'Approval pending' : status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : 'Draft') : 'New'}</span>
+          <span className="cf-pill">{isEdit ? (status === 'pending' ? 'Approval pending' : status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : status === 'cancelled' ? 'Cancelled' : 'Draft') : 'New'}</span>
           <div className="cf-chip"><small>PO No.</small><b>{v.poNo || '—'}</b></div>
         </div>
 
@@ -884,7 +905,7 @@ function OrderPicker({ orders, pos, jobs, skipId, onPick, onClose }) {
     const mf = mfgOf(o, jobs).qty;
     const qty = soLines(o).reduce((s, it) => s + n(it.qty), 0);
     const due = soLines(o).reduce((s, it, i) => s + Math.max(0, n(it.qty) - done[i] - mf[i]), 0);
-    const poCount = (pos || []).filter(p => String(p.linkedSalesOrderId) === String(o.orderId) && p.status !== 'rejected' && String(p.orderId) !== String(skipId)).length;
+    const poCount = (pos || []).filter(p => String(p.linkedSalesOrderId) === String(o.orderId) && !PO_OFF.includes(p.status) && String(p.orderId) !== String(skipId)).length;
     return { o, qty, due, poCount };
   }), [orders, pos, skipId]);
   const shown = useMemo(() => {
@@ -949,7 +970,7 @@ function VendorPicker({ vendors, pos, onPick, onClose }) {
     const m = {};
     vendors.forEach(v => {
       const ids = [String(v.vendorId), String(v.vendorCode || '')].filter(Boolean), nm = key(v.vendorName);
-      m[String(v.vendorId)] = (pos || []).filter(p => p.status !== 'rejected'
+      m[String(v.vendorId)] = (pos || []).filter(p => !PO_OFF.includes(p.status)
         && (ids.includes(String(p.vendorId || '')) || ids.includes(String(p.vendorCode || '')) || (!p.vendorId && !p.vendorCode && nm && key(p.vendorName) === nm))).length;
     });
     return m;

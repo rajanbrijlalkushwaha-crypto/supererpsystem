@@ -149,6 +149,8 @@ router.get('/me', (req, res) => {
     name: session.name, role: session.role,
     email: u?.email || '',
     permissions: u?.permissions ?? null,
+    designation: u?.designation || '', department: u?.department || '',
+    fullName: [u?.firstName, u?.middleName, u?.lastName].filter(Boolean).join(' '),
   });
 });
 

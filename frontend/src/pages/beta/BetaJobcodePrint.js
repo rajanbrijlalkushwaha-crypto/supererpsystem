@@ -1,5 +1,6 @@
 /* Jobcode prints — Job Cost Sheet / Project Closure Report (A4, bordered like the Sales Order / Delivery Challan, fills the page). */
 import { brandLine } from '../../utils/printBranding';
+import { jurLine } from './printKit';
 import { escHtml as esc, nlHtml as nl, inrText as inr, pageHtml as page, showPage as printPage, LETTER_CSS, logoOf, nowText, dmy } from './BetaCertPrint';
 
 const CSS = LETTER_CSS + `
@@ -59,7 +60,7 @@ export async function printJobCost({ job: j, company, user, closure }) {
   <td class="sg"><b>Project manager</b><div class="sp" style="height:13mm"></div><div class="sl">Projects</div></td>
   <td class="sg"><b>Approved by</b><div class="sp" style="height:13mm"></div><div class="sl">Director</div></td>
 </tr></tbody></table>
-<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`));
 }

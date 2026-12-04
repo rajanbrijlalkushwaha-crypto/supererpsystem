@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import { printSO } from './BetaSOPrint';
+import { withAddons } from './addonLink';
 import { withLatestClient, latestClientPatch } from '../../utils/latestClient';
 import { Svg } from '../../components/ui/Icon';
 
@@ -69,6 +70,10 @@ const CSS = `
 .ov-t td { border-right:1px solid #000; }
 .ov-t .r { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .ov-t td.sn { color:#667085; width:34px; }
+.ov-t tr.ov-ao td { padding-top:4px; padding-bottom:4px; font-size:12px; color:#344054; }
+.ov-t .ov-aon { padding-left:14px; }
+.ov-t .ov-aor { padding-left:28px; font-size:11.5px; color:#667085; }
+.ov-t .ov-tag { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
 .ov-t tbody tr:nth-child(even) td { background:#FAFCFC; }
 .ov-empty { padding:14px; font-size:12.5px; color:#98A2B3; text-align:center; }
 .ov-sum { display:grid; grid-template-columns:1fr 360px; gap:0; margin-bottom:10px; }
@@ -248,10 +253,23 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
             {items.length ? (
               <table className="ov-t">
                 <thead><tr><th>#</th><th>Product</th><th>Item Code</th><th>HSN</th><th>Due Date</th><th className="r">Qty</th><th>Unit</th><th className="r">Rate</th><th className="r">GST %</th><th className="r">Amount</th><th className="r">Total</th></tr></thead>
-                <tbody>{items.map((it, i) => {
+                <tbody>{withAddons(o.items, o.addons, it => it && itemName(it), x => x.description).map(r => {
+                  if (r.kind === 'addon') {
+                    const x = r.a;
+                    return (
+                      <tr key={`a${r.i}`} className="ov-ao">
+                        <td className="sn">{r.sub ? `${r.no}.${r.sub}` : r.no}</td>
+                        <td colSpan={4}><span className="ov-aon">{r.sub ? '↳ ' : ''}<b>{x.description}</b><span className="ov-tag">Add-on{x.category ? ` · ${x.category}` : ''}</span>{!r.sub && <span className="ov-tag">With the order</span>}</span>
+                          {x.remarks ? <div className="ov-aor">{x.remarks}</div> : null}</td>
+                        <td className="r">{n(x.qty)}</td><td>{dash(x.unit)}</td>
+                        <td className="r" colSpan={4}>{x.includedInPrice === false ? 'Not in price' : 'Included in price'}</td>
+                      </tr>
+                    );
+                  }
+                  const it = r.it, i = r.no - 1;
                   const a = n(it.qty) * n(it.rate), g = n(it.gstPercent ?? it.gst);
                   return (
-                    <tr key={it._id || i}>
+                    <tr key={it._id || `i${r.i}`}>
                       <td className="sn">{i + 1}</td><td><b>{itemName(it)}</b></td><td>{dash(it.itemCode)}</td><td>{dash(it.hsnCode)}</td>
                       <td>{it.dueDate ? fdate(it.dueDate) : '—'}</td><td className="r">{n(it.qty)}</td><td>{dash(it.unit)}</td>
                       <td className="r">{amt(it.rate)}</td><td className="r">{g}%</td><td className="r">{amt(a)}</td><td className="r"><b>{amt(a * (1 + g / 100))}</b></td>
@@ -261,19 +279,6 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
               </table>
             ) : <div className="ov-empty">No products.</div>}
           </div>
-
-          {(o.addons || []).filter(a => a && a.description).length > 0 && (
-            <div className="ov-card">
-              {head('box', 'Add-on Items', <><span className="grow" /><small>supplied with the order</small></>)}
-              <table className="ov-t">
-                <thead><tr><th>#</th><th>Item</th><th>Category</th><th>Specification / remarks</th><th className="r">Qty</th><th>Unit</th><th>In price</th></tr></thead>
-                <tbody>{o.addons.filter(a => a && a.description).map((a, i) => (
-                  <tr key={i}><td className="sn">{i + 1}</td><td><b>{a.description}</b></td><td>{dash(a.category)}</td><td>{dash(a.remarks)}</td>
-                    <td className="r">{n(a.qty)}</td><td>{dash(a.unit)}</td><td>{a.includedInPrice === false ? 'No' : 'Yes'}</td></tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
 
           <div className="ov-card">
             {head('plus', 'Additional Charges')}

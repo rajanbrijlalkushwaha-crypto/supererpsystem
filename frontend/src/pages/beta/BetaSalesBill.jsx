@@ -12,6 +12,7 @@ import axios from 'axios';
 import { Svg } from '../../components/ui/Icon';
 import { useAuth } from '../../context/AuthContext';
 import { addonsOf, addonFill } from './BetaDispatch';
+import { addonOwner } from './addonLink';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -55,7 +56,7 @@ const orderCharges = o => {
   (o.charges || []).forEach(c => {
     if (!c) return;
     const pct = c.mode === 'pct' ? n(c.pct) : 0;   // saved in the order as "% of products' taxable"
-    if (n(c.amount) > 0 || pct > 0) out.push({ label: c.chargeType || c.description || 'Additional Charge', amount: n(c.amount), gst: c.withoutGst ? 0 : n(c.gst), mode: pct > 0 ? 'pct' : 'amount', pct });
+    if (n(c.amount) > 0 || pct > 0) out.push({ label: c.chargeType || c.description || 'Additional Charge', amount: n(c.amount), gst: c.withoutGst ? 0 : n(c.gst), mode: pct > 0 ? 'pct' : 'amount', pct, hsnCode: String(c.hsnCode || '').trim() });
   });
   if (n(o.packingCharges) > 0) out.push({ label: 'Packing & Forwarding', amount: n(o.packingCharges), gst: 0, mode: 'amount', pct: 0 });
   if (n(o.freightCharges) > 0) out.push({ label: 'Freight / Transport', amount: n(o.freightCharges), gst: 0, mode: 'amount', pct: 0 });
@@ -406,7 +407,8 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     const sug = addonFill(ads, bl.lines.map(l => ({ idx: l.idx, ordered: l.ordered, left: l.pending })), idx => n(qty[idx]));
     setAq(a => { const nx = { ...a }; ads.forEach(x => { if (!aqTyped.current.has(x.i)) nx[x.i] = sug[x.i] ? String(sug[x.i]) : ''; }); return nx; });
   }, [qty]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const billAddons = ads.filter(x => n(aq[x.i]) > 0).map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]) }));
+  const forIdx = a => { const k = addonOwner(a, order?.items); return k >= 0 ? k : ''; };   // the product the add-on goes with
+  const billAddons = ads.filter(x => n(aq[x.i]) > 0).map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), forItemIdx: forIdx(x.a) }));
 
   /* PDF product lines → bill qty for order products with the same rate (other products set to 0) */
   const applyPdfQty = (items, b) => {
@@ -438,6 +440,8 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
         cgst: intra ? r2(g / 2) : 0, sgst: intra ? r2(g - r2(g / 2)) : 0, igst: intra ? 0 : g, total: r2(taxable + g) });
     });
     const prodSub = r2(lines.reduce((t, l) => t + l.taxable, 0));
+    // charges that go with the goods (packing, freight, insurance…) take the main product's HSN unless the order gives one
+    const mainHsn = String((lines.find(l => String(l.hsnCode || '').trim()) || bl.lines.find(l => String(l.hsn || '').trim()) || {}).hsnCode || (bl.lines.find(l => String(l.hsn || '').trim()) || {}).hsn || '').trim();
     const prodGst = r2(lines.reduce((t, l) => t + l.gstAmt, 0));
     const chAmt = {};
     chg.forEach(c => {
@@ -445,7 +449,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
       chAmt[c.key] = a;
       if (a <= 0) return;
       const g = r2(a * n(c.gst) / 100);
-      lines.push({ description: c.label, hsnCode: '', unit: 'LOT', qty: 1, rate: a, taxable: a, gstPct: n(c.gst), gstAmt: g,
+      lines.push({ description: c.label, hsnCode: String(c.ord?.hsnCode || '').trim() || mainHsn, unit: 'LOT', qty: 1, rate: a, taxable: a, gstPct: n(c.gst), gstAmt: g,
         cgst: intra ? r2(g / 2) : 0, sgst: intra ? r2(g - r2(g / 2)) : 0, igst: intra ? 0 : g, total: r2(a + g), ...(c.mode === 'pct' ? { chargePct: n(c.pct) } : {}) });
     });
     const s = k => r2(lines.reduce((t, l) => t + l[k], 0));
@@ -586,7 +590,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
             ? billAddons.map(x => ({ ...x, qty: Math.min(x.qty, Math.max(0, (n((o.addons || [])[x.addonIdx]?.qty) || 1) - (sentA[x.addonIdx] || 0))) })).filter(x => x.qty > 0)
             : lastLot ? (Array.isArray(o.addons) ? o.addons : []).map((a, i) => ({ a, i, left: Math.max(0, (n(a.qty) || 1) - (sentA[i] || 0)) }))
               .filter(x => x.a && x.a.description && x.left > 0)
-              .map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: x.left })) : [];
+              .map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: x.left, forItemIdx: forIdx(x.a) })) : [];
           const dcR = await axios.post('/api/delivery-challans', {
             companyId, dcDate: payload.billDate, dcType: 'with-bill', linkedBillId: billId, invoiceNo: payload.billNo, invoiceDate: payload.billDate,
             createdBy: { id: me?.id, name: me?.name || me?.username || '', username: me?.username || '' },

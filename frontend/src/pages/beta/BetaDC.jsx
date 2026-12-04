@@ -12,8 +12,9 @@ import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
 import { Svg } from '../../components/ui/Icon';
 import { CSS as SALES_CSS, BIG, fyOf, FyFilter, fyCounts, useClearSel } from './BetaSales';
-import { n, num, amt, fdate, dash, lineOwner, isIntra, cnsByOrderOf } from './BetaSalesBill';
-import { dispatchOf, billMode, addonFill } from './BetaDispatch';
+import { n, num, amt, fdate, dash, lineOwner, isIntra, cnsByOrderOf, billMode } from './BetaSalesBill';
+import { dispatchOf, addonFill } from './BetaDispatch';
+import { addonOwner } from './addonLink';
 import { printDC, billOfDc, printMerged, printPortalEwb, printDcWithPortal, uploadPortalPdf } from './BetaDCPrint';
 import { printSalesBill, billFull } from './BetaSalesPrint';
 import { ewayOfBill, ewayOfDc, printEwayOnly } from './BetaEwayPrint';
@@ -656,7 +657,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
         invoiceNo: head.dcType === 'against-bill' && bill ? (bill.billNo || bill.billId) : '',
         invoiceDate: head.dcType === 'against-bill' && bill ? (bill.billDate || '') : '',
         items: sendItems.flatMap(l => partsOf(l).filter(p => p.q > 0).map(p => ({ itemIdx: l.idx, itemCode: l.code, description: l.name, hsnCode: l.hsn, unit: l.unit, qty: p.q, rate: l.rate, gst: l.gstPct, ...fromV(p.v) }))),
-        addons: sendAddons.map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), ...fromOf(`a${x.i}`) })),
+        addons: sendAddons.map(x => { const fi = addonOwner(x.a, o.items); return { addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), forItemIdx: fi >= 0 ? fi : '', ...fromOf(`a${x.i}`) }; }),
         totalValue: r2(value), totalGst: r2(gstAmt), grandTotal: r2(value + gstAmt), gstSplit: intra ? 'intra' : 'inter',
         cgst: intra ? r2(gstAmt / 2) : 0, sgst: intra ? r2(gstAmt / 2) : 0, igst: intra ? 0 : r2(gstAmt),
       };
@@ -796,9 +797,13 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
           <div className="sf-ch"><span className="ico"><Svg name="plus" size={13} /></span><b>Add-on items to send</b><small>price included in the products · qty follows the products above (change it if needed)</small></div>
           <table className="sf-t">
             <thead><tr><th>Sl</th><th>Item</th><th>Specification</th><th className="r">Ordered</th><th className="r">Sent</th><th className="r">Left</th><th className="r">Send now</th></tr></thead>
-            <tbody>{dp.addons.map((x, k) => (
+            <tbody>{dp.addons.map(x => {   // each add-on with the product it goes with, in the order of the products above
+              const fi = addonOwner(x.a, order?.items), li = dp.lines.findIndex(l => l.idx === fi);
+              return { x, li, sl: li >= 0 ? li : 1e9 };
+            }).sort((p, q) => p.sl - q.sl).map(({ x, li }, k) => (
               <tr key={x.i} className={x.toSend <= 0 && !n(aq[x.i]) ? 'off' : ''}>
-                <td>{k + 1}</td><td><b>{x.a.description}</b>{fromSel(`a${x.i}`, { description: x.a.description }, n(aq[x.i]))}</td><td>{dash(x.a.remarks)}</td>
+                <td>{k + 1}</td><td><b>{x.a.description}</b>
+                  <div style={{ fontSize: 11, color: '#667085', marginTop: 1 }}>{li >= 0 ? `↳ with product Sl ${li + 1} · ${dp.lines[li].name}` : 'with the whole order'}</div>{fromSel(`a${x.i}`, { description: x.a.description }, n(aq[x.i]))}</td><td>{dash(x.a.remarks)}</td>
                 <td className="r">{num(x.ordered)} <span className="mut">{x.a.unit || ''}</span></td><td className="r">{x.sent ? num(x.sent) : <span className="mut">0</span>}</td>
                 <td className={`r ${x.toSend > 0 ? 'pend' : 'done'}`}>{x.toSend > 0 ? num(x.toSend) : '✓'}</td>
                 <td className="r"><input className={`sf-q${errs[`a${x.i}`] ? ' bad' : ''}`} inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.toSend <= 0 && !n(aq[x.i])}

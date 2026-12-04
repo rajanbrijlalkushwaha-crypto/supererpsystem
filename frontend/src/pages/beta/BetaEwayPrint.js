@@ -72,33 +72,33 @@ const CSS = `
 .ewp { font-family:Arial, Helvetica, sans-serif; font-size:8.6pt; color:#000; line-height:1.35; border:1px solid #000; }
 .ewp table { width:100%; border-collapse:collapse; font-size:inherit; }
 .ewp td, .ewp th { padding:1.5px 4px; vertical-align:top; text-align:left; }
-.ewp .top { display:flex; align-items:flex-start; gap:8px; padding:6px 8px 7px; }
-.ewp .top .l { flex:1; min-width:0; }
-.ewp .ttl { text-align:center; font-size:13pt; font-weight:bold; margin-bottom:6px; }
-.ewp .ttl span { border-bottom:1.5px solid #000; padding:0 6px 1px; }
-.ewp .qr { width:31mm; text-align:center; font-size:7.4pt; font-weight:bold; }
-.ewp .qr img { width:29mm; height:29mm; display:block; margin:2px auto 0; }
-.ewp .kv td:first-child { width:62px; white-space:nowrap; } .ewp .kv td:nth-child(2) { width:8px; padding:1.5px 2px; }
-.ewp .kv b { word-break:break-all; }
-.ewp .sec { border-top:1px solid #000; }
-.ewp .sh { font-weight:bold; font-size:8.8pt; padding:3px 8px; border-bottom:1px solid #000; }
-.ewp .sb { padding:4px 8px 5px; }
-.ewp .g3 .k { white-space:nowrap; padding-right:2px; } .ewp .g3 .s { padding:1.5px 2px; }
-.ewp .g3 .v { font-weight:bold; padding-right:10px; }
-.ewp .two { display:flex; } .ewp .two > div { flex:1; padding:4px 8px 5px; min-width:0; } .ewp .two > div + div { border-left:1px solid #000; }
-.ewp .two + .two { border-top:1px solid #000; }
-.ewp .lb { font-weight:bold; margin-bottom:2px; }
-.ewp .gd th { font-weight:bold; border-bottom:1px solid #000; padding:3px 6px; vertical-align:bottom; }
-.ewp .gd td { padding:3px 6px; border-bottom:1px solid #999; }
-.ewp .gd th + th, .ewp .gd td + td { border-left:1px solid #000; }
-.ewp .gd tr:last-child td { border-bottom:0; }
-.ewp .gd tr.fill td { border-bottom:0; padding:0; }
-.ewp .tt table, .ewp .g3 { table-layout:fixed; }
-.ewp .r { text-align:right !important; white-space:nowrap; } .ewp .c { text-align:center !important; }
-.ewp .tt { border-top:1px solid #000; padding:4px 8px; }
-.ewp .tt td { padding:1.5px 4px; } .ewp .tt .k { white-space:nowrap; } .ewp .tt .s { width:8px; } .ewp .tt .v { font-weight:bold; white-space:nowrap; }
-.ewp .cx { font-weight:bold; letter-spacing:1px; border:1.5px solid #000; padding:0 6px; margin-left:6px; font-size:9pt; }
-.ewp .nt { border-top:1px solid #000; font-size:7.2pt; padding:3px 8px; display:flex; justify-content:space-between; }
+.ewp .ew-top { display:flex; align-items:flex-start; gap:8px; padding:6px 8px 7px; }
+.ewp .ew-top .ew-l { flex:1; min-width:0; }
+.ewp .ew-ttl { text-align:center; font-size:13pt; font-weight:bold; margin-bottom:6px; }
+.ewp .ew-ttl span { border-bottom:1.5px solid #000; padding:0 6px 1px; }
+.ewp .ew-qr { width:31mm; text-align:center; font-size:7.4pt; font-weight:bold; }
+.ewp .ew-qr img { width:29mm; height:29mm; display:block; margin:2px auto 0; }
+.ewp .ew-kv td:first-child { width:62px; white-space:nowrap; } .ewp .ew-kv td:nth-child(2) { width:8px; padding:1.5px 2px; }
+.ewp .ew-kv b { word-break:break-all; }
+.ewp .ew-sec { border-top:1px solid #000; }
+.ewp .ew-sh { font-weight:bold; font-size:8.8pt; padding:3px 8px; border-bottom:1px solid #000; }
+.ewp .ew-sb { padding:4px 8px 5px; }
+.ewp .ew-g3 .ew-k { white-space:nowrap; padding-right:2px; } .ewp .ew-g3 .ew-s { padding:1.5px 2px; }
+.ewp .ew-g3 .ew-v { font-weight:bold; padding-right:10px; }
+.ewp .ew-two { display:flex; } .ewp .ew-two > div { flex:1; padding:4px 8px 5px; min-width:0; } .ewp .ew-two > div + div { border-left:1px solid #000; }
+.ewp .ew-two + .ew-two { border-top:1px solid #000; }
+.ewp .ew-lb { font-weight:bold; margin-bottom:2px; }
+.ewp .ew-gd th { font-weight:bold; border-bottom:1px solid #000; padding:3px 6px; vertical-align:bottom; }
+.ewp .ew-gd td { padding:3px 6px; border-bottom:1px solid #999; }
+.ewp .ew-gd th + th, .ewp .ew-gd td + td { border-left:1px solid #000; }
+.ewp .ew-gd tr:last-child td { border-bottom:0; }
+.ewp .ew-gd tr.ew-fill td { border-bottom:0; padding:0; }
+.ewp .ew-tt table, .ewp .ew-g3 { table-layout:fixed; }
+.ewp .ew-r { text-align:right !important; white-space:nowrap; } .ewp .ew-c { text-align:center !important; }
+.ewp .ew-tt { border-top:1px solid #000; padding:4px 8px; }
+.ewp .ew-tt td { padding:1.5px 4px; } .ewp .ew-tt .ew-k { white-space:nowrap; } .ewp .ew-tt .ew-s { width:8px; } .ewp .ew-tt .ew-v { font-weight:bold; white-space:nowrap; }
+.ewp .ew-cx { font-weight:bold; letter-spacing:1px; border:1.5px solid #000; padding:0 6px; margin-left:6px; font-size:9pt; }
+.ewp .ew-nt { border-top:1px solid #000; font-size:7.2pt; padding:3px 8px; display:flex; justify-content:space-between; }
 .pb { break-before:page; page-break-before:always; }
 @media screen { .pb { margin:8mm -8mm 0; border-top:10px solid #E4E7EC; padding:8mm 8mm 0; } }`;
 
@@ -109,53 +109,53 @@ export function ewayPage(e) {
   const v = x => (x == null || x === '' ? '' : esc(x));
   const kv = (k, x) => `<tr><td>${k}</td><td>:</td><td><b>${v(x)}</b></td></tr>`;
   const cols = k => `<colgroup>${Array.from({ length: k }, () => '<col style="width:100px"><col style="width:12px"><col>').join('')}</colgroup>`;
-  const g3 = rows => `<table class="g3">${cols(rows[0].length)}<tbody>${rows.map(r => `<tr>${r.map(([k, x]) => `<td class="k">${k}</td><td class="s">:</td><td class="v">${v(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const g3 = rows => `<table class="ew-g3">${cols(rows[0].length)}<tbody>${rows.map(r => `<tr>${r.map(([k, x]) => `<td class="ew-k">${k}</td><td class="ew-s">:</td><td class="ew-v">${v(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   const tot = e.items.reduce((s, x) => ({ taxable: s.taxable + x.taxable, tax: s.tax + x.tax }), { taxable: 0, tax: 0 });
   const inter = e.fromGstin && e.toGstin && e.fromGstin.slice(0, 2) !== e.toGstin.slice(0, 2);
   const rate = g => (inter ? `${QTY.format(g)}` : `${QTY.format(g / 2)}+${QTY.format(g / 2)}`);
   const other = Math.round((n(e.value) - tot.taxable - tot.tax) * 100) / 100;
   const half = Math.round(tot.tax * 50) / 100;
-  const t = (k, x) => `<td class="k">${k}</td><td class="s">:</td><td class="v">${x}</td>`;
+  const t = (k, x) => `<td class="ew-k">${k}</td><td class="ew-s">:</td><td class="ew-v">${x}</td>`;
   const body = `<div class="ewp">
-<div class="top"><div class="l">
-  <div class="ttl"><span>e-Way Bill</span>${e.cancelled ? '<span class="cx">CANCELLED</span>' : ''}</div>
-  <table class="kv"><tbody>${kv('Doc No.', `${e.docType} - ${e.docNo || ''}`)}${kv('Date', e.docDate)}</tbody></table>
-  ${e.irn || e.ackNo ? `<table class="kv" style="margin-top:5px"><tbody>${kv('IRN', e.irn)}${kv('Ack No.', e.ackNo)}${kv('Ack Date', e.ackDate)}</tbody></table>` : ''}
-</div>${e.qr ? `<div class="qr">e-Way Bill<img src="${e.qr}" alt=""></div>` : ''}</div>
+<div class="ew-top"><div class="ew-l">
+  <div class="ew-ttl"><span>e-Way Bill</span>${e.cancelled ? '<span class="ew-cx">CANCELLED</span>' : ''}</div>
+  <table class="ew-kv"><tbody>${kv('Doc No.', `${e.docType} - ${e.docNo || ''}`)}${kv('Date', e.docDate)}</tbody></table>
+  ${e.irn || e.ackNo ? `<table class="ew-kv" style="margin-top:5px"><tbody>${kv('IRN', e.irn)}${kv('Ack No.', e.ackNo)}${kv('Ack Date', e.ackDate)}</tbody></table>` : ''}
+</div>${e.qr ? `<div class="ew-qr">e-Way Bill<img src="${e.qr}" alt=""></div>` : ''}</div>
 
-<div class="sec"><div class="sh">1. e-Way Bill Details</div><div class="sb">${g3([
+<div class="ew-sec"><div class="ew-sh">1. e-Way Bill Details</div><div class="ew-sb">${g3([
     [['e-Way Bill No.', e.no], ['Mode', modeOf(e.mode)], ['Generated Date', e.genDate]],
     [['Generated By', e.genBy], ['Approx Distance', e.distance ? `${e.distance} KM` : ''], ['Valid Upto', e.validUpto]],
     [['Supply Type', e.supplyType], ['Transaction Type', e.txnType], ['', '']],
-  ]).replace(/<td class="k"><\/td><td class="s">:<\/td>/, '<td class="k"></td><td class="s"></td>')}</div></div>
+  ]).replace(/<td class="ew-k"><\/td><td class="ew-s">:<\/td>/, '<td class="ew-k"></td><td class="ew-s"></td>')}</div></div>
 
-<div class="sec"><div class="sh">2. Address Details</div>
-  <div class="two"><div><div class="lb">From</div><div>${v(e.fromName)}</div><div>GSTIN : ${v(e.fromGstin)}</div><div>${v(e.fromState)}</div></div>
-    <div><div class="lb">To</div><div>${v(e.toName)}</div><div>GSTIN : ${v(e.toGstin || 'URP')}</div><div>${v(e.toState)}</div></div></div>
-  <div class="two"><div><div class="lb">Dispatch From</div><div>${v(e.fromAddr)}</div></div>
-    <div><div class="lb">Ship To</div><div>${v(e.toAddr)}</div></div></div>
+<div class="ew-sec"><div class="ew-sh">2. Address Details</div>
+  <div class="ew-two"><div><div class="ew-lb">From</div><div>${v(e.fromName)}</div><div>GSTIN : ${v(e.fromGstin)}</div><div>${v(e.fromState)}</div></div>
+    <div><div class="ew-lb">To</div><div>${v(e.toName)}</div><div>GSTIN : ${v(e.toGstin || 'URP')}</div><div>${v(e.toState)}</div></div></div>
+  <div class="ew-two"><div><div class="ew-lb">Dispatch From</div><div>${v(e.fromAddr)}</div></div>
+    <div><div class="ew-lb">Ship To</div><div>${v(e.toAddr)}</div></div></div>
 </div>
 
-<div class="sec"><div class="sh">3. Goods Details</div>
-  <table class="gd"><colgroup><col style="width:62px"><col><col style="width:84px"><col style="width:96px"><col style="width:70px"></colgroup>
-    <thead><tr><th>HSN Code</th><th>Product Name &amp; Desc</th><th class="r">Quantity</th><th class="r">Taxable Amt</th><th class="c">Tax Rate<br>(${inter ? 'I' : 'C+S'})</th></tr></thead>
-    <tbody>${e.items.map(x => `<tr><td><b>${v(String(x.hsn).trim())}</b></td><td>${v(x.name)}</td><td class="r">${QTY.format(x.qty)} ${v(String(x.unit).toUpperCase())}</td><td class="r"><b>${amt(x.taxable)}</b></td><td class="c">${rate(x.gst)}</td></tr>`).join('')}<tr class="fill" style="height:${Math.max(0, 78 - e.items.length * 7)}mm"><td></td><td></td><td></td><td></td><td></td></tr></tbody>
+<div class="ew-sec"><div class="ew-sh">3. Goods Details</div>
+  <table class="ew-gd"><colgroup><col style="width:62px"><col><col style="width:84px"><col style="width:96px"><col style="width:70px"></colgroup>
+    <thead><tr><th>HSN Code</th><th>Product Name &amp; Desc</th><th class="ew-r">Quantity</th><th class="ew-r">Taxable Amt</th><th class="ew-c">Tax Rate<br>(${inter ? 'I' : 'C+S'})</th></tr></thead>
+    <tbody>${e.items.map(x => `<tr><td><b>${v(String(x.hsn).trim())}</b></td><td>${v(x.name)}</td><td class="ew-r">${QTY.format(x.qty)} ${v(String(x.unit).toUpperCase())}</td><td class="ew-r"><b>${amt(x.taxable)}</b></td><td class="ew-c">${rate(x.gst)}</td></tr>`).join('')}<tr class="ew-fill" style="height:${Math.max(0, 78 - e.items.length * 7)}mm"><td></td><td></td><td></td><td></td><td></td></tr></tbody>
   </table>
-  <div class="tt"><table>${cols(3)}<tbody>
+  <div class="ew-tt"><table>${cols(3)}<tbody>
     <tr>${t('Tot. Taxable Amt', amt(tot.taxable))}${t('Other Amt', other ? amt(other) : '')}${t('Total Inv Amt', amt(e.value))}</tr>
     <tr>${inter ? `${t('IGST Amt', amt(tot.tax))}<td></td><td></td><td></td>` : `${t('CGST Amt', amt(half))}${t('SGST Amt', amt(tot.tax - half))}`}<td></td><td></td><td></td></tr>
   </tbody></table></div>
 </div>
 
-<div class="sec"><div class="sh">4. Transportation Details</div><div class="sb">${g3([
+<div class="ew-sec"><div class="ew-sh">4. Transportation Details</div><div class="ew-sb">${g3([
     [['Transporter ID', e.transporterId], ['Doc No.', e.transDocNo]],
     [['Name', e.transporterName], ['Date', e.transDocDate]],
   ])}</div></div>
 
-<div class="sec"><div class="sh">5. Vehicle Details</div><div class="sb">${g3([
+<div class="ew-sec"><div class="ew-sh">5. Vehicle Details</div><div class="ew-sb">${g3([
     [['Vehicle No.', e.vehicle], ['From', e.vehicleFrom], ['CEWB No.', e.cewb]],
   ])}</div></div>
-<div class="nt"><span>${v(e.ref)}</span><span>e-Way Bill No. ${v(e.no)}</span></div>
+<div class="ew-nt"><span>${v(e.ref)}</span><span>e-Way Bill No. ${v(e.no)}</span></div>
 </div>`;
   return { css: CSS, body };
 }

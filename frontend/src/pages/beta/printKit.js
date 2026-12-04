@@ -29,6 +29,7 @@ const PV_CSS = `
 .cpv-bar b { font-size:14px; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .cpv-bar button { border:1px solid rgba(255,255,255,.5); background:transparent; color:#fff; font:600 13px Inter, Arial, sans-serif; padding:6px 14px; border-radius:6px; cursor:pointer; }
 .cpv-bar button.pri { background:#fff; color:${TEAL}; border-color:#fff; }
+.cpv-bar button.ic { display:inline-flex; align-items:center; justify-content:center; min-width:40px; padding:5px 9px; } .cpv-bar button.ic svg { flex-shrink:0; display:block; }
 .cpv-bar button:hover:not(:disabled) { filter:brightness(1.1); } .cpv-bar button:disabled { opacity:.6; cursor:default; }
 .cpv-bar .x { font-size:18px; line-height:1; padding:4px 10px; }
 .cpv-msg { padding:6px 12px; background:#FFFAEB; color:#B54708; font-size:12px; border-bottom:1px solid #FEDF89; }
@@ -36,6 +37,8 @@ const PV_CSS = `
 .cpv-main { flex:1; min-height:0; display:flex; position:relative; }
 .cpv { position:relative; }`;
 /* the client / vendor a printed document is for: <meta name="party" content="…"> in its page */
+/* "SUBJECT TO <city> JURISDICTION" — the same on every document: the company's jurisdiction (Company master), else its city */
+export const jurLine = co => { const c = String(co?.jurisdiction || co?.city || '').trim(); return c ? `SUBJECT TO ${c.toUpperCase()} JURISDICTION` : ''; };
 export const partyMeta = name => (name ? `<meta name="party" content="${String(name).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">` : '');
 const partyOf = html => ((String(html || '').match(/<meta name="party" content="([^"]*)"/) || [])[1] || '')
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&').trim();
@@ -220,6 +223,104 @@ function mailPanel(box, getDoc, title, opts) {
   setTimeout(() => $('#cpm-to').focus(), 50);
 }
 
+
+/* ── send the document on the user's own WhatsApp (linked on the WhatsApp page) ──
+   the party's mobile numbers (client / vendor contact persons) are ticked; any chat or group can be ticked too */
+const WA_CSS = `
+.cpw .tg { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid #DCE6E8; border-radius:6px; background:#fff; margin-bottom:5px; cursor:pointer; font-size:12.5px; }
+.cpw .tg:hover { background:#F2F7F8; } .cpw .tg input { margin:0; accent-color:#00A884; }
+.cpw .tg span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cpw .tg small { color:#667085; font-size:11px; white-space:nowrap; }
+.cpw .tg em { font-style:normal; font-size:10px; font-weight:700; color:#fff; background:#00A884; border-radius:3px; padding:1px 5px; }
+.cpw .lst { max-height:240px; overflow:auto; }
+.cpw .pick { font-size:12px; color:#067647; font-weight:600; }
+.cpw .sg { display:flex; gap:14px; font-size:12.5px; } .cpw .sg label { display:flex; align-items:center; gap:5px; font-weight:600; color:#101828; margin:0; }
+.cpw .off { padding:14px; border:1px solid #FEDF89; background:#FFFAEB; color:#7A4A00; border-radius:8px; font-size:13px; line-height:1.5; }
+.cpw .off a { color:#03444f; font-weight:700; }
+.cpw .cpm-f button { background:#00A884; }`;
+const escH = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+async function waPanel(box, title, opts, { makePdf, hasSign }) {
+  box.querySelector('.cpm')?.remove();
+  if (!document.getElementById('cpw-css')) { const s = document.createElement('style'); s.id = 'cpw-css'; s.textContent = WA_CSS; document.head.appendChild(s); }
+  const pn = document.createElement('div'); pn.className = 'cpm cpw';
+  pn.innerHTML = `<div class="cpm-h"><b>Send on WhatsApp</b><button type="button" data-w="x" aria-label="Close">×</button></div><div class="cpm-b"><div class="hint">Checking your WhatsApp…</div></div>`;
+  box.querySelector('.cpv-main').appendChild(pn);
+  const $ = s => pn.querySelector(s);
+  pn.addEventListener('click', e => { if (e.target.closest('[data-w="x"]')) pn.remove(); });
+  let st = {}; try { st = (await axios.get('/api/whatsapp/status')).data || {}; } catch { st = {}; }
+  if (st.status !== 'open') {
+    $('.cpm-b').innerHTML = `<div class="off">Your WhatsApp is not connected${st.status === 'connecting' ? ' yet — it is connecting, try again in a moment' : ''}.<br>Open <a href="/beta/whatsapp" target="_blank" rel="noopener">WhatsApp</a> and scan the QR code once with your phone, then send from here.</div>`;
+    return;
+  }
+  const party = opts.party || partyOf(opts.html || opts.mailHtml);
+  const [phones, chats, signed] = await Promise.all([
+    party ? axios.get('/api/whatsapp/party-phones', { params: { name: party } }).then(r => r.data || []).catch(() => []) : [],
+    axios.get('/api/whatsapp/chats').then(r => r.data || []).catch(() => []),
+    hasSign(),
+  ]);
+  const docName = docBase(opts, title);
+  $('.cpm-b').innerHTML = `
+    <div><label>${party ? `Numbers of ${escH(party)}` : 'Party numbers'}</label>
+      ${phones.length ? phones.map((p, i) => `<label class="tg"><input type="checkbox" data-ph="${p.phone}" ${i === 0 ? 'checked' : ''}><span>${escH(p.name || party)}</span><small>+${p.phone}</small></label>`).join('')
+        : '<div class="hint">No mobile number saved for this party — write one below or pick a chat.</div>'}</div>
+    <div><label for="cpw-no">Other number</label><input type="text" id="cpw-no" inputmode="tel" placeholder="e.g. 98765 43210 (several: separate with a comma)"></div>
+    <div><label for="cpw-q">Your chats &amp; groups <span class="pick"></span></label><input type="text" id="cpw-q" placeholder="Search a chat or group…" autocomplete="off">
+      <div class="lst" style="margin-top:6px"></div></div>
+    ${signed ? '<div><label>Signature</label><div class="sg"><label><input type="radio" name="cpw-sg" value="with" checked> With signature</label><label><input type="radio" name="cpw-sg" value="without"> Without signature</label></div></div>' : ''}
+    <div><label for="cpw-msg">Message</label><textarea id="cpw-msg" style="min-height:90px"></textarea></div>
+    <div><label>Document</label><div class="att"><i>PDF</i><input type="text" value="${escH(docName)}" aria-label="File name"><span style="flex:0;color:#667085">.pdf</span></div></div>`;
+  const foot = document.createElement('div'); foot.className = 'cpm-f';
+  foot.innerHTML = '<span class="st" role="status"></span><button type="button" data-w="send">Send on WhatsApp</button>';
+  pn.appendChild(foot);
+  $('#cpw-msg').value = `Dear Sir / Madam,\n\nPlease find attached ${title}.`;
+  const picked = new Set();
+  const draw = () => {
+    const w = $('#cpw-q').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = chats.filter(c => !w.length || w.every(x => `${c.name} ${c.id.split('@')[0]}`.toLowerCase().includes(x)));
+    // ticked ones first, then groups and chats as they are (newest first)
+    const show = [...list.filter(c => picked.has(c.id)), ...list.filter(c => !picked.has(c.id))].slice(0, 200);
+    $('.lst').innerHTML = show.length ? show.map(c => `<label class="tg"><input type="checkbox" data-jid="${escH(c.id)}" ${picked.has(c.id) ? 'checked' : ''}><span>${escH(c.name)}</span>${c.group ? '<em>GROUP</em>' : `${c.num ? `<small>+${escH(c.num)}</small>` : ''}`}</label>`).join('')
+      : '<div class="hint">No chat matches.</div>';
+    $('.pick').textContent = picked.size ? `· ${picked.size} picked` : '';
+  };
+  draw();
+  $('#cpw-q').addEventListener('input', draw);
+  $('.lst').addEventListener('change', e => { const j = e.target.dataset?.jid; if (!j) return; if (e.target.checked) picked.add(j); else picked.delete(j); $('.pick').textContent = picked.size ? `· ${picked.size} picked` : ''; });
+  const say = (t, k = '') => { const e = foot.querySelector('.st'); e.textContent = t; e.className = `st ${k}`; };
+  foot.querySelector('button').addEventListener('click', async ev => {
+    const b = ev.currentTarget;
+    const nums = [...pn.querySelectorAll('input[data-ph]:checked')].map(x => x.dataset.ph)
+      .concat($('#cpw-no').value.split(/[,;]+/).map(x => x.replace(/\D/g, '')).filter(x => x.length >= 10));
+    if (!nums.length && !picked.size) { say('Tick a number, write one, or pick a chat / group.', 'err'); return; }
+    b.disabled = true;
+    try {
+      say('Finding the numbers on WhatsApp…');
+      const jids = new Set(picked), bad = [];
+      for (const ph of nums) {
+        try { jids.add((await axios.post('/api/whatsapp/number', { phone: ph })).data.jid); }
+        catch (e2) { bad.push(e2.response?.data?.error || `+${ph}: not found`); }
+      }
+      if (!jids.size) { say(bad.join(' '), 'err'); b.disabled = false; return; }
+      say('Making the PDF…');
+      const noSign = signed && pn.querySelector('input[name="cpw-sg"]:checked')?.value === 'without';
+      const blob = await makePdf(noSign);
+      const name = `${($('.att input').value || docName).trim() || docName}.pdf`;
+      let ok = 0; const fail = [...bad];
+      for (const jid of jids) {
+        say(`Sending ${ok + 1} of ${jids.size}…`);
+        const fd = new FormData();
+        fd.append('jid', jid); fd.append('caption', $('#cpw-msg').value);
+        fd.append('file', new File([blob], name, { type: 'application/pdf' }));
+        try { await axios.post('/api/whatsapp/send-file', fd); ok += 1; }
+        catch (e3) { fail.push(e3.response?.data?.error || 'Could not send.'); }
+      }
+      say(ok ? `Sent to ${ok} chat${ok > 1 ? 's' : ''}.${fail.length ? ` Not sent: ${fail.join(' ')}` : ''}` : fail.join(' '), ok && !fail.length ? 'ok' : 'err');
+      if (ok) b.textContent = 'Sent ✓';
+      if (!ok || fail.length) b.disabled = false;
+    } catch (e4) { say(e4.response?.data?.error || e4.message || 'Could not send.', 'err'); b.disabled = false; }
+  });
+}
+
 /* products for an e-mail subject: "A, B + 3 more" */
 export const prodText = names => { const l = names.map(x => String(x || '').trim()).filter(Boolean); return l.length ? l.slice(0, 2).join(', ') + (l.length > 2 ? ` + ${l.length - 2} more` : '') : ''; };
 
@@ -322,6 +423,15 @@ export async function signHtml(html, sign) {
   } finally { fr.remove(); }
 }
 const SIGN_CSS = `
+.cpq { position:absolute; inset:0; z-index:8; display:flex; align-items:center; justify-content:center; background:rgba(16,24,40,.35); }
+.cpq .w { width:340px; max-width:calc(100% - 32px); background:#fff; border-radius:12px; padding:18px; box-shadow:0 18px 40px rgba(16,24,40,.3); font:13px Inter, Arial, sans-serif; color:#101828; }
+.cpq b { display:block; font-size:15px; }
+.cpq small { display:block; margin-top:4px; color:#475467; font-size:13px; }
+.cpq .b { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.cpq button { height:34px; padding:0 14px; border-radius:8px; border:1px solid #D0D5DD; background:#fff; color:#101828; font:600 13px Inter, Arial, sans-serif; cursor:pointer; }
+.cpq button.pri { background:#03444f; border-color:#03444f; color:#fff; }
+.cpq button.gh { border-color:transparent; color:#667085; margin-left:auto; }
+.cpq button:hover { filter:brightness(.96); }
 .cps { position:absolute; right:12px; top:46px; z-index:6; width:330px; background:#fff; border:1px solid #DCE6E8; border-radius:10px; box-shadow:0 14px 34px rgba(16,24,40,.22); padding:10px; font:13px Inter, Arial, sans-serif; color:#101828; }
 .cps h4 { margin:2px 4px 8px; font-size:13px; }
 .cps .r { display:flex; align-items:center; gap:10px; padding:8px; border-radius:8px; }
@@ -462,7 +572,7 @@ export function openPreview(title, opts) {
   if (opts.html) opts = { ...opts, html: withTeal(opts.html) };
   const ov = document.createElement('div'); ov.id = 'cpv-root'; ov.className = 'cpv-ov';
   ov.innerHTML = `<div class="cpv" role="dialog" aria-modal="true" aria-label="Print preview"><div class="cpv-bar"><b></b>
-    ${opts.html ? '<button type="button" data-a="zoom" title="See the whole page / read at full size">100%</button>' : ''}${opts.sign ? '<button type="button" data-a="sign">✍ Sign</button>' : ''}<button type="button" data-a="mail">✉ Email</button><button type="button" data-a="save">Save PDF</button><button type="button" class="pri" data-a="print">Print</button><button type="button" class="x" data-a="close" aria-label="Close">×</button></div>
+    ${opts.html ? '<button type="button" data-a="zoom" title="See the whole page / read at full size">100%</button>' : ''}${opts.sign ? '<button type="button" data-a="sign">✍ Sign</button>' : ''}<button type="button" class="ic" data-a="mail" title="Email" aria-label="Email"><svg width="20" height="16" viewBox="0 0 52 42" aria-hidden="true"><path fill="#4285F4" d="M3.6 42h8.4V21.6L0 12.6v25.8C0 40.4 1.6 42 3.6 42z"/><path fill="#34A853" d="M40 42h8.4c2 0 3.6-1.6 3.6-3.6V12.6l-12 9z"/><path fill="#FBBC04" d="M40 6v15.6l12-9V7.8c0-4.4-5-7-8.6-4.3z"/><path fill="#EA4335" d="M12 21.6V6l14 10.5L40 6v15.6L26 32.1z"/><path fill="#C5221F" d="M0 7.8v4.8l12 9V6L8.6 3.5C5 .8 0 3.4 0 7.8z"/></svg></button><button type="button" class="ic" data-a="wa" title="WhatsApp" aria-label="Send on WhatsApp"><svg class="wa-ic" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true"><path fill="#25D366" d="M16 2.7C8.7 2.7 2.8 8.6 2.8 15.9c0 2.3.6 4.6 1.8 6.6L2.7 29.3l7-1.8c1.9 1 4.1 1.6 6.3 1.6 7.3 0 13.2-5.9 13.2-13.2S23.3 2.7 16 2.7z"/><path fill="#fff" d="M23.4 19.3c-.3-.2-1.9-.9-2.2-1-.3-.1-.5-.2-.7.2-.2.3-.8 1-1 1.2-.2.2-.4.2-.7.1-.3-.2-1.4-.5-2.6-1.6-1-.9-1.6-1.9-1.8-2.2-.2-.3 0-.5.1-.7l.5-.6c.2-.2.2-.3.3-.6.1-.2.1-.4 0-.6-.1-.2-.7-1.8-1-2.4-.3-.6-.5-.5-.7-.5h-.6c-.2 0-.6.1-.9.4-.3.3-1.2 1.1-1.2 2.8s1.2 3.2 1.4 3.5c.2.2 2.4 3.6 5.7 5 .8.3 1.4.5 1.9.7.8.3 1.5.2 2.1.1.6-.1 1.9-.8 2.2-1.5.3-.7.3-1.4.2-1.5-.1-.1-.3-.2-.6-.4z"/></svg></button><button type="button" class="ic" data-a="save" title="Save PDF" aria-label="Save PDF"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M6 1.5h9.5L21 7v15.5H6z"/><path fill="#F3B4B5" d="M15.5 1.5V7H21z"/><rect x="2.5" y="11" width="16" height="8.5" rx="1.6" fill="#E5252A"/><text x="10.5" y="17.6" font-size="6.4" font-weight="700" text-anchor="middle" fill="#fff" font-family="Arial, sans-serif">PDF</text></svg></button><button type="button" class="pri ic" data-a="print" title="Print" aria-label="Print"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button><button type="button" class="x" data-a="close" aria-label="Close">×</button></div>
     <div class="cpv-main"><iframe title="Preview"></iframe></div></div>`;
   const docTitle = title || titleOf(opts.html);
   let signsP = loadSigns(opts.sign);
@@ -505,15 +615,96 @@ export function openPreview(title, opts) {
   } else fr.src = opts.pdfUrl + '#view=Fit';
   const msg = t => { let m = ov.querySelector('.cpv-msg'); if (!m) { m = document.createElement('div'); m.className = 'cpv-msg'; box.insertBefore(m, box.querySelector('.cpv-main')); } m.textContent = t; };
   const close = () => { ov.remove(); document.removeEventListener('keydown', key); if (opts.pdfUrl) URL.revokeObjectURL(opts.pdfUrl); };
-  const key = e => { if (e.key === 'Escape' && !ov.querySelector('.cpm')) close(); };
+  const key = e => {
+    if (e.key !== 'Escape') return;
+    const q = ov.querySelector('.cpq'); if (q) { q.querySelector('[data-q="cancel"]').click(); return; }
+    if (!ov.querySelector('.cpm')) close();
+  };
   document.addEventListener('keydown', key);
   ov.addEventListener('mousedown', e => { if (e.target === ov) close(); });
   const pageHtml = () => { try { return '<!DOCTYPE html>' + fr.contentDocument.documentElement.outerHTML; } catch { return opts.html; } };
+  /* is anything signed on this document? (page: the signatures on it · PDF made here: its signatures / signed pages) */
+  const hasSign = async () => {
+    if (opts.html) { await signsP; try { return !!fr.contentDocument.querySelector('.esig-i img'); } catch { return false; } }
+    if (!opts.rebuild) return false;   // a ready PDF that cannot be made again without signatures
+    const all = await Promise.all((opts.signs && opts.signs.length ? opts.signs : [opts.sign]).map(loadSigns));
+    return all.some(sg => SIGN_ROLES.some(([r]) => sg?.[r]?.img) || (sg?.stamps || []).length > 0);
+  };
+  /* → false: with the signature · true: without · null: cancelled. Not signed → no question. */
+  const askSign = async verb => {
+    if (!(await hasSign())) return false;
+    return new Promise(res => {
+      const q = document.createElement('div'); q.className = 'cpq';
+      q.innerHTML = `<div class="w" role="dialog" aria-modal="true" aria-label="With or without signature"><b>This document is signed</b>
+        <small>${verb} it with the signature or without it?</small>
+        <div class="b"><button type="button" class="pri" data-q="with">With signature</button><button type="button" data-q="without">Without signature</button><button type="button" class="gh" data-q="cancel">Cancel</button></div></div>`;
+      box.appendChild(q);
+      q.addEventListener('click', ev => { const k = ev.target.closest('button[data-q]')?.dataset.q; if (!k) return; q.remove(); res(k === 'cancel' ? null : k === 'without'); });
+      q.addEventListener('mousedown', ev => { if (ev.target === q) { q.remove(); res(null); } });
+      q.querySelector('.pri').focus();
+    });
+  };
+  /* the PDF without signatures (made once, then kept) */
+  let plain = null;
+  const plainPdf = async () => {
+    if (plain) return plain;
+    msg('Making the copy without signature…');
+    try { plain = await opts.rebuild({ noSign: true }); } finally { box.querySelector('.cpv-msg')?.remove(); }
+    return plain;
+  };
+  /* print a PDF from a hidden frame (the preview stays as it is) */
+  const printBlob = blob => {
+    const u = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    const pf = document.createElement('iframe'); pf.setAttribute('aria-hidden', 'true');
+    pf.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+    pf.onload = () => setTimeout(() => { try { pf.contentWindow.focus(); pf.contentWindow.print(); } catch { window.open(u); } }, 300);
+    pf.src = u; document.body.appendChild(pf);
+    setTimeout(() => { pf.remove(); URL.revokeObjectURL(u); }, 120000);
+  };
+  /* the page with its signatures taken off for a moment (put back right after) */
+  const withoutSigns = async run => {
+    const d = fr.contentDocument, sg = await signsP;
+    applySigns(d, {});
+    try { return await run(); } finally { setTimeout(() => { try { applySigns(d, sg); } catch { /* frame gone */ } }, 1500); }
+  };
+  const doPrint = async noSign => {
+    if (!noSign) { fr.contentWindow.focus(); fr.contentWindow.print(); return; }
+    if (opts.html) { await withoutSigns(() => { fr.contentWindow.focus(); fr.contentWindow.print(); }); return; }
+    try { printBlob(await plainPdf()); } catch { msg('Could not make the copy without signature.'); }
+  };
+  const makePdf = async noSign => {
+    if (!opts.html) return noSign ? plainPdf() : (await fetch(opts.pdfUrl)).blob();
+    const html = noSign ? await withoutSigns(async () => pageHtml()) : pageHtml();
+    return (await axios.post('/api/print-merge', { htmls: [html] }, { responseType: 'blob' })).data;
+  };
+  const doSave = async (noSign, btn) => {
+    const name = `${docBase(opts, ov.querySelector('b').textContent)}.pdf`;
+    if (!opts.html) {
+      try { saveBlob(noSign ? await plainPdf() : await (await fetch(opts.pdfUrl)).blob(), name); } catch { msg('Could not make the copy without signature.'); }
+      return;
+    }
+    const icon = btn.innerHTML; btn.disabled = true; btn.textContent = '…'; btn.title = 'Making PDF…';
+    try {
+      const html = noSign ? await withoutSigns(async () => pageHtml()) : pageHtml();
+      const r = await axios.post('/api/print-merge', { htmls: [html] }, { responseType: 'blob' });
+      saveBlob(r.data, name);
+    } catch {
+      msg('Could not make the PDF here — in the print window choose "Save as PDF" as the printer.');
+      await doPrint(noSign);
+    } finally { btn.disabled = false; btn.innerHTML = icon; btn.title = 'Save PDF'; }
+  };
   ov.addEventListener('click', async e => {
     const a = e.target.closest('.cpv-bar button')?.dataset.a;
     if (a === 'close') close();
     if (a === 'zoom') { fit = !fit; fitView(); }
-    if (a === 'print') { if (isAppMode()) { ov.querySelector('.cpv-bar [data-a="save"]').click(); return; } fr.contentWindow.focus(); fr.contentWindow.print(); }   // the app: a PDF to share
+    if (a === 'print' || a === 'save') {
+      if (ov.querySelector('.cpq')) return;
+      const noSign = await askSign(a === 'save' ? 'Save the PDF' : 'Print');
+      if (noSign === null) return;
+      if (a === 'print' && !isAppMode()) await doPrint(noSign);
+      else await doSave(noSign, ov.querySelector('.cpv-bar [data-a="save"]'));   // the app: Print gives a PDF to share
+      return;
+    }
     if (a === 'sign') {
       if (box.querySelector('.cps')) { box.querySelector('.cps').remove(); return; }
       const pn = document.createElement('div'); pn.className = 'cps'; box.appendChild(pn);
@@ -593,21 +784,14 @@ export function openPreview(title, opts) {
       draw();
       return;
     }
-    if (a === 'mail') {
-      if (box.querySelector('.cpm')) { box.querySelector('.cpm').remove(); return; }
-      mailPanel(box, async () => (!opts.html ? { pdf: await toB64(await (await fetch(opts.pdfUrl)).blob()) } : { html: pageHtml() }), docTitle, opts);
+    if (a === 'wa') {
+      if (box.querySelector('.cpw')) { box.querySelector('.cpw').remove(); return; }
+      waPanel(box, docTitle, opts, { makePdf, hasSign });
+      return;
     }
-    if (a === 'save') {
-      const name = `${docBase(opts, ov.querySelector('b').textContent)}.pdf`;
-      if (!opts.html) { saveBlob(await (await fetch(opts.pdfUrl)).blob(), name); return; }
-      const btn = e.target; btn.disabled = true; btn.textContent = 'Making PDF…';
-      try {
-        const r = await axios.post('/api/print-merge', { htmls: [pageHtml()] }, { responseType: 'blob' });
-        saveBlob(r.data, name);
-      } catch {
-        msg('Could not make the PDF here — in the print window choose "Save as PDF" as the printer.');
-        fr.contentWindow.focus(); fr.contentWindow.print();
-      } finally { btn.disabled = false; btn.textContent = 'Save PDF'; }
+    if (a === 'mail') {
+      if (box.querySelector('.cpm:not(.cpw)')) { box.querySelector('.cpm').remove(); return; }
+      mailPanel(box, async () => (!opts.html ? { pdf: await toB64(await (await fetch(opts.pdfUrl)).blob()) } : { html: pageHtml() }), docTitle, opts);
     }
   });
 }

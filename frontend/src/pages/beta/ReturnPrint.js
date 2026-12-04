@@ -4,7 +4,7 @@
 import axios from 'axios';
 import QRCode from 'qrcode';
 import { ewayQrText } from './BetaEwayJson';
-import { previewPdf, prodText, partyMeta } from './printKit';
+import { previewPdf, prodText, partyMeta, jurLine } from './printKit';
 import { vendorCode } from './vendorCode';
 import { logoOf, printHtml, printMerged, blobB64 } from './BetaDCPrint';
 
@@ -148,7 +148,7 @@ ${withValue ? `<table>
     <td class="sg bot"><div class="tri"><span>${client ? 'Received By' : 'Prepared By'}</span><span>Verified By</span><span>Authorised Signatory</span></div></td></tr>
   </tbody>
 </table>
-<div class="foot">${[co.city ? `SUBJECT TO ${esc(String(co.city).toUpperCase())} JURISDICTION` : '', `This is a Computer Generated ${titleOf(r)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
+<div class="foot">${[esc(jurLine(co)), `This is a Computer Generated ${titleOf(r)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
 </div>
 <div class="pby"><span>Printed by Super ERP System &nbsp;|&nbsp; Created by : ${esc(whoOf(r.createdBy) || '—')} &nbsp;|&nbsp; Printed by : ${esc(whoOf(user) || '—')} &nbsp;|&nbsp; ${esc(now())}</span></div>
 </body></html>`;

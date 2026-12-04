@@ -5,7 +5,8 @@ import axios from 'axios';
 import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
 import { termsHtml } from './BetaTerms';
-import { previewFrame, previewPdf, withTeal, signHtml, prodText, finalPdf, partyMeta } from './printKit';
+import { withAddons, askAddons } from './addonLink';
+import { previewFrame, previewPdf, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -21,9 +22,11 @@ const key = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const who = u => (u ? (typeof u === 'string' ? u : u.name || u.username || '') : '');
 const nameOf = it => it.description || it.material || it.itemName || '';
 
-export async function printSO({ order, company, user }) {
+export async function printSO({ order, company, user, addons: aoGiven }) {
   const o = order || {}, co = company || {};
   const companyId = co.companyId;
+  const showAo = await askAddons((o.addons || []).filter(a => a && String(a.description || '').trim()).length, 'sales order', { given: aoGiven });
+  if (showAo === null) return { files: 0, notPrinted: [] };   // cancelled
   let logo = '';
   if (co.logoFileName) {
     try {
@@ -32,7 +35,6 @@ export async function printSO({ order, company, user }) {
     } catch { logo = ''; }
   }
   const items = (o.items || []).filter(it => it && nameOf(it));
-  const addons = (o.addons || []).filter(a => a && String(a.description || '').trim());
   const chAll = (o.charges || []).filter(c => c && n(c.amount));
   const chGst = chAll.filter(c => !c.withoutGst), chPlain = chAll.filter(c => c.withoutGst);
   const scope = (o.scopeItems || []).filter(s => s && (s.item || s.name || s.description));
@@ -63,7 +65,17 @@ export async function printSO({ order, company, user }) {
   const createdBy = who(o.createdBy) || who((o.audit || [])[0]?.by) || who((o.audit || [])[0]?.user) || '—';
 
   const NCOL = 9;   // Sl | Description | HSN | Due Date | Qty | Unit | Rate | GST | Amount
-  const itemRows = items.map((it, i) => {
+  // each product, then its add-on items right under it (add-ons of the whole order after all products)
+  const itemRows = withAddons(o.items, o.addons, it => it && nameOf(it), a => showAo && String(a.description || '').trim()).map(r => {
+    if (r.kind === 'addon') {
+      const a = r.a;
+      return `<tr class="it ao">
+      <td class="c">${r.sub ? `${r.no}.${r.sub}` : r.no}</td>
+      <td><div class="aon">${r.sub ? '↳ ' : ''}<b>${esc(a.description)}</b> <span class="mut">(Add-on${a.category ? ` · ${esc(a.category)}` : ''}${r.sub ? '' : ' · with the order'})</span></div>${a.remarks ? `<div class="mut aon2">${nl(a.remarks)}</div>` : ''}</td>
+      <td></td><td></td><td class="c">${esc(n(a.qty) || 1)}</td><td class="c">${esc(a.unit || 'NOS')}</td>
+      <td class="r mut">—</td><td></td><td class="r mut">${a.includedInPrice === false ? '' : 'Included'}</td></tr>`;
+    }
+    const it = r.it, i = r.no - 1;
     const sp = noteOf(it);
     return `<tr class="it">
       <td class="c">${i + 1}</td>
@@ -106,6 +118,8 @@ table { width:100%; border-collapse:collapse; font-size:inherit; }
 .sec td { background:#EDEDED; font-weight:bold; font-size:8.4pt; letter-spacing:.4px; text-transform:uppercase; padding:3px 6px !important; }
 .hd th { background:#F5F5F5; font-weight:bold; font-size:8pt; text-align:center; }
 .items tbody tr.it td { border-top:0 !important; border-bottom:0 !important; padding-top:4px !important; padding-bottom:4px !important; }
+.items tbody tr.ao td { padding-top:1px !important; padding-bottom:2px !important; font-size:8pt; }
+.items tbody tr.ao .aon { padding-left:12px; } .items tbody tr.ao .aon2 { padding-left:24px; }
 .items tbody tr.fill td { height:3mm; border-top:0 !important; border-bottom:0 !important; }
 .items tbody tr.sum td { border-top:0 !important; border-bottom:0 !important; }
 tr.st td { font-weight:bold; }
@@ -171,16 +185,6 @@ tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !importan
   </tbody>
 </table>
 
-${addons.length ? `<!-- add-on items -->
-<table>
-  <colgroup><col style="width:24px"><col><col style="width:40%"><col style="width:50px"><col style="width:44px"></colgroup>
-  <tbody>
-    <tr class="sec"><td colspan="5">Add-on items (supplied with the order — price included in the product rate)</td></tr>
-    <tr class="hd"><th>Sl</th><th>Item</th><th>Specification / Remarks</th><th>Qty</th><th>Unit</th></tr>
-    ${addons.map((a, i) => `<tr><td class="c">${i + 1}</td><td>${esc(a.description)}${a.category ? ` <span class="mut">(${esc(a.category)})</span>` : ''}</td><td>${nl(a.remarks || '')}</td><td class="c">${esc(n(a.qty) || 1)}</td><td class="c">${esc(a.unit || 'NOS')}</td></tr>`).join('')}
-  </tbody>
-</table>` : ''}
-
 ${scope.length ? `<!-- scope -->
 <table><tbody>
   <tr class="sec"><td colspan="5">Scope of Work</td></tr>
@@ -218,7 +222,7 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
   </tr></tbody>
 </table>
 </div>
-<div class="pby"><div class="jur">SUBJECT TO AHMEDABAD JURISDICTION &nbsp;|&nbsp; This is a Computer Generated Sales Order</div><div class="pl">Printed by Super ERP System &nbsp;|&nbsp; SO ID: ${esc(o.orderId || '—')} &nbsp;|&nbsp; Created by : ${esc(createdBy)} &nbsp;|&nbsp; Printed by : ${esc(who(user) || '—')} &nbsp;|&nbsp; ${esc(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div></div>
+<div class="pby"><div class="jur">${jurLine(co) ? `${esc(jurLine(co))} &nbsp;|&nbsp; ` : ''}This is a Computer Generated Sales Order</div><div class="pl">Printed by Super ERP System &nbsp;|&nbsp; SO ID: ${esc(o.orderId || '—')} &nbsp;|&nbsp; Created by : ${esc(createdBy)} &nbsp;|&nbsp; Printed by : ${esc(who(user) || '—')} &nbsp;|&nbsp; ${esc(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div></div>
 </body></html>`;
 
   // laid out at the printable A4 width so the blank row can fill the page to the bottom
@@ -238,7 +242,7 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
   const poRef = [o.customerPO, o.poDate && `dt. ${d(o.poDate)}`].filter(Boolean).join(' ');
   const meta = {
     sign: o.orderId ? { type: 'salesOrder', id: o.orderId, perm: 'salesOrder' } : null,
-    reprint: () => printSO({ order, company, user }),
+    reprint: () => printSO({ order, company, user, addons: showAo }),
     mail: {
       subject: `Order Acceptance – ${o.customerPO ? `Your PO ${poRef}` : `Our SO ${o.orderNo || o.orderId}`} – ${prodText(names)}`,
       message: `Dear ${contact || 'Sir / Madam'},\n\nThank you for your purchase order${o.customerPO ? ` no. ${poRef}` : ''}. We are pleased to confirm that we have accepted it, and it is booked with us as Sales Order ${o.orderNo || o.orderId}.\n\nThe order acceptance is attached. Please check the items, quantities, prices and delivery date, and let us know within 2 days if anything needs to be corrected.`,
@@ -261,10 +265,10 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
       note.style.cssText = 'position:absolute;left:50%;top:58px;transform:translateX(-50%);z-index:5;background:#fffbe6;border:1px solid #c9a227;color:#3d3000;padding:6px 14px;border-radius:4px;font:13px Inter,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.15)';
       note.textContent = `Adding the ${files.length} attached file${files.length > 1 ? 's' : ''} (drawings, PO…) — the full PDF opens here when ready.`;
       shown?.querySelector('.cpv')?.appendChild(note);
-      const pack = async () => {
-        const pg = await signHtml(base, meta.sign);
+      const pack = async (opt = {}) => {   // opt.noSign: the same PDF without any signature
+        const pg = await signHtml(base, opt.noSign ? null : meta.sign);
         const res = await axios.post(`/api/sales-orders/${o.orderId}/print-pack`, { companyId, html: pg }, { params: { companyId }, responseType: 'blob' });
-        return { r: res, page: pg, blob: await finalPdf(res.data, meta.sign) };
+        return { r: res, page: pg, blob: opt.noSign ? res.data : await finalPdf(res.data, meta.sign) };
       };
       const t = (base.match(/<title>([^<]*)<\/title>/) || [])[1] || 'Sales Order';
       let r, page, blob;
@@ -273,7 +277,7 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
         note.textContent = 'The attached files could not be added — only the order is shown.';
         return { files: files.length, error: 'The attached files could not be added to the print — only the order is printed.' };
       }
-      meta.rebuild = async () => (await pack()).blob;
+      meta.rebuild = async opt => (await pack(opt)).blob;
       let notPrinted = [];
       try { notPrinted = JSON.parse(decodeURIComponent(r.headers['x-not-printed'] || '%5B%5D')); } catch { notPrinted = []; }
       // still open, and not busy mailing / signing in it → swap in the full PDF

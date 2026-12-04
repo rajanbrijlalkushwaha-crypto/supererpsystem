@@ -1,7 +1,7 @@
 /* Prints for Bank Guarantees and Warranty Certificates — same look as the other Beta documents
  * (Arial, thin black lines, grey heads, company letterhead). Each prints from a hidden frame. */
 import axios from 'axios';
-import { openPreview, previewPdf, logoData, partyMeta } from './printKit';
+import { openPreview, previewPdf, logoData, partyMeta, jurLine } from './printKit';
 import { legalNoteHtml } from '../../utils/printFont';
 import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
@@ -259,7 +259,7 @@ async function bgFacts(b, order, company) {
       <div>${[co.phone && `Ph: ${esc(co.phone)}`, co.email && `Email: ${esc(co.email)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div></div></div>`,
     toClient: `<div class="lbl">To (Client)</div><div class="pn">${client}</div>${addr ? `<div>${addr}</div>` : ''}${attn ? `<div style="margin-top:3px">Kind Attn: <b>${esc(attn)}</b></div>` : ''}`,
     bank: `<div class="lbl">Issuing Bank</div><div class="pn">${esc(b.issuingBankName || '—')}</div>${b.issuingBankIfsc ? `<div>IFSC: <b>${esc(b.issuingBankIfsc)}</b></div>` : ''}${b.pbgContactNo ? `<div>Bank contact: ${esc(b.pbgContactNo)}</div>` : ''}`,
-    foot: `<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>`,
+    foot: `<div class="foot">${esc(jurLine(co))}</div>`,
   };
 }
 
@@ -407,7 +407,7 @@ export async function printWarranty({ cert: c, company, user }) {
   <td class="sg"><div class="pl">Place: <b>${esc(place || '—')}</b><br>Date: <b>${dmy(c.certDate)}</b></div></td>
   <td class="sg"><b style="display:block; text-align:right">For ${coName}</b><div class="sp"></div><div class="tri"><span>Prepared By</span><span>Verified By</span><span>Authorised Signatory</span></div></td>
 </tr></tbody></table>
-<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || place || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`, false, c.clientName));
 }
@@ -464,7 +464,7 @@ ${c.remarks ? `<table><tbody><tr><td><b>Remarks:</b> ${nl(c.remarks)}</td></tr><
   <td class="sg"><b>Certified by, For ${esc(c.clientName)}</b><div class="sp"></div><div class="tri"><span>Name &amp; Designation</span><span>Signature &amp; Seal</span><span>Date</span></div></td>
   <td class="sg"><div style="display:flex; justify-content:space-between"><div class="pl">Place: <b>${esc(place || '—')}</b><br>Date: <b>${dmy(c.certDate)}</b></div><b>For ${coName}</b></div><div class="sp" style="height:9mm"></div><div class="tri"><span>Prepared By</span><span>Verified By</span><span>Authorised Signatory</span></div></td>
 </tr></tbody></table>
-<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || place || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`, false, c.clientName));
 }
@@ -549,7 +549,7 @@ ${narration ? `<table><tbody><tr><td><b>Narration:</b> ${nl(narration)}</td></tr
   <td class="sg"><b>${esc(sl)}</b><div class="sp"></div><div class="sl">Signature</div></td>
   <td class="sg"><b style="display:block; text-align:right">${esc(sr)}</b><div class="sp"></div><div class="tri"><span>Prepared By</span><span>Verified By</span><span>Authorised Signatory</span></div></td>
 </tr></tbody></table>
-<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`, false, partyName);
   if (files && files.length && getFile) return printWithFiles(html, docTitle, files, getFile);

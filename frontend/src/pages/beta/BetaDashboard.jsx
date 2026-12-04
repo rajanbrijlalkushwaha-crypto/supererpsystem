@@ -36,6 +36,40 @@ const fyLabel = y => `FY ${String(y).slice(2)}-${String(y + 1).slice(2)}`;
 const monthIdx = d => (new Date(d).getMonth() + 9) % 12;
 const fmtDay = d => { const t = new Date(d); return isNaN(t) ? '—' : t.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); };
 const daysSince = d => { const t = new Date(d); return isNaN(t) ? 0 : Math.max(0, Math.floor((Date.now() - t) / 864e5)); };
+/* a new quote each day (same one all day); "Next quote" shows another */
+const QUOTES = [
+  ['Quality is not an act, it is a habit.', 'Aristotle'],
+  ['The secret of getting ahead is getting started.', 'Mark Twain'],
+  ['Success is the sum of small efforts, repeated day in and day out.', 'Robert Collier'],
+  ['Do what you can, with what you have, where you are.', 'Theodore Roosevelt'],
+  ['It always seems impossible until it is done.', 'Nelson Mandela'],
+  ['Arise, awake, and stop not till the goal is reached.', 'Swami Vivekananda'],
+  ['You have to dream before your dreams can come true.', 'A. P. J. Abdul Kalam'],
+  ['Be the change that you wish to see in the world.', 'Mahatma Gandhi'],
+  ['The best way to predict the future is to create it.', 'Peter Drucker'],
+  ['Great things are done by a series of small things brought together.', 'Vincent van Gogh'],
+  ['Customers do not care how much you know until they know how much you care.', 'Damon Richards'],
+  ['Well done is better than well said.', 'Benjamin Franklin'],
+  ['Discipline is the bridge between goals and accomplishment.', 'Jim Rohn'],
+  ['Hard work beats talent when talent does not work hard.', 'Tim Notke'],
+  ['The way to get started is to quit talking and begin doing.', 'Walt Disney'],
+  ['Small daily improvements over time lead to stunning results.', 'Robin Sharma'],
+  ['If you want to go fast, go alone. If you want to go far, go together.', 'African proverb'],
+  ['Opportunities do not happen. You create them.', 'Chris Grosser'],
+  ['Excellence is doing ordinary things extraordinarily well.', 'John W. Gardner'],
+  ['What gets measured gets managed.', 'Peter Drucker'],
+  ['Coming together is a beginning, staying together is progress, working together is success.', 'Henry Ford'],
+  ['Do not watch the clock; do what it does. Keep going.', 'Sam Levenson'],
+  ['Action is the foundational key to all success.', 'Pablo Picasso'],
+  ['Strength does not come from winning. Your struggles develop your strengths.', 'Arnold Schwarzenegger'],
+  ['Karm karo, phal ki chinta mat karo.', 'Bhagavad Gita'],
+  ['A business that makes nothing but money is a poor business.', 'Henry Ford'],
+  ['Plans are nothing; planning is everything.', 'Dwight D. Eisenhower'],
+  ['Success usually comes to those who are too busy to be looking for it.', 'Henry David Thoreau'],
+  ['Make each day your masterpiece.', 'John Wooden'],
+  ['The harder you work for something, the greater you will feel when you achieve it.', 'Unknown'],
+];
+const dayNo = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const niceMax = v => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
 const dead = s => /cancel|reject|draft|void|deleted/i.test(String(s || ''));
@@ -248,6 +282,12 @@ export default function BetaDashboard() {
   }, [data, fy, curFy, P]);
 
   const first = (user?.name || user?.username || '').split(' ')[0];
+  const [me, setMe] = useState(null);   // designation / full name are not in the login data
+  useEffect(() => { axios.get('/api/auth/me').then(r => setMe(r.data || null)).catch(() => setMe(null)); }, []);
+  const fullName = me?.fullName || user?.name || user?.username || first;
+  const designation = me?.designation || (user?.role === 'admin' ? 'Administrator' : '');
+  const [qi, setQi] = useState(() => dayNo() % QUOTES.length);
+  const [quote, by] = QUOTES[qi];
   const delta = (c, p, goodUp = true) => {
     if (!p) return <span className="db-dl n">— {P.vs}</span>;
     const pc = ((c - p) / p) * 100, up = pc >= 0, good = up === goodUp;
@@ -270,8 +310,13 @@ export default function BetaDashboard() {
       <style>{CSS}</style>
       <div className="db-head">
         <div className="db-title">
-          <h1>{greeting()}{first ? `, ${first}` : ''}</h1>
+          <div className="wl">Welcome to Super ERP System</div>
+          <h1>{greeting()}{fullName ? <>, <span className="nm">{fullName}</span></> : ''}</h1>
           <p>{selectedCompany?.companyName || selectedCompany?.name || ''} <span>·</span> {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })} <span>·</span> {P.label}</p>
+          {(designation || me?.department) && <div className="db-tags">
+            {designation && <span className="db-tag"><Svg name="badge" size={13} />{designation}</span>}
+            {me?.department && <span className="db-tag">{me.department}</span>}
+          </div>}
         </div>
         <div className="db-tools">
           {fy === curFy && <div className="db-seg" role="group" aria-label="Period">
@@ -291,6 +336,12 @@ export default function BetaDashboard() {
           </div>
         </div>
       </div>
+
+      <figure className="db-quote">
+        <div className="mk" aria-hidden="true">“</div>
+        <p>{quote}<em>— {by}</em></p>
+        <button type="button" onClick={() => setQi(i => (i + 1) % QUOTES.length)}>Next quote</button>
+      </figure>
 
       {failed.length > 0 && <div className="db-warn" role="status"><Svg name="alert" size={14} />Could not load: {failed.join(', ')}. The rest is shown.</div>}
 
@@ -432,6 +483,18 @@ const CSS = `
 .db-head { display:flex; align-items:flex-end; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-bottom:16px; }
 .db-title h1 { margin:0; font-size:22px; font-weight:700; letter-spacing:-.4px; color:#0B1F24; }
 .db-title p { margin:4px 0 0; font-size:13px; color:#667085; } .db-title p span { color:#C0C8CC; margin:0 4px; }
+/* welcome line, designation tags, quote of the day */
+.db-title .wl { font-size:11px; font-weight:700; letter-spacing:1.3px; text-transform:uppercase; color:#0F9AAE; margin-bottom:4px; }
+.db-title h1 .nm { color:#03444f; }
+.db-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.db-tag { display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 10px; border-radius:99px; background:#E8F3F4; border:1px solid #CFE3E6; color:#03444f; font-size:12px; font-weight:600; }
+.db-quote { display:flex; align-items:center; gap:14px; margin:0 0 16px; padding:12px 16px; border-radius:12px; color:#fff; background:linear-gradient(120deg,#03444F 0%,#0B5E6B 60%,#127A86 100%); }
+.db-quote .mk { font:700 38px/1 Georgia, serif; color:#FFE7B0; align-self:flex-start; height:24px; }
+.db-quote p { flex:1; margin:0; font-size:14.5px; line-height:1.45; font-style:italic; }
+.db-quote p em { display:block; margin-top:3px; font-size:12px; font-style:normal; color:#CDEBEE; }
+.db-quote button { flex:none; border:1px solid rgba(255,255,255,.35); background:transparent; color:#fff; border-radius:99px; height:28px; padding:0 12px; font:600 12px/1 inherit; font-family:inherit; cursor:pointer; }
+.db-quote button:hover { background:rgba(255,255,255,.15); }
+@media (max-width:640px) { .db-quote { flex-wrap:wrap; } }
 .db-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .db-seg { display:inline-flex; background:#E9EEF0; border-radius:8px; padding:3px; }
 .db-seg button { border:0; background:none; padding:6px 12px; border-radius:6px; font:500 12.5px ${F}; color:#475467; cursor:pointer; }

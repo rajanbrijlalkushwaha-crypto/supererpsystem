@@ -1,5 +1,6 @@
 /* Manufacturing prints — Job Sheet (A4, bordered like the Sales Order / Delivery Challan, fills the page). */
 import { brandLine } from '../../utils/printBranding';
+import { jurLine } from './printKit';
 import { escHtml as esc, nlHtml as nl, pageHtml as page, showPage as printPage, LETTER_CSS, logoOf, nowText, dmy } from './BetaCertPrint';
 
 const CSS = LETTER_CSS + `
@@ -43,7 +44,7 @@ export async function printJobSheet({ js: j, company, user }) {
   <td class="sg"><b>Production in-charge</b><div class="sp" style="height:13mm"></div><div class="sl">Shop floor</div></td>
   <td class="sg"><b>Quality check</b><div class="sp" style="height:13mm"></div><div class="sl">QC</div></td>
 </tr></tbody></table>
-<div class="foot">SUBJECT TO ${esc(String(co.jurisdiction || 'Ahmedabad').trim().toUpperCase())} JURISDICTION</div>
+<div class="foot">${esc(jurLine(co))}</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`));
 }

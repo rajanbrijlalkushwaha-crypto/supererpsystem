@@ -12,7 +12,8 @@ import { useAuth } from '../../context/AuthContext';
 import { brandLine } from '../../utils/printBranding';
 import { fillBody } from './BetaDCPrint';
 import { Svg } from '../../components/ui/Icon';
-import { previewFrame, prodText, partyMeta } from './printKit';
+import { previewFrame, prodText, partyMeta, jurLine } from './printKit';
+import { withAddons, askAddons } from './addonLink';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -122,6 +123,8 @@ const CSS = `
 .pi-t td { border-right:1px solid #000; }
 .pi-t tbody tr:nth-child(even) td { background:#FAFCFC; }
 .pi-t tfoot td { font-weight:700; background:#E3EEEF; border-top:1px solid #C9DCDE; }
+.pi-t .pl div + div { margin-top:3px; padding-top:3px; border-top:1px dashed #E3E9EB; }
+.pi-t .pl.r div { white-space:nowrap; }
 .pi-t .no { font-weight:600; color:${TEAL}; font-family:ui-monospace, Consolas, monospace; font-size:12px; }
 .pi-empty { padding:16px; text-align:center; color:#98A2B3; font-size:12.5px; }
 .pi-prev { padding:12px 16px; font-variant-numeric:tabular-nums; }
@@ -196,12 +199,19 @@ export default function BetaProforma() {
 
   const tab = editing ? 'create' : urlTab;
 
+  /* the products of each order (one line each, with qty) — shown on its PIs */
+  const prodOf = useMemo(() => {
+    const m = {};
+    orders.forEach(o => { m[String(o.orderId)] = (o.items || []).filter(it => it && (it.description || it.itemName)).map(it => ({ name: it.description || it.itemName, qty: n(it.qty), unit: it.unit || '' })); });
+    return m;
+  }, [orders]);
+  const orderOf = useMemo(() => Object.fromEntries(orders.map(o => [String(o.orderId), o])), [orders]);
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return [...(pis || [])]
-      .filter(p => !w.length || w.every(x => `${p.piNo} ${p.orderNo} ${p.customerName} ${p.milestone} ${p.basisLabel || ''} ${p.customerPO || ''}`.toLowerCase().includes(x)))
+      .filter(p => !w.length || w.every(x => `${p.piNo} ${p.orderNo} ${p.customerName} ${p.milestone} ${p.basisLabel || ''} ${p.customerPO || ''} ${(prodOf[String(p.orderId)] || []).map(i => i.name).join(' ')}`.toLowerCase().includes(x)))
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  }, [pis, q]);
+  }, [pis, q, prodOf]);
 
   return (
     <div className="pi">
@@ -215,7 +225,7 @@ export default function BetaProforma() {
             </button>
           </React.Fragment>
         ))}
-        {tab === 'list' && <input className="pi-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search PI no., order no., client, milestone…" aria-label="Search PIs" />}
+        {tab === 'list' && <input className="pi-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search PI no., order no., client, product, milestone…" aria-label="Search PIs" />}
         {tab === 'list' && (() => {
           const sp = (pis || []).find(x => x.piId === selId);
           return (
@@ -246,14 +256,19 @@ export default function BetaProforma() {
             : <CreatePI key="new" companyId={companyId} orders={orders} onSaved={() => setReload(x => x + 1)} onPrint={doPrint} />)
           : (
             <table className="pi-t">
-              <thead><tr><th>PI No.</th><th>PI Date</th><th>Order No.</th><th>Client</th><th>Milestone</th><th>Basis</th><th className="r">% / Amount</th><th className="r">PI Amount</th><th className="r">Balance after</th></tr></thead>
+              <thead><tr><th>PI No.</th><th>PI Date</th><th>Order No.</th><th>Client</th><th>Product</th><th className="r">Qty</th><th className="r">Order Value</th><th className="r" title="PIs made on this order before this one">PI made before</th><th>Milestone</th><th>Basis</th><th className="r">% / Amount</th><th className="r">This PI Amount</th><th className="r">Balance after</th></tr></thead>
               <tbody>
-                {pis === null ? <tr><td colSpan={9} className="pi-empty">Loading…</td></tr>
-                  : !list.length ? <tr><td colSpan={9} className="pi-empty">{q ? `No PI matches “${q}”.` : 'No proforma invoices yet.'}</td></tr>
+                {pis === null ? <tr><td colSpan={13} className="pi-empty">Loading…</td></tr>
+                  : !list.length ? <tr><td colSpan={13} className="pi-empty">{q ? `No PI matches “${q}”.` : 'No proforma invoices yet.'}</td></tr>
                     : list.map(p => (
                       <tr key={p.piId} className={`pick${selId === p.piId ? ' sel' : ''}`} onClick={() => setSelId(p.piId)}
                         onDoubleClick={() => { setSelId(p.piId); setNote(null); setEditing(p); }} title="Click to select · double-click to edit" aria-selected={selId === p.piId}>
                         <td className="no">{p.status === 'draft' ? <span className="pi-dr" title="Saved as draft — not issued, no PI number yet">DRAFT</span> : (p.piNo || p.piId)}</td><td>{fdate(p.piDate || p.createdAt)}</td><td>{dash(p.orderNo)}</td><td>{dash(p.customerName)}</td>
+                        {(() => { const ps = prodOf[String(p.orderId)] || []; return ps.length
+                          ? <><td className="pl">{ps.map((x, i) => <div key={i}>{x.name}</div>)}</td><td className="pl r">{ps.map((x, i) => <div key={i}>{x.qty} {x.unit}</div>)}</td></>
+                          : <><td>—</td><td className="r">—</td></>; })()}
+                        <td className="r">{amt(n(p.orderGrandTotal) || n(orderOf[String(p.orderId)]?.grandTotal))}</td>
+                        <td className="r">{p.status === 'draft' ? '—' : amt(p.previouslyInvoiced)}</td>
                         <td>{dash(p.milestone)}</td><td>{p.basisLabel || 'Grand total'}</td>
                         <td className="r">{p.splitType === 'percent' ? `${n(p.splitValue)}%` : amt(p.splitValue)}</td>
                         <td className="r"><b>{amt(p.amount)}</b></td><td className="r">{p.status === 'draft' ? '—' : amt(p.balanceAfter)}</td>
@@ -261,7 +276,7 @@ export default function BetaProforma() {
                     ))}
               </tbody>
               {list.length > 0 && (() => { const iss = list.filter(p => p.status !== 'draft'), dr = list.length - iss.length;
-                return <tfoot><tr><td colSpan={7}>Total ({iss.length} PIs{dr ? ` · ${dr} draft${dr === 1 ? '' : 's'} not counted` : ''})</td><td className="r">{amt(iss.reduce((s, p) => s + n(p.amount), 0))}</td><td /></tr></tfoot>; })()}
+                return <tfoot><tr><td colSpan={11}>Total ({iss.length} PIs{dr ? ` · ${dr} draft${dr === 1 ? '' : 's'} not counted` : ''})</td><td className="r">{amt(iss.reduce((s, p) => s + n(p.amount), 0))}</td><td /></tr></tfoot>; })()}
             </table>
           )}
       </div>
@@ -607,10 +622,12 @@ export const inWords = v => {
   return `${parts.join(' ') || 'Zero'} Rupees${paise ? ` and ${two(paise)} Paise` : ''} Only`;
 };
 
-export async function printPI(pi, company, companyId, user) {
+export async function printPI(pi, company, companyId, user, aoGiven) {
   const co = company || {};
   let o = {};
   try { o = (await axios.get(`/api/sales-orders/${pi.orderId}`, { params: { companyId } })).data || {}; } catch { o = {}; }
+  const showAo = await askAddons((o.addons || []).filter(a => a && String(a.description || '').trim()).length, 'proforma invoice', { given: aoGiven });
+  if (showAo === null) return;   // cancelled
   o = await withLatestClient(o, companyId);   // buyer / consignee from the client master (latest), not the order's old copy
   let logo = '';
   if (co.logoFileName) {
@@ -681,10 +698,15 @@ export async function printPI(pi, company, companyId, user) {
   const tidy = t => String(t || '').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
   const baseVal = n(pi.baseValue) || (pi.splitType === 'percent' && n(pi.splitValue) > 0 ? r2(total / (n(pi.splitValue) / 100)) : 0);
   const NCOL = 9;   // Sl | Description | HSN | Due Date | Qty | Unit | Rate | GST | Amount
-  const itemRows = items.map((it, i) => `<tr>
+  // each product, then (when chosen) its add-on items right under it
+  const itemRows = withAddons(o.items, o.addons, it => it && (it.description || it.material || it.itemName), a => showAo && String(a.description || '').trim()).map(r => (r.kind === 'addon'
+    ? `<tr class="it ao">
+      <td class="c">${r.sub ? `${r.no}.${r.sub}` : r.no}</td><td style="padding-left:${r.sub ? 18 : 6}px">${r.sub ? '↳ ' : ''}<b>${esc(r.a.description)}</b> <span class="mut">(Add-on${r.a.category ? ` · ${esc(r.a.category)}` : ''}${r.sub ? '' : ' · with the order'})</span>${r.a.remarks ? `<div class="mut">${esc(r.a.remarks)}</div>` : ''}</td>
+      <td></td><td></td><td class="r">${esc(n(r.a.qty) || 1)}</td><td class="c">${esc(r.a.unit || 'NOS')}</td><td class="r mut">—</td><td></td><td class="r mut">${r.a.includedInPrice === false ? '' : 'Included'}</td></tr>`
+    : ((it, i) => `<tr>
       <td class="c">${i + 1}</td><td><b>${esc(it.description || it.material || it.itemName)}</b>${it.itemCode ? `<div class="mut">Code: ${esc(it.itemCode)}</div>` : ''}</td>
       <td class="c">${esc(it.hsnCode || '')}</td><td class="c">${d(it.dueDate)}</td><td class="r">${esc(n(it.qty))}</td><td class="c">${esc(it.unit || '')}</td>
-      <td class="r">${amt(it.rate)}</td><td class="c">${n(it.gstPercent ?? it.gst)}%</td><td class="r">${amt(n(it.qty) * n(it.rate))}</td></tr>`).join('');
+      <td class="r">${amt(it.rate)}</td><td class="c">${n(it.gstPercent ?? it.gst)}%</td><td class="r">${amt(n(it.qty) * n(it.rate))}</td></tr>`)(r.it, r.no - 1))).join('');
   const sumLine = (label, value, cls = '') => `<tr class="${cls}"><td colspan="${NCOL - 1}" class="r">${label}</td><td class="r">${value}</td></tr>`;
   const party = (title, name, addr, place, gstin, state, contact) => `<div class="lbl">${title}</div>
     <div class="pn">${esc(name)}</div><div>${esc(addr || '')}</div>${place ? `<div>${esc(place)}</div>` : ''}
@@ -724,6 +746,7 @@ table { width:100%; border-collapse:collapse; font-size:inherit; }
 .hd th { background:#F5F5F5; font-weight:bold; font-size:8pt; text-align:center; }
 tr.fill td { height:3mm; border-top:0 !important; border-bottom:0 !important; }
 .items tbody tr.it td { border-top:0 !important; border-bottom:0 !important; }
+.items tbody tr.ao td { font-size:8pt; padding-top:1px !important; padding-bottom:2px !important; }
 .items tbody tr.sum td { border-top:0 !important; border-bottom:0 !important; }
 .items tbody tr.sum td:first-child { border-right:0 !important; }
 tr.st td { font-weight:bold; }
@@ -849,7 +872,7 @@ tr.net td { font-weight:bold; font-size:12pt; padding:6px 6px !important; backgr
   </tr></tbody>
 </table>
 </div>
-<div class="jur"><b>SUBJECT TO AHMEDABAD JURISDICTION</b> &nbsp;·&nbsp; This is a Computer Generated Document</div>
+<div class="jur">${jurLine(co) ? `<b>${esc(jurLine(co))}</b> &nbsp;·&nbsp; ` : ''}This is a Computer Generated Document</div>
 <div class="pby"><span>${brandLine(user)}</span><span>Printed: ${esc(new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>
 </body></html>`;
 
@@ -876,7 +899,7 @@ tr.net td { font-weight:bold; font-size:12pt; padding:6px 6px !important; backgr
     const poRef = [o.customerPO, o.poDate && `dt. ${d(o.poDate)}`].filter(Boolean).join(' ');
     previewFrame(fr, undefined, {   // the preview: Sign · Email · Save PDF · Print
       sign: pi.piId ? { type: 'proforma', id: pi.piId, perm: 'salesBill' } : null,
-      reprint: () => printPI(pi, company, companyId, user),
+      reprint: () => printPI(pi, company, companyId, user, showAo),
       to: o.billToEmail || o.email || undefined,
       mail: {
         subject: `Proforma Invoice ${pi.piNo || pi.piId} for payment${o.customerPO ? ` – your PO ${poRef}` : ''} – ${prodText(items.map(it => it.description || it.material || it.itemName))}`,

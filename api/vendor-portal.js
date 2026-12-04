@@ -671,15 +671,17 @@ const authByTokenOrHeader = (req, res, next) => {
   next();
 };
 
-const vendorOwnsPO = (po, vendorId) =>
-  String(po.vendorId) === String(vendorId) || String(po.vendorCode) === String(vendorId);
+const vendorOwnsPO = (po, vendorId) => {
+  const v = String(vendorId ?? '').trim();
+  return !!v && (String(po.vendorId ?? '') === v || String(po.vendorCode ?? '') === v);
+};
 
 /* ── GET /api/vendor-portal/purchase-orders ── */
 router.get('/purchase-orders', requireVendorAuth, (req, res) => {
   try {
     const { companyId, vendorId } = req.vendor;
     const allPOs = jstore.readAll('PurchaseOrder', companyId);
-    const myPOs  = allPOs.filter(po => vendorOwnsPO(po, vendorId));
+    const myPOs  = allPOs.filter(po => vendorOwnsPO(po, vendorId) && !['draft', 'pending', 'rejected'].includes(po.status));
     const safePos = myPOs.map(po => ({
       orderId:      po.orderId,
       poNumber:     po.poNumber || po.poNo || po.orderNo || String(po.orderId),
@@ -842,10 +844,116 @@ router.get('/payments', requireVendorAuth, (req, res) => {
   try {
     const { companyId, vendorId } = req.vendor;
     const allPayments = jstore.readAll('Payments', companyId);
-    const myPayments  = allPayments.filter(p =>
-      String(p.vendorId) === String(vendorId) || String(p.partyId) === String(vendorId)
-    );
+    const v = String(vendorId ?? '').trim();
+    const myPayments  = v ? allPayments.filter(p => String(p.vendorId ?? '') === v || String(p.partyId ?? '') === v || String(p.entityId ?? '') === v) : [];
     res.json(myPayments);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* ── GET /api/vendor-portal/statement — everything between us and this vendor, read-only ──
+   POs (approved onwards — not drafts / approval pending / rejected), the material we received (GRN), our purchase
+   bills of their invoices, the payments made to them (with the PO each amount was for), material we rejected and sent
+   back (Return to Vendor) and the dues per PO:  Dues = PO value − paid.  A payment counts as paid once approved;
+   one awaiting approval is shown as "in process". Nothing of another vendor is sent. */
+const nn = v => parseFloat(v) || 0;
+const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+const vkey = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/* the records of one module folder: <folder>/<id>/<id>.json or <folder>/<id>.json */
+function recordsOf(companyId, folder) {
+  const base = path.join(ROOT, 'Database', 'Companies', String(companyId), folder);
+  const out = [];
+  let ents = []; try { ents = fs.readdirSync(base, { withFileTypes: true }); } catch { return out; }
+  const read = p => { try { const j = JSON.parse(fs.readFileSync(p, 'utf8')); if (j && typeof j === 'object' && !Array.isArray(j)) out.push(j); } catch { /* skip */ } };
+  ents.forEach(e => {
+    if (e.isFile() && /^\w+\.json$/.test(e.name) && e.name !== 'counter.json') read(path.join(base, e.name));
+    else if (e.isDirectory()) { const p = path.join(base, e.name, `${e.name}.json`); if (fs.existsSync(p)) read(p); }
+  });
+  return out;
+}
+const PO_HIDDEN = ['draft', 'pending', 'rejected'];
+router.get('/statement', requireVendorAuth, (req, res) => {
+  try {
+    const { companyId, vendorId, name } = req.vendor;
+    const vid = String(vendorId || '');
+    // by vendor id / code; records with neither are matched by the vendor's name. An empty id matches nothing.
+    const mine = x => (!!vid && (String(x.vendorId || '') === vid || String(x.vendorCode || '') === vid))
+      || (!x.vendorId && !x.vendorCode && !!vkey(x.vendorName) && vkey(x.vendorName) === vkey(name));
+    const pos = jstore.readAll('PurchaseOrder', companyId).filter(p => mine(p) && !PO_HIDDEN.includes(p.status));
+    const poIds = new Set(pos.map(p => String(p.orderId)));
+    const poNo = id => { const p = pos.find(x => String(x.orderId) === String(id)); return p ? (p.poNo || p.poNumber || String(p.orderId)) : ''; };
+
+    // material received: GRNs (and older stock-in entries made against a PO)
+    const grns = [
+      ...recordsOf(companyId, 'GRN').filter(g => g.status !== 'deleted' && poIds.has(String(g.poId))),
+      ...recordsOf(companyId, 'Stock').filter(g => g.type === 'grn' && g.poId && poIds.has(String(g.poId)))
+        .map(g => ({ ...g, grnNo: g.grnNo || g.refNo || `GRN ${g.txnId}`, receiptDate: g.receiptDate || g.date, items: (g.items || []).map(it => ({ ...it, receivedQty: it.receivedQty ?? it.qty })) })),
+    ].map(g => ({
+      grnNo: g.grnNo || String(g.grnId || ''), date: g.receiptDate || g.date || '', poId: String(g.poId), poNo: g.poNo || poNo(g.poId),
+      vendorDcNo: g.vendorDcNo || '', vehicleNo: g.vehicleNo || '', deliveredTo: g.deliveryType === 'direct-client' ? (g.clientName || 'Client site') : (g.deliveryLocation || 'Our store'),
+      items: (g.items || []).map(it => ({ idx: it.itemIdx, name: it.itemName || it.description || '', unit: it.unit || '', ordered: nn(it.orderedQty), received: nn(it.receivedQty) })).filter(it => it.name && it.received > 0),
+    })).filter(g => g.items.length).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    // our purchase bills of their invoices
+    const billPoIds = b => [...new Set([String(b.orderId || ''), ...(b.items || []).map(li => String(li.poId ?? '')), ...(b.poRefs || []).map(x => String(x.orderId))].filter(Boolean))];
+    const bills = recordsOf(companyId, 'PurchaseBills')
+      .filter(b => b.type !== 'sales' && !['draft', 'rejected', 'cancelled', 'deleted'].includes(b.status) && (mine(b) || billPoIds(b).some(id => poIds.has(id))))
+      .map(b => ({
+        billNo: b.billNo || b.billId, invoiceNo: b.vendorBillNo || '', date: b.billDate || '', status: b.status || '',
+        poNos: billPoIds(b).filter(id => poIds.has(id)).map(poNo),
+        taxable: r2(b.subTotal), gst: r2(b.totalGST || (nn(b.totalCGST) + nn(b.totalSGST) + nn(b.totalIGST))), total: r2(b.grandTotal),
+        perPo: billPoIds(b).filter(id => poIds.has(id)).map(id => ({ poId: id, amount: r2((b.items || []).filter(li => String(li.poId ?? b.orderId) === id).reduce((t, li) => t + nn(li.total || nn(li.taxable) + nn(li.gstAmt)), 0) || (billPoIds(b).length === 1 ? nn(b.grandTotal) : 0)) })),
+      })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    // payments made to them (approved = paid · awaiting approval = in process); drafts / rejected are not shown
+    const allocs = p => (Array.isArray(p.poAllocations) && p.poAllocations.length ? p.poAllocations : p.orderId ? [{ orderId: p.orderId, amount: p.amount }] : [])
+      .map(a => ({ poId: String(a.orderId), amount: r2(a.amount) }));
+    const payments = recordsOf(companyId, 'Payments')
+      .filter(p => p.type === 'payment' && ['confirmed', 'pending'].includes(p.status)
+        && ((!!vid && String(p.entityId || p.vendorId || p.partyId || '') === vid) || allocs(p).some(a => poIds.has(a.poId))))
+      .map(p => ({
+        id: String(p.paymentId), date: p.transactionDate || p.date || '', amount: r2(p.amount), mode: p.paymentMode || '', ref: p.referenceNo || '',
+        status: p.status === 'confirmed' ? 'paid' : 'in-process', remarks: p.purpose || '',
+        allocs: allocs(p).filter(a => poIds.has(a.poId)).map(a => ({ ...a, poNo: poNo(a.poId) })),
+      })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    // material we rejected / sent back to them
+    const returns = recordsOf(companyId, 'Returns')
+      .filter(r => r.kind === 'vendor' && r.status !== 'deleted' && ((!!vid && String(r.vendorId || '') === vid) || poIds.has(String(r.poId))))
+      .map(r => ({
+        returnNo: r.returnNo || String(r.returnId), date: r.date || '', poId: String(r.poId || ''), poNo: r.poNo || poNo(r.poId),
+        reason: r.reason || '', reasonText: r.reasonText || '', remarks: r.remarks || '', vehicleNo: r.vehicleNo || '', ewayBillNo: r.ewayBillNo || '',
+        items: (r.items || []).map(it => ({ idx: it.itemIdx, name: it.itemName, unit: it.unit || '', qty: nn(it.qty), remarks: it.remarks || '' })),
+      })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    // per PO: value, received / returned / pending qty per item, billed, paid, in process, dues
+    const sameLine = (x, it, i) => (x.idx != null && x.idx !== '' ? Number(x.idx) === i : vkey(x.name) === vkey(it.itemName || it.description));
+    const poRows = pos.map(p => {
+      const id = String(p.orderId);
+      const cancelled = p.status === 'cancelled';
+      const items = (p.items || []).filter(it => it && (it.itemName || it.description)).map((it, i) => {
+        const received = grns.filter(g => g.poId === id).reduce((t, g) => t + g.items.filter(x => sameLine(x, it, i)).reduce((a, x) => a + x.received, 0), 0);
+        const returned = returns.filter(r => r.poId === id).reduce((t, r) => t + r.items.filter(x => sameLine(x, it, i)).reduce((a, x) => a + x.qty, 0), 0);
+        return { name: it.itemName || it.description, unit: it.unit || '', qty: nn(it.qty), rate: nn(it.rate), received, returned, pending: cancelled ? 0 : Math.max(0, nn(it.qty) - received) };
+      });
+      const value = r2(p.grandTotal || p.totalAmount);
+      const paid = r2(payments.filter(x => x.status === 'paid').reduce((t, x) => t + x.allocs.filter(a => a.poId === id).reduce((a2, a) => a2 + a.amount, 0), 0));
+      const inProcess = r2(payments.filter(x => x.status !== 'paid').reduce((t, x) => t + x.allocs.filter(a => a.poId === id).reduce((a2, a) => a2 + a.amount, 0), 0));
+      const billed = r2(bills.reduce((t, b) => t + b.perPo.filter(x => x.poId === id).reduce((a, x) => a + x.amount, 0), 0));
+      return { orderId: id, poNo: p.poNo || p.poNumber || id, date: p.poDate || '', deliveryDate: p.deliveryDate || '', status: p.status || '', cancelled,
+        value, billed, paid, inProcess, dues: cancelled ? 0 : r2(value - paid), items };
+    }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const live = poRows.filter(p => !p.cancelled);
+    res.json({
+      pos: poRows, grns, bills, payments, returns,
+      totals: {
+        pos: live.length, value: r2(live.reduce((t, p) => t + p.value, 0)), billed: r2(live.reduce((t, p) => t + p.billed, 0)),
+        paid: r2(payments.filter(p => p.status === 'paid').reduce((t, p) => t + p.amount, 0)),
+        inProcess: r2(payments.filter(p => p.status !== 'paid').reduce((t, p) => t + p.amount, 0)),
+        dues: r2(live.reduce((t, p) => t + Math.max(0, p.dues), 0)),
+        pendingQty: live.reduce((t, p) => t + p.items.reduce((a, it) => a + it.pending, 0), 0),
+        rejectedQty: returns.reduce((t, r) => t + r.items.reduce((a, it) => a + it.qty, 0), 0),
+      },
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

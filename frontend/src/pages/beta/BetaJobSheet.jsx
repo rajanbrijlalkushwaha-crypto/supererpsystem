@@ -90,7 +90,7 @@ export default function BetaJobSheet() {
 function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
   const navigate = useNavigate();
   const [qs, setQ] = useState('');
-  const [st, setSt] = useState('open');
+  const [st, setSt] = useState('');   // All jobs by default
   const [selId, setSelId] = useState(null);
   const [ask, setAsk] = useState(null);       // { j, what: 'delete' | 'produce' | 'reject' }
   const [prod, setProd] = useState('');
@@ -131,7 +131,7 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
       {slot && createPortal(<>
         <input className="sb-search" value={qs} onChange={e => setQ(e.target.value)} placeholder="Search job no, order, client, product, material…" aria-label="Search job sheets" style={{ width: 200 }} />
         <select className="sb-search" style={{ width: 130 }} value={st} onChange={e => setSt(e.target.value)} aria-label="Status">
-          <option value="open">Open</option><option value="overdue">Overdue</option><option value="">All</option>{ST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <option value="">All</option><option value="open">Open</option><option value="overdue">Overdue</option>{ST.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <button type="button" className="sb-tbtn" onClick={() => printDepList({ title: 'JOB SHEET LIST', company, user, filter: st || 'All', total: 0,
           heads: ['Job No.', 'Created', 'Sales Order', 'Client', 'Products', 'Required', 'Produced', 'Location', 'Start', 'Due', 'Status'],
           rows: list.map(j => [j.jobNo, dmy(j.createdAt), j.soNumber, j.customerName, (j.outputItems || []).map(i => `${i.itemName} × ${q(mfgQty(i))}`).join(', ') || j.itemName, q(required(j)), q(j.qtyProduced), j.locationName, dmy(j.startDate), dmy(j.dueDate), stOf(j.status)[1]]) })}><Svg name="file" size={13} />Print list</button>

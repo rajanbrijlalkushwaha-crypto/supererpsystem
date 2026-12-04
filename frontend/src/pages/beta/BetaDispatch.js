@@ -8,9 +8,8 @@
  * A bill (old or new) is never counted as sent — only a DC sends material.
  * Sent = qty on DCs, less what the client sent back on a Return Note (that qty is free to send again).
  * Billed = qty on all bills. */
-import { billingOf, lineOwner, n, MODES, billMode } from './BetaSalesBill';
+import { billingOf, lineOwner, n } from './BetaSalesBill';
 
-export { MODES, billMode };
 const r3 = v => Math.round((Number(v) || 0) * 1000) / 1000;
 const low = s => String(s == null ? '' : s).toLowerCase().trim();
 
