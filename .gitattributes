@@ -1,0 +1,3 @@
+# Windows scripts always with CRLF line ends (labels / goto in .cmd break with LF only)
+*.cmd text eol=crlf
+*.bat text eol=crlf
