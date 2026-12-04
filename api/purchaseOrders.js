@@ -176,6 +176,7 @@ router.post('/', poUploadFields, async (req, res) => {
       shippingAddr: str('shippingAddr'), dispatchMode: str('dispatchMode'),
       shipFromAddress: str('shipFromAddress'), shipFromCity: str('shipFromCity'),
       shipFromState: str('shipFromState'), shipFromPincode: str('shipFromPincode'),
+      shipFromVendorId: str('shipFromVendorId'), shipFromVendorName: str('shipFromVendorName'),
       transporterName: str('transporterName'), vehicleNumber: str('vehicleNumber'),
       deliveryInstructions: str('deliveryInstructions'),
       contactPerson: str('contactPerson'), mobile: str('mobile'), email: str('email'),
@@ -291,6 +292,9 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
       shipFromCity: str('shipFromCity') || ex.shipFromCity || '',
       shipFromState: str('shipFromState') || ex.shipFromState || '',
       shipFromPincode: str('shipFromPincode') || ex.shipFromPincode || '',
+      // another vendor sends the goods (blank = the PO's own vendor) - a blank value clears it
+      shipFromVendorId: 'shipFromVendorId' in b ? str('shipFromVendorId') : (ex.shipFromVendorId || ''),
+      shipFromVendorName: 'shipFromVendorName' in b ? str('shipFromVendorName') : (ex.shipFromVendorName || ''),
       transporterName: str('transporterName') || ex.transporterName || '',
       vehicleNumber: str('vehicleNumber') || ex.vehicleNumber || '',
       deliveryInstructions: str('deliveryInstructions') || ex.deliveryInstructions || '',

@@ -20,6 +20,10 @@ const d = v => { const x = v ? new Date(v) : null; return x && !isNaN(x) ? `${St
 const tidy = t => String(t || '').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
 const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const PAY = { paid: 'Cleared', part: 'Part Paid', unpaid: 'Unpaid' };
+/* credit notes that count (cancelled / deleted / rejected do not) and the order a credit note belongs to:
+   its own order id, else the order of the bill it is against (billOrder: billId → orderId) */
+export const cnCounts = cn => cn && !['cancelled', 'deleted', 'rejected'].includes(String(cn.status || '').toLowerCase());
+export const cnOrderOf = (cn, billOrder) => String(cn.orderId || billOrder[String(cn.linkedBillId || '')] || '');
 
 async function logoOf(co) {
   if (!co?.logoFileName) return '';
@@ -141,6 +145,9 @@ tr.it td { border-top:0 !important; border-bottom:0 !important; }
 tr.fill td { height:4mm; border-top:0 !important; }
 tr.st td { font-weight:bold; }
 tr.due td { font-weight:bold; font-size:11.5pt; background:#F2F2F2; padding:5px 6px !important; }
+.pay tbody tr.pr td { border-top:0 !important; border-bottom:0 !important; }
+.pay tbody tr.st td, .pay tbody tr.pend td { border-top:1px solid #000 !important; }
+tr.pend td { background:#FFF7E6; }
 .sig { width:36%; height:22mm; text-align:right; vertical-align:bottom !important; }
 .pby { display:flex; justify-content:space-between; font-size:7pt; color:#555; margin-top:3px; }
 @media print { @page { margin:9mm; size:A4 portrait; } tr { break-inside:avoid; } }
@@ -163,6 +170,45 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
     return `<tr class="it"><td></td><td>${esc(c.chargeType || 'Charge')}${c.description ? ` — ${esc(c.description)}` : ''}${c.withoutGst ? ' (without GST)' : ''}</td><td></td><td></td><td></td>
       <td class="r">${amt(a)}</td><td class="c">${g ? num(g) + '%' : '—'}</td><td class="r">${amt(a * g / 100)}</td><td class="r">${amt(a + a * g / 100)}</td></tr>`;
   }).join('');
+  // dispatches (DCs) and sales bills of this order
+  const get = async (url, params) => { try { const x = (await axios.get(url, { params: { companyId: co.companyId, ...params } })).data; return Array.isArray(x) ? x : []; } catch { return []; } };
+  const [allDcs, allBills, allCns] = await Promise.all([get('/api/delivery-challans'), get('/api/bills', { type: 'sales' }), get('/api/accounts/credit-notes')]);
+  const mine = x => String(x.linkedSalesOrderId ?? x.orderId) === String(o.orderId);
+  const byDate = k => (a, b) => String(a[k] || '').localeCompare(String(b[k] || ''));
+  const dcs = allDcs.filter(x => x && mine(x) && x.status !== 'deleted' && x.status !== 'cancelled').sort(byDate('dcDate'));
+  const bills = allBills.filter(b => b && b.type !== 'purchase' && mine(b) && billCounts(b)).sort(byDate('billDate'));
+  const dcLines = x => [...(x.items || []), ...(x.addons || [])].filter(it => it && n(it.qty) > 0);
+  const dcRows = dcs.flatMap(x => { const its = dcLines(x), span = Math.max(1, its.length);
+    const tr = [x.vehicleNo && `Vehicle: ${esc(x.vehicleNo)}`, x.ewayBillNo && `E-way: ${esc(x.ewayBillNo)}`, x.transporterName && esc(x.transporterName)].filter(Boolean).join('<br>');
+    return (its.length ? its : [null]).map((it, j) => '<tr class="pr">'
+      + (j === 0 ? `<td rowspan="${span}" class="c" style="white-space:nowrap">${esc(x.dcNo || x.dcId)}</td><td rowspan="${span}" class="c" style="white-space:nowrap">${d(x.dcDate)}</td>` : '')
+      + (it ? `<td>${esc(it.description || it.itemName || '')}${it.addonIdx != null ? ' <i>(add-on)</i>' : ''}</td><td class="r"><b>${num(it.qty)}</b></td><td class="c">${esc(it.unit || '')}</td>` : '<td colspan="3" class="c">—</td>')
+      + (j === 0 ? `<td rowspan="${span}">${tr || '—'}</td>` : '') + '</tr>'); }).join('');
+  // what is still to be sent: ordered qty − qty on the DCs (only DCs count as sent)
+  const toSend = (o.items || []).map((it, i) => it && { name: it.material || it.itemName || it.description || '', unit: it.unit || '',
+    left: n(it.qty) - dcs.reduce((s, x) => s + (x.items || []).filter(li => li.itemIdx != null && Number(li.itemIdx) === i).reduce((t, li) => t + n(li.qty), 0), 0) })
+    .filter(l => l && l.name && l.left > 0.0005);
+  const sendPendRow = toSend.length
+    ? `<tr class="pr pend"><td colspan="2" class="r"><b>Pending to dispatch</b></td><td>${toSend.map(l => esc(l.name)).join('<br>')}</td><td class="r"><b>${toSend.map(l => num(l.left)).join('<br>')}</b></td><td class="c">${toSend.map(l => esc(l.unit)).join('<br>')}</td><td></td></tr>`
+    : (dcs.length ? '<tr class="pr pend"><td colspan="6" class="c"><b>All material dispatched</b></td></tr>' : '');
+  const billLines = b => (b.items || []).filter(li => n(li.qty) > 0 && !(li.unit === 'LOT' && li.itemIdx == null));
+  const billRows = bills.map((b, i) => `<tr class="pr"><td class="c">${i + 1}</td><td style="white-space:nowrap">${esc(b.billNo || b.billId)}</td><td class="c">${d(b.billDate)}</td>
+    <td>${billLines(b).map(li => esc(li.description || li.itemName || '')).join('<br>') || '—'}</td><td class="r">${billLines(b).map(li => `${num(li.qty)}${li.unit ? ' ' + esc(li.unit) : ''}`).join('<br>') || '—'}</td>
+    <td class="r">${amt(b.subTotal)}</td><td class="r">${amt(b.totalGST)}</td><td class="r">${amt(b.grandTotal)}</td></tr>`).join('');
+  const billTot = k => bills.reduce((s, b) => s + n(b[k]), 0);
+  const billed = billTot('grandTotal'), toBill = Math.max(0, n(r.value) - billed);
+  // credit notes of this order (by order id, else by the bill they are against); cancelled / rejected ones left out
+  const billOrder = {}; allBills.forEach(b => { if (b && b.billId != null) billOrder[String(b.billId)] = String(b.orderId || ''); });
+  const billNoOf = {}; allBills.forEach(b => { if (b && b.billId != null) billNoOf[String(b.billId)] = b.billNo || b.billId; });
+  const cns = allCns.filter(cn => cnCounts(cn) && cnOrderOf(cn, billOrder) === String(o.orderId)).sort(byDate('date'));
+  const cnLines = cn => (cn.items || []).filter(li => li && (li.productName || li.description));
+  const cnRows = cns.map((cn, i) => `<tr class="pr"><td class="c">${i + 1}</td><td style="white-space:nowrap">${esc(cn.cnNo || cn.cnId)}</td><td class="c">${d(cn.date)}</td>
+    <td>${cn.linkedBillId ? `Bill ${esc(billNoOf[String(cn.linkedBillId)] || cn.linkedBillId)}<br>` : ''}${cnLines(cn).map(li => `${esc(li.productName || li.description)}${n(li.qty) ? ` — ${num(li.qty)}${li.unit ? ' ' + esc(li.unit) : ''}` : ''}`).join('<br>') || '—'}${cn.reason || cn.remarks ? `<br><i>${esc(cn.reason || cn.remarks)}</i>` : ''}</td>
+    <td class="r">${amt(cn.subTotal)}</td><td class="r">${amt(cn.totalGST)}</td><td class="r">${amt(cn.grandTotal)}</td></tr>`).join('');
+  const cnTot = k => cns.reduce((s, cn) => s + n(cn[k]), 0);
+  const credited = cnTot('grandTotal');
+  const billDue = billed - credited - n(r.received);
+  const credit = n(r.credit ?? credited);   // the same credit notes the Dues list took off
   const rc = receipts.map((p, i) => `<tr><td class="c">${i + 1}</td><td class="c">${d(p.transactionDate || p.date)}</td><td>${esc(p.paymentId)}</td><td>${esc(p.paymentMode || '')}</td>
     <td>${esc(p.referenceNo || p.reference || '')}</td><td>${esc(bankName(p.bankId))}</td><td class="r">${amt(p.amount)}</td></tr>`).join('');
 
@@ -214,10 +260,44 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
     <tr class="st"><td colspan="5" class="r">Total</td><td class="r">${amt(taxable + r.other)}</td><td></td><td class="r">${amt(r.gst)}</td><td class="r">${amt(r.value)}</td></tr>
   </tbody>
 </table>
+<table class="pay">
+  <colgroup><col style="width:90px"><col style="width:74px"><col><col style="width:60px"><col style="width:40px"><col style="width:150px"></colgroup>
+  <thead>
+    <tr class="sec"><td colspan="6">Dispatch details (Delivery Challans)</td></tr>
+    <tr class="hd"><th>DC No.</th><th>Date</th><th>Material</th><th>Qty</th><th>Unit</th><th>Vehicle / E-way</th></tr>
+  </thead>
+  <tbody>
+    ${dcRows || '<tr class="pr"><td colspan="6" class="c">No material dispatched yet</td></tr>'}
+    ${sendPendRow}
+  </tbody>
+</table>
+<table class="pay">
+  <colgroup><col style="width:26px"><col style="width:100px"><col style="width:74px"><col><col style="width:64px"><col style="width:84px"><col style="width:74px"><col style="width:84px"></colgroup>
+  <thead>
+    <tr class="sec"><td colspan="8">Sales bills</td></tr>
+    <tr class="hd"><th>Sl</th><th>Bill No.</th><th>Bill Date</th><th>Material</th><th>Qty</th><th>Taxable</th><th>GST</th><th>Amount (₹)</th></tr>
+  </thead>
+  <tbody>
+    ${billRows || '<tr class="pr"><td colspan="8" class="c">No sales bill made yet</td></tr>'}
+    <tr class="st"><td colspan="5" class="r">Total Billed</td><td class="r">${amt(billTot('subTotal'))}</td><td class="r">${amt(billTot('totalGST'))}</td><td class="r">${amt(billed)}</td></tr>
+    ${toBill > 0.5 ? `<tr class="st pend"><td colspan="7" class="r">Balance to be billed <span style="font-weight:normal">(order value ${amt(r.value)})</span></td><td class="r">${amt(toBill)}</td></tr>` : (bills.length ? '<tr class="st pend"><td colspan="8" class="c">Fully billed</td></tr>' : '')}
+  </tbody>
+</table>
+<table class="pay">
+  <colgroup><col style="width:26px"><col style="width:120px"><col style="width:74px"><col><col style="width:84px"><col style="width:74px"><col style="width:84px"></colgroup>
+  <thead>
+    <tr class="sec"><td colspan="7">Credit notes</td></tr>
+    <tr class="hd"><th>Sl</th><th>Credit Note No.</th><th>Date</th><th>Against / Material / Reason</th><th>Taxable</th><th>GST</th><th>Amount (₹)</th></tr>
+  </thead>
+  <tbody>
+    ${cnRows || '<tr class="pr"><td colspan="7" class="c">No credit note</td></tr>'}
+    ${cns.length ? `<tr class="st"><td colspan="4" class="r">Total Credit</td><td class="r">${amt(cnTot('subTotal'))}</td><td class="r">${amt(cnTot('totalGST'))}</td><td class="r">${amt(credited)}</td></tr>` : ''}
+  </tbody>
+</table>
 <table>
   <colgroup><col style="width:26px"><col style="width:74px"><col style="width:84px"><col style="width:90px"><col><col style="width:110px"><col style="width:84px"></colgroup>
   <thead>
-    <tr class="sec"><td colspan="7">Payments received</td></tr>
+    <tr class="sec"><td colspan="7">Receipt details (payments received)</td></tr>
     <tr class="hd"><th>Sl</th><th>Date</th><th>Receipt No.</th><th>Mode</th><th>UTR / Cheque No.</th><th>Account</th><th>Amount (₹)</th></tr>
   </thead>
   <tbody>
@@ -228,8 +308,11 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
 <table>
   <colgroup><col><col style="width:150px"></colgroup>
   <tbody>
+    <tr class="sec"><td colspan="2">Dues</td></tr>
     <tr><td class="r">Order Value</td><td class="r">${amt(r.value)}</td></tr>
+    ${credit > 0.005 ? `<tr><td class="r">Less: Credit Notes</td><td class="r">− ${amt(credit)}</td></tr>` : ''}
     <tr><td class="r">Less: Payments Received</td><td class="r">− ${amt(r.received)}</td></tr>
+    <tr><td class="r">Billed so far ${amt(billed)}${credit > 0.005 ? ` − credit ${amt(credit)}` : ''} − received ${amt(r.received)} &nbsp;→&nbsp; ${billDue >= 0 ? 'Due against bills issued' : 'Advance over bills issued'}</td><td class="r"><b>${amt(Math.abs(billDue))}</b></td></tr>
     <tr class="due"><td class="r">${r.dues >= 0 ? 'BALANCE DUE' : 'EXCESS RECEIVED'}</td><td class="r">₹ ${amt(Math.abs(r.dues))}</td></tr>
     <tr><td colspan="2"><span class="lbl">Amount in words:</span> <b>${esc(inWords(Math.abs(r.dues)))}</b></td></tr>
   </tbody>

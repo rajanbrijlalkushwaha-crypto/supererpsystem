@@ -1,7 +1,8 @@
 /* Beta — Dues: sales orders (not cancelled) with what was received and what is still due.
  * One line per product; order-level columns span the order's lines. Fits the screen (no side scroll).
  *   Taxable = qty × rate · Other = additional charges · GST = GST on products + charges
- *   Order Value = grand total · Receipt = approved + pending-approval receipts (not draft / rejected) · Dues = Order Value − Receipt
+ *   Order Value = grand total · Receipt = approved + pending-approval receipts (not draft / rejected)
+ *   Credit = credit notes of the order (not cancelled / rejected) · Dues = Order Value − Credit − Receipt
  * Cleared (fully paid) orders are hidden unless "Show cleared" is ticked. FY filter on order date.
  * Click an order to select it → Order Advice print; Print List prints what is shown. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,7 @@ import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
 import { Svg } from '../../components/ui/Icon';
-import { printOrderAdvice } from './BetaDuesPrint';
+import { printOrderAdvice, cnCounts, cnOrderOf } from './BetaDuesPrint';
 import { printDuesReport } from './BetaCertPrint';
 import BetaReceipt from './BetaReceipt';
 
@@ -31,7 +32,7 @@ const fyLabel = k => `FY ${String(k).slice(2)}-${String(+k + 1).slice(2)}`;
 const PAY = { paid: ['Cleared', '#ECFDF3', '#067647'], part: ['Part Paid', '#FFFAEB', '#B54708'], unpaid: ['Unpaid', '#FEF3F2', '#B42318'] };
 
 /* one order → its product lines and money columns */
-const build = (o, received, pending = 0) => {
+const build = (o, received, pending = 0, credit = 0) => {
   const items = (o.items || []).filter(it => it && (it.material || it.itemName || it.description || n(it.qty) || n(it.rate))).map(it => {
     const taxable = n(it.qty) * n(it.rate), gstPct = n(it.gstPercent ?? it.gst);
     return { name: it.material || it.itemName || it.description || '', qty: n(it.qty), unit: it.unit || '', rate: n(it.rate), taxable, gstPct, gst: taxable * gstPct / 100 };
@@ -40,8 +41,8 @@ const build = (o, received, pending = 0) => {
   const other = charges.reduce((s, c) => s + n(c.amount), 0);
   const gst = items.reduce((s, it) => s + it.gst, 0) + charges.reduce((s, c) => s + (c.withoutGst ? 0 : n(c.amount) * n(c.gst) / 100), 0);
   const value = n(o.grandTotal) > 0 ? n(o.grandTotal) : items.reduce((s, it) => s + it.taxable, 0) + other + gst;
-  const dues = r2(value - received);
-  return { o, items, other: r2(other), gst: r2(gst), value: r2(value), received: r2(received), pending: r2(pending), dues, pay: received <= 0.005 ? 'unpaid' : dues <= 0.5 ? 'paid' : 'part' };
+  const dues = r2(value - credit - received);
+  return { o, items, other: r2(other), gst: r2(gst), value: r2(value), received: r2(received), pending: r2(pending), credit: r2(credit), dues, pay: received <= 0.005 ? 'unpaid' : dues <= 0.5 ? 'paid' : 'part' };
 };
 
 /* column widths — together they fill the screen, so there is no side scroll */
@@ -90,11 +91,12 @@ const CSS = `
 .du-bar .sb-fyp { top:calc(100% + 2px); }
 
 /* summary tiles */
-.du-kpi { display:grid; grid-template-columns:repeat(4, 1fr); gap:1px; background:#C9DCDE; border-bottom:1px solid #C9DCDE; flex-shrink:0; }
+.du-kpi { display:grid; grid-template-columns:repeat(5, 1fr); gap:1px; background:#C9DCDE; border-bottom:1px solid #C9DCDE; flex-shrink:0; }
 .du-k { background:#fff; padding:3px 14px; display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
 .du-k small { font-size:10px; font-weight:700; color:#667085; text-transform:uppercase; letter-spacing:.5px; white-space:nowrap; }
 .du-k b { font-size:13.5px; color:#101828; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .du-k.due b { color:#B42318; } .du-k.rec b { color:#067647; }
+.du-cn { margin-top:2px; padding-right:7px; font-size:10.5px; font-weight:600; color:#6941C6; white-space:nowrap; }
 
 .du-body { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; background:#fff; }
 .du-t { width:100%; table-layout:fixed; border-collapse:collapse; font-size:11.5px; }
@@ -136,6 +138,8 @@ export default function BetaDues() {
   const { user } = useAuth() || {};
   const [orders, setOrders] = useState(null);
   const [payments, setPayments] = useState([]);
+  const [cns, setCns] = useState([]);        // credit notes — they reduce the dues
+  const [sBills, setSBills] = useState([]);  // sales bills — a credit note against a bill belongs to the bill's order
   const [banks, setBanks] = useState([]);
   const [q, setQ] = useState('');
   const [showCleared, setShowCleared] = useState(false);
@@ -152,6 +156,8 @@ export default function BetaDues() {
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/accounts/payments', { params: { companyId } }).then(r => setPayments(Array.isArray(r.data) ? r.data : [])).catch(() => setPayments([]));
+    axios.get('/api/accounts/credit-notes', { params: { companyId } }).then(r => setCns(Array.isArray(r.data) ? r.data : [])).catch(() => setCns([]));
+    axios.get('/api/bills', { params: { companyId, type: 'sales' } }).then(r => setSBills(Array.isArray(r.data) ? r.data : [])).catch(() => setSBills([]));
   }, [companyId, reload]);
 
   /* receipts that count: approved and awaiting-approval receipts against an order (drafts and rejected do not) */
@@ -161,9 +167,17 @@ export default function BetaDues() {
     return m;
   }, [payments]);
 
+  /* credit notes per order (amount incl. GST) */
+  const creditByOrder = useMemo(() => {
+    const billOrder = {}; sBills.forEach(b => { if (b && b.billId != null && b.type !== 'purchase') billOrder[String(b.billId)] = String(b.orderId || ''); });
+    const m = {};
+    cns.filter(cnCounts).forEach(cn => { const k = cnOrderOf(cn, billOrder); if (k) m[k] = (m[k] || 0) + n(cn.grandTotal); });
+    return m;
+  }, [cns, sBills]);
+
   const all = useMemo(() => (orders || []).filter(o => o.status !== 'cancelled')
-    .map(o => { const rs = recByOrder[String(o.orderId)] || []; return build(o, rs.reduce((s, p) => s + n(p.amount), 0), rs.filter(p => p.status === 'pending').reduce((s, p) => s + n(p.amount), 0)); })
-    .sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, recByOrder]);
+    .map(o => { const rs = recByOrder[String(o.orderId)] || []; return build(o, rs.reduce((s, p) => s + n(p.amount), 0), rs.filter(p => p.status === 'pending').reduce((s, p) => s + n(p.amount), 0), creditByOrder[String(o.orderId)] || 0); })
+    .sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, recByOrder, creditByOrder]);
 
   /* FY filter — empty = all years */
   const [fySel, setFySel] = useState(() => [fyOf(new Date())]);   // current FY by default
@@ -252,6 +266,7 @@ export default function BetaDues() {
       <div className="du-kpi" aria-label="Totals of the orders shown">
         <div className="du-k"><small>Orders</small><b>{rows.length}</b></div>
         <div className="du-k"><small>Order Value</small><b>₹ {BIG.format(sum('value'))}</b></div>
+        <div className="du-k"><small>Credit Notes</small><b style={{ color: '#6941C6' }}>₹ {BIG.format(sum('credit'))}</b></div>
         <div className="du-k rec"><small>Received</small><b>₹ {BIG.format(sum('received'))}</b></div>
         <div className="du-k due"><small>Dues</small><b>₹ {BIG.format(sum('dues'))}</b></div>
       </div>
@@ -289,6 +304,7 @@ export default function BetaDues() {
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setNote(null); setRcFor(r.o.orderId); } }}>
                               {num(r.received)}
                             </button>
+                            {r.credit > 0.005 && <div className="du-cn" title="Credit notes of this order — taken off the dues">CN −{num(r.credit)}</div>}
                           </td>
                           <td rowSpan={span} className={`r ${r.dues > 0.5 ? 'due' : 'clear'}`}>{num(r.dues)}</td>
                           <td rowSpan={span} className="top c"><span className="du-dot" style={{ background: dot[1] }} title={dot[2]}>{dot[0]}</span></td>

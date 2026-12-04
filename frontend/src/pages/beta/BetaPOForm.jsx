@@ -238,7 +238,7 @@ const PO_CSS = `
 @media (max-width: 1100px) { .po-sum { grid-template-columns:1fr; } .po-sum > .cf-card + .cf-card { border-left:none; } }
 `;
 
-export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], editPo, presetOrderId, presetItems, onSaved, onClose }) {
+export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], editPo, presetOrderId, presetItems, presetNo, onSaved, onClose }) {
   const isEdit = !!editPo;
   /* PO for: a sales order (as before) or Stock — raw material for the godown, items from the Raw Material master */
   const [forStock, setForStock] = useState(() => editPo?.poType === 'Stock');
@@ -264,6 +264,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
         orderId: p.linkedSalesOrderId ? String(p.linkedSalesOrderId) : '', orderText: p.linkedSalesOrderId && soMap[String(p.linkedSalesOrderId)] ? orderLabel(soMap[String(p.linkedSalesOrderId)]) : '',
         quotationRef: p.quotationRef || '', paymentTerms: p.paymentTerms || '', paymentMode: p.paymentMode || '', dispatchMode: p.dispatchMode || 'Road', freightTerms: p.freightTerms || '',
         shipFromAddress: p.shipFromAddress || '', shipFromCity: p.shipFromCity || '', shipFromState: p.shipFromState || '', shipFromPincode: String(p.shipFromPincode || ''),
+        shipFromVendorId: p.shipFromVendorId ? String(p.shipFromVendorId) : '', shipFromVendorName: p.shipFromVendorName || '',
         deliveryAddr: p.deliveryAddr || p.deliveryAddress || '',
         freightCharges: n(p.freightCharges) ? String(p.freightCharges) : '', packingCharges: n(p.packingCharges) ? String(p.packingCharges) : '',
         termsConditions: p.termsConditions || '', vendorNotes: p.vendorNotes || '', internalNotes: p.internalNotes || p.notes || '',
@@ -274,10 +275,10 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
     return {
       vendorId: '', vendorText: '', vendorName: '', vendorGstin: '', vendorCode: '', vendorState: '', vendorAddress: '', vendorCity: '', vendorPincode: '',
       contactPerson: '', mobile: '', email: '',
-      poNo: nextPoNo(pos, today()), poDate: today(), deliveryDate: '',
+      poNo: presetNo || nextPoNo(pos, today()), poDate: today(), deliveryDate: '',   // presetNo: a missing number picked in the PO list
       orderId: o ? String(o.orderId) : '', orderText: o ? orderLabel(o) : '',
       quotationRef: '', paymentTerms: '', paymentMode: 'NEFT', dispatchMode: 'Road', freightTerms: '',
-      shipFromAddress: '', shipFromCity: '', shipFromState: '', shipFromPincode: '',
+      shipFromAddress: '', shipFromCity: '', shipFromState: '', shipFromPincode: '', shipFromVendorId: '', shipFromVendorName: '',
       deliveryAddr: officeOf(company),   // our company address; "Order site" puts the site address instead
       freightCharges: '', packingCharges: '', termsConditions: '', vendorNotes: '', internalNotes: '', ct: {},
     };
@@ -363,9 +364,17 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
       vendorState: x.state || '', vendorAddress: x.address || '', vendorCity: x.city || '', vendorPincode: String(x.pincode || ''),
       contactPerson: ct.name || x.contactPerson || '', mobile: ct.mobileNumber || x.mobile || '', email: ct.email || x.email || '',
       paymentTerms: o.paymentTerms || x.paymentTerms || '',
-      shipFromAddress: sf.address, shipFromCity: sf.city, shipFromState: sf.state, shipFromPincode: sf.pincode,
+      shipFromAddress: sf.address, shipFromCity: sf.city, shipFromState: sf.state, shipFromPincode: sf.pincode, shipFromVendorId: '', shipFromVendorName: '',
     }));
     setErrs(o => ({ ...o, vendor: undefined })); setMsg(null);
+  };
+  /* Ship From: another vendor sends the goods (blank = this PO's vendor) — fills that vendor's dispatch address */
+  const pickShipFrom = id => {
+    const x = id ? vendorsOk.find(y => String(y.vendorId) === String(id)) : (vendors || []).find(y => String(y.vendorId) === String(v.vendorId));
+    const sf = shipFromOf(x);
+    setV(o => ({ ...o, shipFromVendorId: id ? String(id) : '', shipFromVendorName: id && x ? x.vendorName || '' : '',
+      shipFromAddress: sf.address, shipFromCity: sf.city, shipFromState: sf.state, shipFromPincode: sf.pincode }));
+    setMsg(null);
   };
   /* items pop-up: order qty, already on other POs, due, and the qty for this PO */
   /* only: item positions chosen in Order Pending — those are ticked, the rest shown unticked */
@@ -513,7 +522,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
       add('companyId', companyId);
       ['vendorId', 'vendorName', 'vendorGstin', 'vendorCode', 'vendorState', 'vendorAddress', 'vendorCity', 'vendorPincode', 'contactPerson', 'mobile', 'email',
         'poDate', 'deliveryDate', 'quotationRef', 'paymentTerms', 'paymentMode', 'dispatchMode', 'freightTerms',
-        'shipFromAddress', 'shipFromCity', 'shipFromState', 'shipFromPincode', 'deliveryAddr', 'termsConditions', 'vendorNotes', 'internalNotes']
+        'shipFromAddress', 'shipFromCity', 'shipFromState', 'shipFromPincode', 'shipFromVendorId', 'shipFromVendorName', 'deliveryAddr', 'termsConditions', 'vendorNotes', 'internalNotes']
         .forEach(k => add(k, typeof v[k] === 'string' ? v[k].trim() : v[k]));
       add('poNo', v.poNo.trim());
       add('commercialTerms', JSON.stringify(cleanTerms(v.ct)));
@@ -684,6 +693,11 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
           <div className="cf-card">
             {head('box', 'Ship From', 'Where the vendor sends the goods from')}
             <table className="cf-kv"><tbody>
+              <tr><th>Sent By</th><td colSpan={3}>
+                <select id="po-shipFromVendorId" value={v.shipFromVendorId} disabled={busy} onChange={e => pickShipFrom(e.target.value)}>
+                  <option value="">{v.vendorName ? `${v.vendorName} (this PO's vendor)` : "This PO's vendor"}</option>
+                  {vendorsOk.filter(x => String(x.vendorId) !== String(v.vendorId)).map(x => <option key={x.vendorId} value={String(x.vendorId)}>{x.vendorName}{x.city ? ` · ${x.city}` : ''}</option>)}
+                </select></td></tr>
               <tr><th>Address</th><td colSpan={3}><textarea id="po-shipFromAddress" value={v.shipFromAddress} onChange={set('shipFromAddress')} disabled={busy} rows={2} placeholder="Fills from the vendor's Dispatch From" /></td></tr>
               <tr><th>City</th><td>{inp('shipFromCity')}</td><th>Pincode</th><td>{inp('shipFromPincode', { inputMode: 'numeric' })}</td></tr>
               <tr><th>State</th><td colSpan={3}>

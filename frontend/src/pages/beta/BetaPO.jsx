@@ -62,7 +62,41 @@ const PO_LIST_CSS = `
 .sb-t.op tr.chosen td.pr { font-weight:700; color:#03444f; }
 .po-ao { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
 .po-items .mut { color:#98A2B3; }
+/* missing PO numbers (skipped in the series) */
+.sb-t tbody.gap td { background:#FFFBEB; color:#B54708; cursor:pointer; }
+.sb-t tbody.gap td.no { color:#B54708; font-weight:600; }
+.sb-t tbody.gap .gapmsg { font-style:italic; font-size:11.5px; }
+.sb-t tbody.gap:hover td { background:#FEF0C7; }
+.po-gapchk { display:flex; align-items:center; gap:6px; padding:0 12px; border-right:1px solid #B9D0D3; background:#fff; cursor:pointer; flex-shrink:0; font-size:12px; font-weight:600; color:#475467; white-space:nowrap; user-select:none; }
+.po-gapchk.on { background:#FFFAEB; color:#B54708; } .po-gapchk b { font-weight:700; }
+.po-gapchk input { width:14px; height:14px; margin:0; accent-color:#F79009; cursor:pointer; }
 `;
+
+/* PO numbers like EPS/PO/26-27/053 → series EPS/PO/26-27/, FY 2026, seq 53 */
+const PO_RE = /^(.*\/)(\d{2})-(\d{2})\/(\d+)$/;
+const poSeriesOf = no => {
+  const m = PO_RE.exec(String(no || '').trim());
+  if (!m || m[4].length > 4 || +m[3] !== (+m[2] + 1) % 100) return null;
+  return { series: `${m[1]}${m[2]}-${m[3]}/`, fy: `20${m[2]}`, seq: +m[4], width: m[4].length };
+};
+/* missing PO numbers: gaps inside each series with 5+ POs (rejected / cancelled POs keep their number).
+   Each gap sits just below the next higher PO of its series. */
+const poGaps = pos => {
+  const by = {};
+  (pos || []).forEach(p => { const s = poSeriesOf(p.poNo || p.poNumber); if (s) (by[s.series] = by[s.series] || { ...s, nums: new Set() }).nums.add(s.seq); });
+  const under = {};
+  Object.values(by).forEach(g => {
+    if (g.nums.size < 5) return;
+    const nums = [...g.nums].sort((a, b) => a - b), pad = k => g.series + String(k).padStart(g.width, '0');
+    for (let k = 1; k < nums[nums.length - 1]; k++) {
+      if (g.nums.has(k)) continue;
+      const above = nums.find(x => x > k);
+      (under[pad(above)] = under[pad(above)] || []).push({ no: pad(k), fy: g.fy });
+    }
+  });
+  Object.values(under).forEach(l => l.sort((a, b) => b.no.localeCompare(a.no, undefined, { numeric: true })));
+  return under;
+};
 
 export default function BetaPO() {
   const navigate = useNavigate();
@@ -79,7 +113,7 @@ export default function BetaPO() {
   const [jobs, setJobs] = useState([]);   // job sheets: qty made in our factory is not bought
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(null);
-  const [createFor, setCreateFor] = useState(null);   // { orderId, k }
+  const [createFor, setCreateFor] = useState(null);   // { orderId, k }  or  { no, k } for a missing PO number
   const [formKey, setFormKey] = useState(1);
   const [note, setNote] = useState(null);
   const [slot, setSlot] = useState(null);
@@ -114,6 +148,7 @@ export default function BetaPO() {
     return { o, items, due: items.reduce((a, x) => a + x.due, 0) };
   }).sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, pos, posByOrder, jobs]);
   const pendingOrders = useMemo(() => orderRows.filter(r => r.due > 0), [orderRows]);
+  const gapsUnder = useMemo(() => poGaps(pos), [pos]);
 
   const loading = pos === null || orders === null || vendors === null;
   const tab = editing ? 'create' : urlTab;
@@ -151,19 +186,20 @@ export default function BetaPO() {
                 onClose={() => { setEditing(null); navigate('/beta/po?tab=list'); }}
                 onSaved={(p, text) => { setEditing(null); setReload(x => x + 1); setNote(text); navigate('/beta/po?tab=list'); }} />
               : <POForm key={createFor ? `for-${createFor.orderId}-${createFor.k}` : `new-${formKey}`} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos} jobs={jobs}
-                presetOrderId={createFor?.orderId} presetItems={createFor?.items}
+                presetOrderId={createFor?.orderId} presetItems={createFor?.items} presetNo={createFor?.no}
                 onClose={() => { setCreateFor(null); setFormKey(k => k + 1); }}
                 onSaved={(p, text) => { setCreateFor(null); setFormKey(k => k + 1); setReload(x => x + 1); setNote(text); }} />}
         </div>
       )}
       {(tab === 'list' || tab === 'approval' || tab === 'rejected') && (
-        <POList key={tab} kind={tab} list={groups[tab]} loading={loading} soMap={soMap} slot={slot} companyId={companyId} canApprove={canApprove}
+        <POList key={tab} kind={tab} list={groups[tab]} gapsUnder={tab === 'list' ? gapsUnder : null} loading={loading} soMap={soMap} slot={slot} companyId={companyId} canApprove={canApprove}
           onPrint={async p => {
             setNote(`Preparing the print of PO ${p.poNo || p.orderId}…`);
             const r = await printPO({ po: p, company: selectedCompany, companyId, order: soMap[String(p.linkedSalesOrderId)], user });
             setNote(r?.error ? r.error : r?.notPrinted?.length ? `PO ${p.poNo || p.orderId} printed with its files. Not printed (open them separately): ${r.notPrinted.join(', ')}.` : r?.files ? `PO ${p.poNo || p.orderId} printed with its ${r.files} spec / attachment file(s).` : null);
           }}
           onEdit={p => { setNote(null); setEditing(p); }} setNote={setNote}
+          onCreateNo={no => { setNote(null); setEditing(null); setCreateFor({ no, k: Date.now() }); navigate('/beta/po?tab=create'); }}
           onStatus={async (p, s) => {
             try { await setStatus(p, s); setNote(`PO ${p.poNo || p.orderId} ${s === 'approved' ? 'approved' : s === 'rejected' ? 'rejected' : s === 'cancelled' ? 'cancelled — its qty is back in Order Pending' : 'updated'}.`); return true; }
             catch (e) { setNote(e.response?.data?.error || 'Could not change the PO status.'); return false; }
@@ -188,7 +224,7 @@ const lineVal = pl => {
   return { taxable, gst, total: taxable + gst };
 };
 
-function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdit, onStatus, onDeleted, setNote, onPrint }) {
+function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApprove, onEdit, onStatus, onDeleted, setNote, onPrint, onCreateNo }) {
   const [fySel, setFySel] = useState(() => (kind === 'list' ? [fyOf(new Date())] : []));   // current FY by default on the PO list
   const [q, setQ] = useState('');
   const [selId, setSelId] = useState(null);
@@ -202,6 +238,17 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
     return all.filter(p => (!fySel.length || fySel.includes(fyOf(p.poDate)))
       && (!w.length || w.every(x => `${p.poNo || ''} ${p.orderId} ${p.vendorName || ''} ${vendorCode(p)} ${p.vendorGstin || ''} ${soMap[String(p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(p.linkedSalesOrderId)]?.customerName || ''} ${(p.items || []).map(i => i.itemName).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap]);
+  /* missing PO numbers, each under the next higher PO (FY filter applies; search finds them by number or "missing") */
+  const [showGaps, setShowGaps] = useState(true);
+  const gapList = useMemo(() => Object.values(gapsUnder || {}).flat().filter(g => !fySel.length || fySel.includes(g.fy)), [gapsUnder, fySel]);
+  const display = useMemo(() => {
+    const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const ok = g => showGaps && (!fySel.length || fySel.includes(g.fy)) && (!w.length || w.every(x => `${g.no} missing not entered`.toLowerCase().includes(x)));
+    const out = [], seen = new Set();
+    shown.forEach(p => { out.push({ p }); ((gapsUnder || {})[String(p.poNo || p.poNumber || '').trim()] || []).filter(ok).forEach(g => { seen.add(g.no); out.push({ gap: g }); }); });
+    if (w.length) gapList.filter(g => !seen.has(g.no) && ok(g)).forEach(g => out.push({ gap: g }));
+    return out;
+  }, [shown, gapsUnder, gapList, showGaps, fySel, q]);
   const sel = shown.find(p => String(p.orderId) === String(selId)) || null;
   const live = shown.filter(p => p.status !== 'cancelled');
   const sum = k => live.reduce((s, p) => s + n(p[k]), 0);
@@ -219,6 +266,11 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
       {slot && createPortal(<>
         <FyFilter list={fyList} total={all.length} sel={fySel} setSel={setFySel} />
         <input className="sb-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search PO no., vendor, order, client, item…" aria-label="Search POs" />
+        {gapsUnder && gapList.length > 0 && (
+          <label className={`po-gapchk${showGaps ? ' on' : ''}`} title="PO numbers skipped in the series — double-click one to create it">
+            <input type="checkbox" checked={showGaps} onChange={e => setShowGaps(e.target.checked)} />Missing nos. <b>{gapList.length}</b>
+          </label>
+        )}
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <>Selected: <b>{sel.poNo || sel.orderId}</b></> : 'Click a PO to select'}</span>
           {kind === 'approval' && <>
@@ -255,8 +307,19 @@ function POList({ kind, list, loading, soMap, slot, companyId, canApprove, onEdi
           <colgroup>{PCOLS.map(([h, w]) => <col key={h} style={{ width: w }} />)}</colgroup>
           <thead><tr>{PCOLS.map(([h]) => <th key={h}>{h}</th>)}</tr></thead>
           {loading ? <tbody><tr><td colSpan={PCOLS.length} className="sb-empty">Loading…</td></tr></tbody>
-            : !shown.length ? <tbody><tr><td colSpan={PCOLS.length} className="sb-empty">{q ? `No PO matches “${q}”.` : kind === 'approval' ? 'No PO is waiting for approval.' : kind === 'rejected' ? 'No rejected PO.' : 'No purchase orders.'}</td></tr></tbody>
-              : shown.map(p => {
+            : !display.length ? <tbody><tr><td colSpan={PCOLS.length} className="sb-empty">{q ? `No PO matches “${q}”.` : kind === 'approval' ? 'No PO is waiting for approval.' : kind === 'rejected' ? 'No rejected PO.' : 'No purchase orders.'}</td></tr></tbody>
+              : display.map(d => {
+                if (d.gap) return (
+                  <tbody key={`gap-${d.gap.no}`} className="gap" onClick={() => setSelId(null)} onDoubleClick={() => onCreateNo(d.gap.no)} title="Not entered — double-click to create this PO">
+                    <tr>
+                      <td colSpan={4} className="gapmsg">Not entered — double-click to create</td>
+                      <td className="no">{d.gap.no}</td>
+                      {PCOLS.slice(5, -1).map(([c]) => <td key={c} />)}
+                      <td className="c"><span className="sb-dot" style={{ background: '#F79009' }} title="Missing">M</span></td>
+                    </tr>
+                  </tbody>
+                );
+                const p = d.p;
                 const so = soMap[String(p.linkedSalesOrderId)];
                 const st = stOf(p.status);
                 const id = String(p.orderId);
