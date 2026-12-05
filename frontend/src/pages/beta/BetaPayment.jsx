@@ -111,8 +111,32 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
       })
       .sort((a, b) => (b.bal > 0.5) - (a.bal > 0.5) || String(b.p.poDate || '').localeCompare(String(a.p.poDate || '')));
   }, [vendor, pos, payments, soMap, editing]);
-  const used = rows.filter(r => n(alloc[r.id]) > 0);
-  const total = r2(used.reduce((s, r) => s + n(alloc[r.id]), 0));
+  /* Multiple payments: one line per bank entry (own date, mode, UTR / cheque, amount, PO) — each line saves as its own payment */
+  const [multi, setMulti] = useState(false);
+  const [lines, setLines] = useState([]);
+  const newLine = (poId = '') => ({ k: `${Date.now()}-${Math.random()}`, poId: String(poId || ''), date: today(), mode: 'NEFT', ref: '', amount: '', notes: '' });
+  const filled = lines.filter(l => n(l.amount) > 0);
+  const lineSum = useMemo(() => { const m = {}; lines.forEach(l => { if (n(l.amount) > 0 && l.poId) m[l.poId] = (m[l.poId] || 0) + n(l.amount); }); return m; }, [lines]);
+  const defaultPo = () => String(preset?.poId || rows.find(r => n(alloc[r.id]) > 0)?.id || (rows.length === 1 ? rows[0].id : '') || '');
+  const setMultiMode = on => {
+    setMulti(on); setErrs({}); setMsg(null);
+    if (on && !lines.length) { const d = defaultPo(); setLines([newLine(d), newLine(d), newLine(d)]); }
+  };
+  const setLine = (k, key) => e => {
+    const v = key === 'amount' ? e.target.value.replace(/[^\d.]/g, '') : e.target.value;
+    setLines(ls => ls.map(l => (l.k === k ? { ...l, [key]: v } : l)));
+    setErrs(o => ({ ...o, lines: undefined, alloc: undefined })); setMsg(null);
+  };
+  const addLine = (focus = true) => {
+    const last = lines[lines.length - 1];
+    const l = { ...newLine(last?.poId || defaultPo()), date: last?.date || today(), mode: last?.mode || 'NEFT' };
+    setLines(ls => [...ls, l]);
+    if (focus) setTimeout(() => document.querySelector(`[data-line="${l.k}"] input[type="date"]`)?.focus(), 30);
+  };
+  const removeLine = k => setLines(ls => (ls.length > 1 ? ls.filter(l => l.k !== k) : ls));
+
+  const used = multi ? rows.filter(r => lineSum[r.id] > 0) : rows.filter(r => n(alloc[r.id]) > 0);
+  const total = multi ? r2(filled.reduce((s, l) => s + n(l.amount), 0)) : r2(used.reduce((s, r) => s + n(alloc[r.id]), 0));
 
   /* pop-up from Dues: pick that PO's vendor once everything is loaded */
   const presetDone = useRef(false);
@@ -130,12 +154,53 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
     return () => window.removeEventListener('keydown', k);
   }, [preset, picker, busy, onClose]);
 
-  const chooseVendor = v => { setPicker(false); setVendor(v); setAlloc({}); setErrs(o => ({ ...o, vendor: undefined, alloc: undefined })); setMsg(null); };
+  const chooseVendor = v => { setPicker(false); setVendor(v); setAlloc({}); if (multi) setLines([newLine(), newLine(), newLine()]); setErrs(o => ({ ...o, vendor: undefined, alloc: undefined })); setMsg(null); };
   const setAmt = id => e => { const v = e.target.value.replace(/[^\d.]/g, ''); setAlloc(a => ({ ...a, [id]: v })); setErrs(o => ({ ...o, alloc: undefined })); setMsg(null); };
   const payBalance = r => { setAlloc(a => ({ ...a, [r.id]: r.bal > 0 ? String(r.bal) : '' })); setErrs(o => ({ ...o, alloc: undefined })); };
 
-  const resetForm = () => { setEditing(null); setVendor(null); setAlloc({}); setErrs({}); setMsg(null); setF(o => ({ ...o, date: today(), txnDate: today(), refNo: '', notes: '' })); };
+  const resetForm = () => { setMulti(false); setLines([]); setEditing(null); setVendor(null); setAlloc({}); setErrs({}); setMsg(null); setF(o => ({ ...o, date: today(), txnDate: today(), refNo: '', notes: '' })); };
+  const saveMulti = async status => {
+    const e = {}, bad = {};
+    if (!f.account) e.account = 'Choose the account the money is paid from';
+    if (!vendor) e.vendor = 'Choose the vendor';
+    else if (!filled.length) e.alloc = 'Enter at least one payment line with an amount';
+    filled.forEach(l => {
+      if (!l.poId) bad[l.k] = 'Choose the PO';
+      else if (!l.date) bad[l.k] = 'Enter the date';
+      else if (status !== 'draft' && !isCash && !l.ref.trim()) bad[l.k] = l.mode === 'Cheque' ? 'Enter the cheque no.' : 'Enter the UTR / transaction no.';
+    });
+    if (Object.keys(bad).length) e.lines = bad;
+    setErrs(e);
+    if (Object.keys(e).length) { setMsg({ ok: false, text: 'Please correct the fields marked in red.' }); return; }
+
+    setBusy(true); setMsg(null);
+    const name = vendor.vendorName || '', ids = [];
+    try {
+      for (const l of filled) {
+        const po = rows.find(r => r.id === l.poId)?.p || {};
+        const a = r2(n(l.amount));
+        const res = await axios.post('/api/accounts/payments', {
+          companyId, type: 'payment', status, entityType: 'vendor', entityId: vendor.vendorId, entityName: name, party: name,
+          date: l.date, transactionDate: l.date, paymentMode: isCash ? 'Cash' : l.mode, bankId: isCash ? '' : f.account,
+          referenceNo: isCash ? '' : l.ref.trim(), notes: (l.notes || f.notes).trim(), amount: a.toFixed(2),
+          orderId: l.poId, orderType: 'purchase', poAllocations: [{ orderId: l.poId, poNo: po.poNo || po.poNumber || '', amount: a }], linkedExpenses: [], purpose: '',
+        }, { params: { companyId } });
+        ids.push(res.data?.paymentId);
+      }
+      const what = status === 'draft' ? 'saved as draft' : 'sent for approval';
+      const text = `${filled.length} payment${filled.length === 1 ? '' : 's'} of ₹ ${amt(total)} to ${name} ${what} (No. ${ids.join(', ')}).`;
+      if (preset) { onSaved?.(text); return; }
+      setMsg({ ok: true, text });
+      const d = defaultPo(); setLines([newLine(d), newLine(d), newLine(d)]); setReload(x => x + 1);
+      topRef.current?.scrollIntoView({ behavior: 'smooth' });
+    } catch (err) {
+      setMsg({ ok: false, text: `${err.response?.data?.error || 'Could not save the payments.'}${ids.length ? ` ${ids.length} line(s) were already saved (No. ${ids.join(', ')}) — remove them before saving again.` : ''}` });
+      if (ids.length) { setLines(ls => ls.filter(l => !filled.slice(0, ids.length).some(x => x.k === l.k))); setReload(x => x + 1); }
+    } finally { setBusy(false); }
+  };
+
   const save = async status => {
+    if (multi && !editing) return saveMulti(status);
     const e = {};
     if (!f.date) e.date = 'Enter the payment date';
     if (!f.account) e.account = 'Choose the account the money is paid from';
@@ -180,7 +245,7 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
     const a = {}; allocsOf(p).forEach(x => { a[String(x.orderId)] = String(r2(n(x.amount))); }); setAlloc(a);
     setF({ date: (p.date || today()).slice(0, 10), account: p.bankId ? String(p.bankId) : 'cash', mode: MODES.includes(p.paymentMode) ? p.paymentMode : 'NEFT',
       txnDate: (p.transactionDate || p.date || today()).slice(0, 10), refNo: p.referenceNo || '', notes: p.notes || '' });
-    setEditing(p);
+    setMulti(false); setEditing(p);
   };
 
   const head = (icon, title, extra) => <div className="rc-ch"><span className="ico"><Svg name={icon} size={14} /></span><b>{title}</b>{extra}</div>;
@@ -270,7 +335,8 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
             <table className="rc-kv"><tbody>
               <tr>
                 <th>Date <i>*</i></th>
-                <td><input type="date" value={f.date} onChange={set('date')} disabled={busy} className={errs.date ? 'bad' : ''} />{errs.date && <span className="rc-err">{errs.date}</span>}</td>
+                <td>{multi && !editing ? <span className="rc-mut">Each payment line below has its own date</span> : <>
+                  <input type="date" value={f.date} onChange={set('date')} disabled={busy} className={errs.date ? 'bad' : ''} />{errs.date && <span className="rc-err">{errs.date}</span>}</>}</td>
                 <th>Paid From <i>*</i></th>
                 <td>
                   <select value={f.account} onChange={set('account')} disabled={busy} className={errs.account ? 'bad' : ''}>
@@ -316,9 +382,10 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
                       <td className="r">{amt(r.paid)}</td>
                       <td className={`r${r.bal > 0.5 ? ' rc-due' : ''}`}>{amt(r.bal)}</td>
                       <td className="r">
+                        {multi ? <b className={lineSum[r.id] ? 'rc-ls' : 'rc-mut'}>{lineSum[r.id] ? amt(lineSum[r.id]) : '—'}</b> : (
                         <input className="rc-in" autoFocus={!!preset && String(preset.poId) === r.id} value={alloc[r.id] ?? ''} onChange={setAmt(r.id)} disabled={busy} inputMode="decimal" placeholder="0.00"
-                          aria-label={`Amount for ${r.p.poNo || r.id}`} onDoubleClick={() => payBalance(r)} title="Double-click to pay the full balance" />
-                        {a > r.bal + 0.5 && <span className="rc-warn">More than the PO balance</span>}
+                          aria-label={`Amount for ${r.p.poNo || r.id}`} onDoubleClick={() => payBalance(r)} title="Double-click to pay the full balance" />)}
+                        {(multi ? n(lineSum[r.id]) : a) > r.bal + 0.5 && <span className="rc-warn">More than the PO balance</span>}
                       </td>
                     </tr>
                   );
@@ -334,7 +401,47 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
           </div>
 
           <div className="rc-card">
-            {head('wallet', 'Transaction', <><span className="grow" /><small>{isCash ? 'Cash' : bank ? `${bank.bankName}${bank.accountNumber ? ` · ${bank.accountNumber}` : ''}` : ''}</small></>)}
+            {head('wallet', 'Transaction', <>
+              {!editing && (
+                <div className="rc-mode" role="radiogroup" aria-label="Single or multiple payments">
+                  <button type="button" role="radio" aria-checked={!multi} className={!multi ? 'on' : ''} disabled={busy} onClick={() => setMultiMode(false)}>Single payment</button>
+                  <button type="button" role="radio" aria-checked={multi} className={multi ? 'on' : ''} disabled={busy} onClick={() => setMultiMode(true)}>Multiple payments</button>
+                </div>
+              )}
+              <span className="grow" /><small>{isCash ? 'Cash' : bank ? `${bank.bankName}${bank.accountNumber ? ` · ${bank.accountNumber}` : ''}` : ''}</small></>)}
+            {multi && !editing ? (
+              <>
+                <table className="rc-t rc-lines">
+                  <colgroup><col style={{ width: 34 }} /><col style={{ width: 150 }} /><col style={{ width: 200 }} /><col style={{ width: 150 }} /><col /><col style={{ width: 150 }} /><col style={{ width: '22%' }} /><col style={{ width: 34 }} /></colgroup>
+                  <thead><tr><th>#</th><th>Date</th><th>PO No.</th><th>Mode</th><th>UTR / Cheque No.</th><th className="r">Amount</th><th>Narration</th><th /></tr></thead>
+                  <tbody>{lines.map((l, i) => {
+                    const err = errs.lines?.[l.k];
+                    return (
+                      <tr key={l.k} data-line={l.k} className={err ? 'bad-row' : ''}>
+                        <td className="c rc-mut">{i + 1}</td>
+                        <td><input type="date" value={l.date} onChange={setLine(l.k, 'date')} disabled={busy} /></td>
+                        <td><select value={l.poId} onChange={setLine(l.k, 'poId')} disabled={busy} className={err && !l.poId ? 'bad' : ''}>
+                          <option value="">— PO —</option>
+                          {rows.map(r => <option key={r.id} value={r.id}>{r.p.poNo || r.p.poNumber || r.id}{r.bal > 0.5 ? ` · bal ${amt(r.bal)}` : ''}</option>)}
+                        </select></td>
+                        <td>{isCash ? <input readOnly value="Cash" /> : <select value={l.mode} onChange={setLine(l.k, 'mode')} disabled={busy}>{MODES.map(m => <option key={m}>{m}</option>)}</select>}</td>
+                        <td><input value={isCash ? '' : l.ref} onChange={setLine(l.k, 'ref')} disabled={busy || isCash} placeholder={isCash ? 'Not needed for cash' : l.mode === 'Cheque' ? 'Cheque no.' : 'UTR / transaction no.'}
+                          className={err && l.poId && l.date ? 'bad' : ''} />{err && <span className="rc-err">{err}</span>}</td>
+                        <td><input className="rc-in wide" value={l.amount} onChange={setLine(l.k, 'amount')} disabled={busy} inputMode="decimal" placeholder="0.00" aria-label={`Amount, line ${i + 1}`}
+                          onKeyDown={e => { if (e.key === 'Enter' && i === lines.length - 1) { e.preventDefault(); addLine(); } }} /></td>
+                        <td><input value={l.notes} onChange={setLine(l.k, 'notes')} disabled={busy} placeholder="Optional" /></td>
+                        <td className="c"><button type="button" className="rc-del" onClick={() => removeLine(l.k)} disabled={busy || lines.length === 1} aria-label={`Remove line ${i + 1}`} title="Remove line">×</button></td>
+                      </tr>
+                    );
+                  })}</tbody>
+                  <tfoot><tr>
+                    <td colSpan={5}><button type="button" className="rc-add" onClick={() => addLine()} disabled={busy}>+ Add line</button><span className="rc-hint">Enter on the last amount adds a line · each line is saved as its own payment</span></td>
+                    <td className="r">₹ {amt(total)}</td><td colSpan={2} className="rc-mut">{filled.length} payment{filled.length === 1 ? '' : 's'}</td>
+                  </tr></tfoot>
+                </table>
+                {errs.alloc && <div className="rc-msg err" style={{ margin: 8 }}>{errs.alloc}</div>}
+              </>
+            ) : (
             <table className="rc-kv"><tbody>
               <tr>
                 <th>Mode</th>
@@ -350,6 +457,7 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
               </tr>
               <tr><th>Narration</th><td colSpan={3}><textarea value={f.notes} onChange={set('notes')} disabled={busy} rows={2} placeholder="Optional" /></td></tr>
             </tbody></table>
+            )}
           </div>
 
           <div className="rc-bar">

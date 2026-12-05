@@ -270,6 +270,14 @@ export const SB_FORM_CSS = `
 .sf-pt .first { border-left:2px solid #7FB3BA; }
 .sf-pt tr.off td.now { background:#F7F9F9; }
 .sf-pt .pn { font-weight:600; color:#101828; } .sf-pt .ps { font-size:11px; color:#98A2B3; margin-top:1px; }
+/* add-on rows: right under their product in the products table */
+.sf-pt tr.ao td { background:#FFFBF2; border-top:1px dashed #F5D9A8; }
+.sf-pt tr.ao td.now { background:#FFF7E6; }
+.sf-pt tr.ao td.aosl { color:#B54708; font-size:11px; text-align:right; padding-right:4px; }
+.sf-pt tr.ao .aon { font-weight:600; color:#344054; } .sf-pt tr.ao .aon::before { content:'↳ '; color:#B54708; }
+.sf-pt tr.ao .aotag { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
+.sf-pt tr.ao td.aoinc { color:#B54708; font-size:11.5px; font-style:italic; text-align:center; }
+.sf-pt tr.aohd td { background:#FFF7E6; color:#B54708; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
 .sf-pt tfoot td.now { background:#D4EBEE; }
 .sf-pt .sf-q { width:100% !important; }
 /* additional charges */
@@ -408,6 +416,22 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     setAq(a => { const nx = { ...a }; ads.forEach(x => { if (!aqTyped.current.has(x.i)) nx[x.i] = sug[x.i] ? String(sug[x.i]) : ''; }); return nx; });
   }, [qty]);   // eslint-disable-line react-hooks/exhaustive-deps
   const forIdx = a => { const k = addonOwner(a, order?.items); return k >= 0 ? k : ''; };   // the product the add-on goes with
+  /* add-ons shown right under their product in the products table; the rest (whole order) after the products */
+  const adsOf = idx => ads.filter(x => forIdx(x.a) === idx);
+  const adsRest = ads.filter(x => !(bl?.lines || []).some(l => l.idx === forIdx(x.a)));
+  const aoRow = (x, sl) => (
+    <tr key={`ao${x.i}`} className={`ao${x.left <= 0 && !n(aq[x.i]) ? ' off' : ''}`}>
+      <td className="aosl">{sl}</td>
+      <td><span className="aon">{x.a.description}</span><span className="aotag">Add-on</span>
+        <div className="ps">{[x.a.category, x.a.perUnit ? `${num(x.a.perUnit)} per product` : '', x.a.remarks].filter(Boolean).join(' · ') || 'Price included in the product'}</div></td>
+      <td className="r">{num(x.ordered)} <span className="mut">{x.a.unit || ''}</span></td>
+      <td className="r">{x.done ? num(x.done) : <span className="mut">0</span>}</td>
+      <td className={`r ${x.left > 0 ? 'pend' : 'done'}`}>{x.left > 0 ? num(x.left) : '✓'}</td>
+      <td className="r now first"><input className="sf-q" inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.left <= 0 && !n(aq[x.i])}
+        onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Bill qty for add-on ${x.a.description}`} /></td>
+      <td colSpan={5} className="now aoinc">Included in the product price — printed with no value</td>
+    </tr>
+  );
   const billAddons = ads.filter(x => n(aq[x.i]) > 0).map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), forItemIdx: forIdx(x.a) }));
 
   /* PDF product lines → bill qty for order products with the same rate (other products set to 0) */
@@ -764,8 +788,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
               {bl.lines.map((l, i) => {
                 const q = n(qty[l.idx]), taxable = r2(q * l.rate), g = r2(taxable * l.gstPct / 100), err = calc.errs[l.idx];
                 const off = l.pending <= 0 && !q;
+                const mine = adsOf(l.idx);
                 return (
-                  <tr key={l.idx} className={off ? 'off' : ''}>
+                  <React.Fragment key={l.idx}>
+                  <tr className={off ? 'off' : ''}>
                     <td>{i + 1}</td>
                     <td><div className="pn">{l.name}</div><div className="ps">{l.hsn ? `HSN ${l.hsn}` : 'No HSN'} · {l.unit}</div></td>
                     <td className="r">{num(l.ordered)}</td>
@@ -780,32 +806,17 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
                     <td className="r now">{amt(l.rate)}</td><td className="r now">{q ? amt(taxable) : <span className="mut">—</span>}</td>
                     <td className="r now">{num(l.gstPct)}%</td><td className="r now">{q ? amt(g) : <span className="mut">—</span>}</td><td className="r now"><b>{q ? amt(taxable + g) : '—'}</b></td>
                   </tr>
+                  {mine.map((x, j) => aoRow(x, `${i + 1}.${j + 1}`))}
+                  </React.Fragment>
                 );
               })}
+              {adsRest.length > 0 && <tr className="aohd"><td colSpan={11}>Add-on items for the whole order</td></tr>}
+              {adsRest.map((x, j) => aoRow(x, `A${j + 1}`))}
             </tbody>
             <tfoot><tr><td colSpan={5}>Product total</td><td className="now first" /><td className="now" /><td className="r now">{amt(calc.prodSub)}</td><td className="now" /><td className="r now">{amt(calc.prodGst)}</td><td className="r now">{amt(calc.prodSub + calc.prodGst)}</td></tr></tfoot>
           </table>
         )}
       </div>
-
-      {bl && ads.length > 0 && (
-        <div className="sf-card">
-          <div className="sf-ch"><span className="ico"><Svg name="plus" size={13} /></span><b>Add-on items</b><span className="grow" /><small>printed on the bill with no value — price included in the products · qty follows the bill qty</small></div>
-          <table className="sf-t">
-            <thead><tr><th>Sl</th><th>Item</th><th>For</th><th className="r">Ordered</th><th className="r">On bills</th><th className="r">Left</th><th className="r now first">On this bill</th></tr></thead>
-            <tbody>{ads.map((x, k) => (
-              <tr key={x.i} className={x.left <= 0 && !n(aq[x.i]) ? 'off' : ''}>
-                <td>{k + 1}</td><td><b>{x.a.description}</b>{x.a.remarks ? <div className="ps">{x.a.remarks}</div> : null}</td>
-                <td>{x.a.forItemName ? `${x.a.forItemName}${x.a.perUnit ? ` · ${num(x.a.perUnit)} each` : ''}` : <span className="mut">Whole order</span>}</td>
-                <td className="r">{num(x.ordered)} <span className="mut">{x.a.unit || ''}</span></td><td className="r">{x.done ? num(x.done) : <span className="mut">0</span>}</td>
-                <td className={`r ${x.left > 0 ? 'pend' : 'done'}`}>{x.left > 0 ? num(x.left) : '✓'}</td>
-                <td className="r now first"><input className="sf-q" inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.left <= 0 && !n(aq[x.i])}
-                  onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Bill qty for add-on ${x.a.description}`} /></td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
 
       {bl && (
         <div className="sf-card">

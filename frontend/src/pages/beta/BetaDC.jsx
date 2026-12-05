@@ -52,6 +52,15 @@ export const HB_CSS = `
 .hb .sb-abtn { height:26px; padding:0 10px; border:1px solid #C9D7DA; border-radius:2px; background:#fff; color:#344054; cursor:pointer; font:600 12px 'Inter', sans-serif; }
 `;
 export const DC_CSS = `
+/* add-on rows: right under their product in the products table */
+.sf-pt tr.ao td { background:#FFFBF2; border-top:1px dashed #F5D9A8; }
+.sf-pt tr.ao td.now { background:#FFF7E6; }
+.sf-pt tr.ao td.aosl { color:#B54708; font-size:11px; text-align:right; padding-right:4px; }
+.sf-pt tr.ao .aon { font-weight:600; color:#344054; } .sf-pt tr.ao .aon::before { content:'↳ '; color:#B54708; }
+.sf-pt tr.ao .aotag { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
+.sf-pt tr.ao td.aoinc { color:#B54708; font-size:11.5px; font-style:italic; text-align:center; }
+.sf-pt tr.aohd td { background:#FFF7E6; color:#B54708; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
+
 .dc-type { display:flex; gap:8px; flex-wrap:wrap; }
 .dc-type label { display:flex; align-items:flex-start; gap:8px; padding:7px 10px; border:1px solid #C9D7DA; border-radius:4px; cursor:pointer; background:#fff; flex:1; min-width:240px; }
 .dc-type label.on { border-color:#03444f; background:#F0F7F7; }
@@ -459,6 +468,22 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
   (dp?.addons || []).forEach(x => { if (n(aq[x.i]) > x.toSend + 1e-9) errs[`a${x.i}`] = `Only ${num(x.toSend)} left`; });
   const sendItems = (dp?.lines || []).filter(l => n(qty[l.idx]) > 0);
   const sendAddons = (dp?.addons || []).filter(x => n(aq[x.i]) > 0);
+  /* one add-on row, right under its product in the products table */
+  const dcAoRow = (x, sl) => (
+    <tr key={`ao${x.i}`} className={`ao${x.toSend <= 0 && !n(aq[x.i]) ? ' off' : ''}`}>
+      <td className="aosl">{sl}</td>
+      <td><span className="aon">{x.a.description}</span><span className="aotag">Add-on</span>
+        <div className="ps">{[x.a.category, x.a.remarks].filter(Boolean).join(' · ') || 'Price included in the product'}</div>{fromSel(`a${x.i}`, { description: x.a.description }, n(aq[x.i]))}</td>
+      <td className="r">{num(x.ordered)} <span className="mut">{x.a.unit || ''}</span></td>
+      <td className="r">{x.sent ? num(x.sent) : <span className="mut">0</span>}</td>
+      <td className="r"><span className="mut">—</span></td>
+      <td className={`r ${x.toSend > 0 ? 'pend' : 'done'}`}>{x.toSend > 0 ? num(x.toSend) : '✓'}</td>
+      <td className="r now first"><input className={`sf-q${errs[`a${x.i}`] ? ' bad' : ''}`} inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.toSend <= 0 && !n(aq[x.i])}
+        onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Send qty for ${x.a.description}`} />
+        {errs[`a${x.i}`] && <span className="sf-err">{errs[`a${x.i}`]}</span>}</td>
+      <td colSpan={4} className="now aoinc">Included in the product price</td>
+    </tr>
+  );
 
   /* where a product can be dispatched from, besides our factory / store:
    *   po:<id>  — straight from the vendor of a PO of this order (a GRN "direct to client" is made with the DC)
@@ -765,8 +790,10 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
             <tbody>
               {dp.lines.map((l, i) => {
                 const err = errs[l.idx], q = n(qty[l.idx]);
+                const mine = dp.addons.filter(x => addonOwner(x.a, order?.items) === l.idx);
                 return (
-                  <tr key={l.idx} className={l.toSend <= 0 && !q ? 'off' : ''}>
+                  <React.Fragment key={l.idx}>
+                  <tr className={l.toSend <= 0 && !q ? 'off' : ''}>
                     <td>{i + 1}</td>
                     <td><div className="pn">{l.name}</div><div className="ps">{l.hsn ? `HSN ${l.hsn}` : 'No HSN'} · {l.unit}{l.dcQ || l.billQ ? ` · sent: ${num(l.dcQ)} on DC, ${num(l.billQ)} with bill` : ''}</div>{isMulti(l) ? splitSel(l) : fromSel(`p${l.idx}`, l.it, q)}</td>
                     <td className="r">{num(l.ordered)}</td><td className="r">{l.sent ? num(l.sent) : <span className="mut">0</span>}</td>
@@ -782,8 +809,13 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
                     <td className="r now">{q ? amt(q * l.rate * l.gstPct / 100) : <span className="mut">—</span>}</td>
                     <td className="r now"><b>{q ? amt(q * l.rate * (1 + l.gstPct / 100)) : '—'}</b></td>
                   </tr>
+                  {mine.map((x, j) => dcAoRow(x, `${i + 1}.${j + 1}`))}
+                  </React.Fragment>
                 );
               })}
+              {(() => { const rest = dp.addons.filter(x => !dp.lines.some(l => l.idx === addonOwner(x.a, order?.items))); return rest.length ? <>
+                <tr className="aohd"><td colSpan={11}>Add-on items for the whole order</td></tr>
+                {rest.map((x, j) => dcAoRow(x, `A${j + 1}`))}</> : null; })()}
             </tbody>
             <tfoot><tr><td colSpan={6}>Total on this DC</td>
               <td className="r now first">{num(sendItems.reduce((s, l) => s + n(qty[l.idx]), 0))}</td><td className="r now">{amt(value)}</td><td className="now" />
@@ -791,29 +823,6 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
           </table>
         )}
       </div>
-
-      {dp && dp.addons.length > 0 && (
-        <div className="sf-card">
-          <div className="sf-ch"><span className="ico"><Svg name="plus" size={13} /></span><b>Add-on items to send</b><small>price included in the products · qty follows the products above (change it if needed)</small></div>
-          <table className="sf-t">
-            <thead><tr><th>Sl</th><th>Item</th><th>Specification</th><th className="r">Ordered</th><th className="r">Sent</th><th className="r">Left</th><th className="r">Send now</th></tr></thead>
-            <tbody>{dp.addons.map(x => {   // each add-on with the product it goes with, in the order of the products above
-              const fi = addonOwner(x.a, order?.items), li = dp.lines.findIndex(l => l.idx === fi);
-              return { x, li, sl: li >= 0 ? li : 1e9 };
-            }).sort((p, q) => p.sl - q.sl).map(({ x, li }, k) => (
-              <tr key={x.i} className={x.toSend <= 0 && !n(aq[x.i]) ? 'off' : ''}>
-                <td>{k + 1}</td><td><b>{x.a.description}</b>
-                  <div style={{ fontSize: 11, color: '#667085', marginTop: 1 }}>{li >= 0 ? `↳ with product Sl ${li + 1} · ${dp.lines[li].name}` : 'with the whole order'}</div>{fromSel(`a${x.i}`, { description: x.a.description }, n(aq[x.i]))}</td><td>{dash(x.a.remarks)}</td>
-                <td className="r">{num(x.ordered)} <span className="mut">{x.a.unit || ''}</span></td><td className="r">{x.sent ? num(x.sent) : <span className="mut">0</span>}</td>
-                <td className={`r ${x.toSend > 0 ? 'pend' : 'done'}`}>{x.toSend > 0 ? num(x.toSend) : '✓'}</td>
-                <td className="r"><input className={`sf-q${errs[`a${x.i}`] ? ' bad' : ''}`} inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.toSend <= 0 && !n(aq[x.i])}
-                  onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Send qty for ${x.a.description}`} />
-                  {errs[`a${x.i}`] && <span className="sf-err">{errs[`a${x.i}`]}</span>}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
 
       {dp && dp.dcs.length > 0 && (
         <div className="sf-card">
