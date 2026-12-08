@@ -55,10 +55,20 @@ rem  (no record, or the last update failed half way: everything is done again)
 set OLDHEAD=
 if exist "%ERPDIR%\.update-done" set /p OLDHEAD=<"%ERPDIR%\.update-done"
 if exist "%ERPDIR%\.update-done" del /f /q "%ERPDIR%\.update-done" >nul 2>nul
+call :gitlock
 git fetch origin %BRANCH%
-if errorlevel 1 goto fail
+if errorlevel 1 (
+  call :gitlock
+  git fetch origin %BRANCH%
+  if errorlevel 1 goto fail
+)
 git reset --hard origin/%BRANCH%
-if errorlevel 1 goto fail
+if errorlevel 1 (
+  rem  a lock left by an update / git that was stopped half way - remove it and try once more
+  call :gitlock
+  git reset --hard origin/%BRANCH%
+  if errorlevel 1 goto fail
+)
 git branch -M %BRANCH% >nul 2>nul
 git branch --set-upstream-to=origin/%BRANCH% >nul 2>nul
 
@@ -186,6 +196,15 @@ rem  does the ERP answer?  errorlevel 0 = yes
 :alive
 powershell -NoProfile -Command "try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:%PORT%/__alive; exit 0 } catch { exit 1 }"
 exit /b %errorlevel%
+
+rem  git lock files left by a git that was stopped half way ("index.lock: File exists") - removed when no git is running
+:gitlock
+tasklist /FI "IMAGENAME eq git.exe" /NH 2>nul | find /I "git.exe" >nul && (timeout /t 3 /nobreak >nul)
+tasklist /FI "IMAGENAME eq git.exe" /NH 2>nul | find /I "git.exe" >nul && exit /b 0
+for %%L in (index.lock HEAD.lock config.lock shallow.lock) do if exist ".git\%%L" (echo       removing the old git lock .git\%%L & del /f /q ".git\%%L" >nul 2>nul)
+if exist ".git\refs\heads\%BRANCH%.lock" del /f /q ".git\refs\heads\%BRANCH%.lock" >nul 2>nul
+if exist ".git\refs\remotes\origin\%BRANCH%.lock" del /f /q ".git\refs\remotes\origin\%BRANCH%.lock" >nul 2>nul
+exit /b 0
 
 rem  stops the running ERP (so its package files are not locked); the end of the update starts it again
 :stoperp
