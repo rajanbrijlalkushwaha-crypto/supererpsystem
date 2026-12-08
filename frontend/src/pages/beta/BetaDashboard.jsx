@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCompany } from '../../context/CompanyContext';
 import { Svg } from '../../components/ui/Icon';
 import { isAppMode } from '../../appBridge';
+import OrderPipeline from './BetaDashPipeline';
 
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 const TEAL = '#03444f';
@@ -190,9 +191,10 @@ export default function BetaDashboard() {
   const [per, setPer] = useState('fy');
   const [menu, setMenu] = useState(false);
 
+  const [reloadNo, setReloadNo] = useState(0);   // the order pipeline loads again on refresh too
   const load = () => {
     if (!companyId) return;
-    setLoading(true);
+    setLoading(true); setReloadNo(x => x + 1);
     const get = (url, params, fb) => axios.get(url, { params: { companyId, ...params } }).then(r => ({ ok: true, d: r.data ?? fb })).catch(() => ({ ok: false, d: fb }));
     Promise.all([
       get('/api/bills', { type: 'sales' }, []), get('/api/bills', { type: 'purchase' }, []), get('/api/accounts/payments', {}, []),
@@ -344,6 +346,8 @@ export default function BetaDashboard() {
       </figure>
 
       {failed.length > 0 && <div className="db-warn" role="status"><Svg name="alert" size={14} />Could not load: {failed.join(', ')}. The rest is shown.</div>}
+
+      <OrderPipeline companyId={companyId} fy={fy} P={P} cut={fy === curFy ? monthIdx(new Date()) : 11} reload={reloadNo} />
 
       <section className="db-card db-kpis">
         {(m ? KPIS : Array(6).fill(null)).map((k, i) => k ? (

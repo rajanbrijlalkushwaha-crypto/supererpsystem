@@ -77,6 +77,9 @@ sqlite.startWatcher();
 
 // ── Every /api address needs a signed-in user (except login, vendor portal and the E-Way Helper) ──
 app.use('/api', require('./api/requireLogin').requireLogin);
+// ── Activity feed: every entry made / changed / deleted / approved, with who did it (notification panel) ──
+app.use('/api', require('./api/activity').logger);
+app.use('/api/activity', require('./api/activity').router);
 
 // ── Auth routes (no token required — public) ──
 app.use('/api/auth', require('./api/auth').router);

@@ -12,6 +12,7 @@ import { can } from '../../utils/permissions';
 import { PRODUCT_NAME } from '../../utils/brand';
 import { Svg } from '../ui/Icon';
 import { printList } from '../../pages/beta/printList';
+import BetaActivity from './BetaActivity';
 import { useVendorCodes } from '../../pages/beta/vendorCode';
 import { VOUCHERS, isTransactionPath } from '../VoucherBar';
 import BetaDashboard from '../../pages/beta/BetaDashboard';
@@ -463,6 +464,9 @@ export default function BetaShell() {
           {/* print the list on screen (any list page) */}
           {!isDash && <button type="button" className="bx-pl" title="Print the list shown on this page (as filtered)" onClick={doPrintList}><Svg name="file" size={14} />Print list</button>}
           {plMsg && <span className="bx-plm" role="status">{plMsg}</span>}
+
+          {/* notifications: every entry, edit, delete and approval in the company */}
+          <BetaActivity companyId={selectedCompany?.companyId} user={user} />
 
           {/* active company */}
           <div className="bx-dd" ref={coRef}>
