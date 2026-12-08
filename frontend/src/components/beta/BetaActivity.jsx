@@ -36,7 +36,8 @@ const getSeen = k => { try { return localStorage.getItem(k) || ''; } catch { ret
 const setSeenLs = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
 
 /* the bell + the panel; place it in the top bar */
-export default function BetaActivity({ companyId, user }) {
+/* side: the trigger is a side-nav item ("Notifications" with the new count) instead of the top-bar bell */
+export default function BetaActivity({ companyId, user, side = false }) {
   const navigate = useNavigate();
   const [list, setList] = useState([]);
   const [open, setOpen] = useState(false);
@@ -82,10 +83,18 @@ export default function BetaActivity({ companyId, user }) {
   return (
     <>
       <style>{CSS}</style>
+      {side ? (
+        <button type="button" className={`bx-g ba-sideb${open ? ' on' : ''}`} onClick={toggle} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} aria-expanded={open} title="Notifications — every entry, edit, delete and approval">
+          <span className="ico" style={{ '--c': '#D92D20' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg></span>
+          <span className="lbl">Notifications</span>
+          {unread > 0 && <span className="ba-scnt">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+      ) : (
       <button type="button" className={`ba-bell${open ? ' on' : ''}`} onClick={toggle} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} aria-expanded={open} title="Notifications — every entry, edit, delete and approval">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
         {unread > 0 && <span className="ba-cnt">{unread > 99 ? '99+' : unread}</span>}
       </button>
+      )}
       {open && <div className="ba-scrim" onMouseDown={close} />}
       <aside className={`ba-panel${open ? ' open' : ''}`} aria-label="Notifications" aria-hidden={!open}>
         <div className="ba-hd">
@@ -135,6 +144,9 @@ const CSS = `
 .ba-bell { position:relative; width:32px; height:30px; display:grid; place-items:center; border:1px solid transparent; border-radius:6px; background:none; color:#344054; cursor:pointer; flex-shrink:0; }
 .ba-bell:hover, .ba-bell.on { background:#E8F3F4; color:${TEAL}; }
 .ba-cnt { position:absolute; top:-3px; right:-4px; min-width:17px; height:17px; padding:0 4px; border-radius:99px; background:#D92D20; color:#fff; font-size:10px; font-weight:700; line-height:17px; text-align:center; border:2px solid #fff; }
+.ba-sideb { position:relative; }
+.ba-scnt { flex-shrink:0; min-width:20px; height:18px; padding:0 5px; border-radius:99px; background:#D92D20; color:#fff; font-size:10.5px; font-weight:700; line-height:18px; text-align:center; }
+@media (max-width:900px) { .ba-scnt { position:absolute; top:3px; right:3px; min-width:15px; height:15px; line-height:15px; font-size:9px; padding:0 3px; } }
 .ba-scrim { position:fixed; inset:0; z-index:90; background:rgba(16,24,40,.18); }
 .ba-panel { position:fixed; top:0; right:0; bottom:0; z-index:91; width:400px; max-width:100vw; display:flex; flex-direction:column; background:#fff; border-left:1px solid #D0D9DC;
   box-shadow:-12px 0 32px rgba(16,24,40,.16); transform:translateX(105%); transition:transform .2s ease; font-family:'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif; }

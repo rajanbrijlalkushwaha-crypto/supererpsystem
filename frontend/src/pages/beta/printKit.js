@@ -796,6 +796,57 @@ export function openPreview(title, opts) {
   });
 }
 
+/* ── "Please wait" bar along the bottom of the open preview (Windows XP style), while more pages are being made / loaded.
+   Gives back { text(t), pct(0–100 | null), fail(t), done() }: no % = the green blocks run; with % = the bar fills. ── */
+const XP_CSS = `
+.cxp { position:absolute; left:0; right:0; bottom:0; z-index:6; display:flex; align-items:center; gap:12px; padding:8px 14px;
+  background:linear-gradient(#F5F4EA, #E3E1D2); border-top:1px solid #A9A79A; box-shadow:0 -2px 8px rgba(0,0,0,.12); font:12px Tahoma, Verdana, 'Segoe UI', sans-serif; color:#000; }
+.cxp-ic { width:26px; height:26px; flex-shrink:0; display:grid; place-items:center; }
+.cxp-ic svg { animation:cxpspin 2.4s steps(8) infinite; }
+@keyframes cxpspin { to { transform:rotate(360deg); } }
+.cxp-tx { min-width:0; flex:0 1 330px; } .cxp-tx b { display:block; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cxp-tx small { display:block; color:#444; font-size:11px; }
+.cxp-bar { position:relative; flex:1; min-width:140px; height:16px; padding:2px; border:1px solid #686868; border-radius:3px; background:#fff;
+  box-shadow:inset 1px 1px 2px rgba(0,0,0,.18); overflow:hidden; }
+.cxp-run { position:absolute; top:2px; bottom:2px; left:-48px; display:flex; gap:2px; animation:cxprun 1.6s linear infinite; }
+.cxp-run i, .cxp-fill { background:linear-gradient(#C8F5C3, #34C629 45%, #1E9E15 55%, #5BDA4F); }
+.cxp-run i { width:8px; border-radius:1px; }
+@keyframes cxprun { to { left:100%; } }
+.cxp-fill { position:absolute; top:2px; bottom:2px; left:2px; width:0; transition:width .3s;
+  -webkit-mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); mask:repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px); }
+.cxp.pct .cxp-run { display:none; }
+.cxp-pc { width:38px; text-align:right; font-weight:bold; }
+.cxp.bad { background:linear-gradient(#FFF4E5, #F6DEBF); } .cxp.bad .cxp-bar, .cxp.bad .cxp-ic svg { display:none; }
+@media (prefers-reduced-motion: reduce) { .cxp-run { animation-duration:4s; } .cxp-ic svg { animation:none; } }`;
+export function previewProgress(text) {
+  const box = document.getElementById('cpv-root')?.querySelector('.cpv');
+  const none = { text() {}, pct() {}, fail() {}, done() {} };
+  if (!box) return none;
+  if (!document.getElementById('cxp-css')) { const s = document.createElement('style'); s.id = 'cxp-css'; s.textContent = XP_CSS; document.head.appendChild(s); }
+  box.querySelector('.cxp')?.remove();
+  const el = document.createElement('div');
+  el.className = 'cxp'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = `<span class="cxp-ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10v4l-3.5 4 3.5 4v4H7v-4l3.5-4L7 6z" fill="#FFD966" stroke="#8A6D1F" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 18h6l-3-3z" fill="#C79A2B"/></svg></span>
+    <div class="cxp-tx"><b></b><small>Please wait…</small></div><div class="cxp-bar"><span class="cxp-run"><i></i><i></i><i></i></span><span class="cxp-fill"></span></div><span class="cxp-pc"></span>`;
+  el.querySelector('b').textContent = text;
+  box.appendChild(el);
+  const t0 = Date.now();
+  const tick = setInterval(() => {
+    if (!el.isConnected) { clearInterval(tick); return; }
+    if (!el.classList.contains('bad')) el.querySelector('small').textContent = `Please wait… ${Math.round((Date.now() - t0) / 1000)} s`;
+  }, 1000);
+  return {
+    text: t => { el.querySelector('b').textContent = t; },
+    pct: p => {
+      if (p == null) { el.classList.remove('pct'); el.querySelector('.cxp-pc').textContent = ''; return; }
+      const v = Math.max(0, Math.min(100, Math.round(p)));
+      el.classList.add('pct'); el.querySelector('.cxp-fill').style.width = `calc(${v}% - 4px)`; el.querySelector('.cxp-pc').textContent = `${v}%`;
+    },
+    fail: t => { el.classList.add('bad'); el.querySelector('b').textContent = t; el.querySelector('small').textContent = 'Only the first part is shown.'; clearInterval(tick); setTimeout(() => el.remove(), 8000); },
+    done: () => { clearInterval(tick); el.remove(); },
+  };
+}
+
 /* a hidden print frame that is already laid out (fill rows sized) → preview it */
 export function previewFrame(fr, title, extra = {}) {
   const doc = fr.contentWindow.document;

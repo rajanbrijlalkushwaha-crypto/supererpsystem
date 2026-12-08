@@ -295,6 +295,7 @@ router.post('/', soUploadFields, async (req, res) => {
       tasks: jp('tasks'), materialPlanningItems: jp('materialPlanningItems'),
       bankGuarantee: jp('bankGuarantee') || {}, warranty: jp('warranty') || {},
       addons: jp('addons'),
+      deliverySites: jp('deliverySites', []),   // the order goes to several places: each site's address, contact and qty
       specSheet: str('specSheet'),
       specFiles: mergeIntoMeta(jp('specFiles', []), saveSpecFiles(specFiles, docsPath)),
     };
@@ -425,6 +426,7 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
       tasks: jp('tasks', ex.tasks || []), materialPlanningItems: jp('materialPlanningItems', ex.materialPlanningItems || []),
       bankGuarantee: jp('bankGuarantee', ex.bankGuarantee || {}), warranty: jp('warranty', ex.warranty || {}),
       addons: jp('addons', ex.addons || []),
+      deliverySites: jp('deliverySites', ex.deliverySites || []),
       specSheet: str('specSheet') !== '' ? str('specSheet') : (ex.specSheet || ''),
       specFiles: mergeIntoMeta(jp('specFiles', ex.specFiles || []), saveSpecFiles(specFiles2, docsPath)),
     };

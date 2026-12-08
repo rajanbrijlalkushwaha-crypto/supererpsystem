@@ -76,6 +76,15 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   if (showAo === null) return undefined;   // cancelled
   const b = await billFull(bill, co);
   const logo = await logoOf(co);
+  /* e-way bill no. on the invoice: the bill's own, else the e-way bill(s) of the DC(s) made against this bill */
+  let ewb = { no: b.ewayBillNo || '', date: b.ewayGenDate || '', vehicle: b.vehicleNo || '' };
+  if (!ewb.no && b.billId) {
+    try {
+      const r = await axios.get('/api/delivery-challans', { params: { companyId: co.companyId || b.companyId } });
+      const ds = (Array.isArray(r.data) ? r.data : []).filter(x => x && String(x.linkedBillId || '') === String(b.billId) && x.ewayBillNo && x.status !== 'deleted');
+      if (ds.length) ewb = { no: ds.map(x => x.ewayBillNo).join(', '), date: ds.length === 1 ? ds[0].ewayGenDate || '' : '', vehicle: ewb.vehicle || [...new Set(ds.map(x => x.vehicleNo).filter(Boolean))].join(', ') };
+    } catch { /* printed without it */ }
+  }
   const intra = b.gstType === 'intrastate' || (!b.gstType && n(b.totalCGST) > 0);
   const items = b.items || [];
   const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
@@ -182,6 +191,8 @@ tr.tot td { font-weight:bold; background:#F2F2F2; }
       ${kv('Sales Order', esc(b.orderNo || ''))}
       ${kv("Buyer's Order No.", esc(o.customerPO || '') + (o.poDate ? ` <span class="mut">dt. ${d(o.poDate)}</span>` : ''))}
       ${kv('Payment Terms', esc(o.paymentTerms || ''))}
+      ${kv('E-Way Bill No.', ewb.no ? `<b>${esc(ewb.no)}</b>${ewb.date ? ` <span class="mut">dt. ${esc(ewb.date)}</span>` : ''}` : '')}
+      ${ewb.vehicle ? kv('Vehicle No.', esc(ewb.vehicle)) : ''}
     </table></td>
   </tr></tbody>
 </table>
@@ -195,6 +206,8 @@ tr.tot td { font-weight:bold; background:#F2F2F2; }
     <td><div class="lbl">Consignee (Ship to)</div>
       <div class="pn">${esc(shipName || '')}</div>
       ${shipAddr ? `<div>${esc(shipAddr)}</div>` : ''}
+      ${b.siteName && !String(shipAddr || '').includes(b.siteName) ? `<div>Site: <b>${esc(b.siteName)}</b></div>` : ''}
+      ${b.siteId && (b.shipToContact || b.shipToMobile) ? `<div>Contact: ${esc([b.shipToContact, b.shipToMobile].filter(Boolean).join(', '))}</div>` : ''}
       ${(b.ewayToGstin || b.ewayToState) ? `<div>${[b.ewayToGstin && `GSTIN: <b>${esc(b.ewayToGstin)}</b>`, b.ewayToState && `State: ${esc(b.ewayToState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}</td>
   </tr>
   ${b.dispatchFrom ? `<tr><td colspan="2"><span class="lbl">Dispatch From:</span> ${esc(tidy(b.dispatchFrom))}</td></tr>` : ''}

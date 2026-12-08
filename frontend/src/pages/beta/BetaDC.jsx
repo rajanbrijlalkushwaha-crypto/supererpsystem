@@ -22,6 +22,7 @@ import { printChoose, printBusyStart, printBusyDone } from '../../printBusy';
 import { DOC_TYPES, SUB_TYPES, STATE_NAMES, CANCEL_REASONS, ewayDocOf, ewayJsonOf, downloadJson, ewayActive, cancelHoursLeft } from './BetaEwayJson';
 import { SKIP_PO, poLines, poStatusOf, loadGrns, dropDcGrns, sameItem } from './BetaPurchaseLib';
 import { PX_CSS } from './BetaPurchaseParts';
+import { sitesOf, siteLines, SitePicker } from './deliverySites';
 
 const TABS = [{ key: 'create', label: 'Create DC' }, { key: 'list', label: 'DC List' }, { key: 'status', label: 'Dispatch Status' }];
 const SKIP = ['cancelled', 'draft', 'rejected'];
@@ -385,7 +386,8 @@ export default function BetaDC() {
 /* ── Create / edit a DC ── */
 const blankHead = () => ({ dcDate: today(), dcType: 'before-bill', billId: '', ewayBillNo: '', ewayGenDate: '', ewayValidUpto: '', vehicleNo: '', transporterName: '', transporterId: '',
   transDocNo: '', transDocDate: '', approxDistanceKm: '', dispatchFrom: '', dispatchThrough: '', remarks: '',
-  /* e-way JSON */ ewayDocType: '', ewaySubSupplyType: '1', ewayDocNo: '', dispatchPlace: '', dispatchPincode: '', dispatchState: '', shippingCity: '', shippingPincode: '', shippingState: '' });
+  /* e-way JSON */ ewayDocType: '', ewaySubSupplyType: '1', ewayDocNo: '', dispatchPlace: '', dispatchPincode: '', dispatchState: '', shippingCity: '', shippingPincode: '', shippingState: '',
+  /* ship to (consignee) — the order's Ship To, or the delivery site picked */ siteId: '', siteName: '', shippingName: '', shippingAddress: '', shippingContact: '', shippingMobile: '' });
 
 function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrder = {}, cnsByOrder = {}, pos = [], grns = [], vendors = [], presetOrderId, editDc, onSaved, onCancel }) {
   const { user: me } = useAuth() || {};
@@ -426,6 +428,10 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
       shippingCity: h.shippingCity || order.shipToCity || order.customerCity || '',
       shippingPincode: h.shippingPincode || String(order.shipToPincode || order.customerPincode || ''),
       shippingState: h.shippingState || order.shipToState || order.customerState || '',
+      shippingName: h.shippingName || order.shipToName || order.customerName || '',
+      shippingAddress: h.shippingAddress || order.shipToAddress || order.deliveryAddr || order.address || '',
+      shippingContact: h.shippingContact || order.shipToContact || '',
+      shippingMobile: h.shippingMobile || order.shipToMobile || order.mobile || '',
       dispatchPlace: h.dispatchPlace || company?.city || '',
       dispatchPincode: h.dispatchPincode || String(company?.pincode || ''),
       dispatchState: h.dispatchState || company?.state || '',
@@ -461,6 +467,22 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
   }, [dp, editDc]);
 
   const set = k => e => { const v = e.target.value; setHead(h => ({ ...h, [k]: v })); };
+  /* delivery sites of the order: picking one fills its address / contact and the qty it still needs */
+  const sites = useMemo(() => sitesOf(order), [order]);
+  const siteDocs = useMemo(() => (order ? (dcsByOrder[String(order.orderId)] || []).filter(d => !editDc || String(d.dcId) !== String(editDc.dcId)) : []), [order, dcsByOrder, editDc]);
+  const pickSite = id => {
+    const o = order || {}, st = sites.find(x => String(x.id) === String(id));
+    setHead(h => (st
+      ? { ...h, siteId: st.id, siteName: st.name || '', shippingName: o.shipToName || o.customerName || '', shippingAddress: [st.name, st.address].filter(Boolean).join(', '),
+        shippingCity: st.city || '', shippingState: st.state || '', shippingPincode: String(st.pincode || ''), shippingContact: st.contact || '', shippingMobile: st.mobile || '' }
+      : { ...h, siteId: '', siteName: '', shippingName: o.shipToName || o.customerName || '', shippingAddress: o.shipToAddress || o.deliveryAddr || o.address || '',
+        shippingCity: o.shipToCity || o.customerCity || '', shippingState: o.shipToState || o.customerState || '', shippingPincode: String(o.shipToPincode || o.customerPincode || ''),
+        shippingContact: o.shipToContact || '', shippingMobile: o.shipToMobile || o.mobile || '' }));
+    if (st && dp) {
+      const left = {}; siteLines(st, siteDocs).forEach(l => { left[l.itemIdx] = l.left; });
+      setQty(q => { const nx = { ...q }; dp.lines.forEach(l => { if (isMulti(l)) return; const v = Math.min(left[l.idx] || 0, l.toSend); nx[l.idx] = v > 0 ? String(v) : ''; }); return nx; });
+    }
+  };
   const bill = orderBills.find(b => b.billId === head.billId) || null;
   const cap = l => l.toSend;   // never more than is left to send
   const errs = {};
@@ -675,8 +697,9 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
         customerName: o.customerName || o.party || '', customerGstin: o.customerGstin || o.partyGstin || '',
         billingName: o.contactPerson || '', billingMobile: o.mobile || '', billingEmail: o.email || '',
         billingAddress: o.address || '', billingCity: o.customerCity || '', billingState: o.customerState || '', billingPincode: o.customerPincode || '',
-        shippingName: o.shipToName || o.customerName || '', shippingMobile: o.shipToMobile || o.mobile || '',
-        shippingAddress: o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: head.shippingCity.trim() || o.shipToCity || o.customerCity || '',
+        shippingName: head.shippingName.trim() || o.shipToName || o.customerName || '', shippingMobile: head.shippingMobile.trim() || o.shipToMobile || o.mobile || '',
+        shippingContact: head.shippingContact.trim() || o.shipToContact || '',
+        shippingAddress: head.shippingAddress.trim() || o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: head.shippingCity.trim() || o.shipToCity || o.customerCity || '',
         shippingState: head.shippingState.trim() || o.shipToState || o.customerState || '', shippingPincode: head.shippingPincode.trim() || o.shipToPincode || o.customerPincode || '',
         linkedBillId: head.dcType === 'against-bill' && bill ? bill.billId : '',
         invoiceNo: head.dcType === 'against-bill' && bill ? (bill.billNo || bill.billId) : '',
@@ -777,6 +800,21 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
           <label><span>Ship-to State</span><select value={head.shippingState} onChange={set('shippingState')}><option value="">—</option>{STATE_NAMES.map(([c, nm]) => <option key={c} value={nm}>{nm} ({c})</option>)}{head.shippingState && !STATE_NAMES.some(([, nm]) => nm.toLowerCase() === head.shippingState.toLowerCase()) && <option value={head.shippingState}>{head.shippingState}</option>}</select></label>
         </div>
       </div>
+
+      {order && (
+        <div className="sf-card">
+          <div className="sf-ch"><span className="ico"><Svg name="globe" size={13} /></span><b>Ship To / Delivery Site</b><small>{sites.length ? `${sites.length} delivery sites on this order — pick the one this DC goes to` : "the order's Ship To — change it if this lot goes somewhere else"}</small></div>
+          <div style={{ padding: '10px 12px 0' }}>
+            <SitePicker sites={sites} docs={siteDocs} value={head.siteId} onPick={pickSite} doneLabel="Sent" disabled={busy} />
+          </div>
+          <div className="sf-eg" style={{ paddingTop: 0 }}>
+            {F1('shippingName', 'Consignee')}{F1('shippingContact', 'Contact Person')}{F1('shippingMobile', 'Mobile')}{F1('shippingPincode', 'Pincode')}
+            <label className="w2"><span>Ship-to Address</span><input value={head.shippingAddress} onChange={set('shippingAddress')} /></label>
+            {F1('shippingCity', 'Place / City')}
+            <label><span>State</span><select value={head.shippingState} onChange={set('shippingState')}><option value="">—</option>{STATE_NAMES.map(([c, nm]) => <option key={c} value={nm}>{nm} ({c})</option>)}{head.shippingState && !STATE_NAMES.some(([, nm]) => nm.toLowerCase() === head.shippingState.toLowerCase()) && <option value={head.shippingState}>{head.shippingState}</option>}</select></label>
+          </div>
+        </div>
+      )}
 
       <div className="sf-card">
         <div className="sf-ch"><span className="ico"><Svg name="box" size={13} /></span><b>Products to send</b><span className="grow" />{dp && <button type="button" className="sf-lnk" onClick={fillAll}>Fill all left to send</button>}</div>

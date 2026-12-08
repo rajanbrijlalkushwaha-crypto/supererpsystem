@@ -232,7 +232,8 @@ tr.sub td:nth-child(2) { padding-left:18px; } tr.sub td { font-size:8.2pt; }
     <td><div class="lbl">Buyer (Bill to)</div><div class="pn">${esc(dc.customerName || '')}</div>${billAddr ? `<div>${esc(billAddr)}</div>` : ''}
       <div>${[dc.customerGstin && `GSTIN: <b>${esc(dc.customerGstin)}</b>`, dc.billingState && `State: ${esc(dc.billingState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div></td>
     <td><div class="lbl">Consignee (Ship to)</div><div class="pn">${esc(dc.shippingName || dc.customerName || '')}</div>${shipAddr ? `<div>${esc(shipAddr)}</div>` : ''}
-      ${dc.shippingMobile ? `<div>Contact: ${esc(dc.shippingMobile)}</div>` : ''}</td>
+      ${dc.siteName ? `<div>Site: <b>${esc(dc.siteName)}</b></div>` : ''}
+      ${dc.shippingContact || dc.shippingMobile ? `<div>Contact: ${esc([dc.shippingContact, dc.shippingMobile].filter(Boolean).join(', '))}</div>` : ''}</td>
   </tr>
   ${dispatchFrom ? `<tr><td colspan="2"><span class="lbl">Dispatch From:</span> ${esc(dispatchFrom)}</td></tr>` : ''}</tbody>
 </table>

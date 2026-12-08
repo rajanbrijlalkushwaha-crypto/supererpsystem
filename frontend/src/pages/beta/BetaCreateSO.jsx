@@ -372,12 +372,29 @@ const fromOrder = o => {
   const same = ['Name', 'Address', 'City', 'State', 'Pincode', 'Gstin'].every(k => String(v['ship' + k] || '') === String(v['bill' + k] || ''));
   const addons = (Array.isArray(o.addons) ? o.addons : []).filter(Boolean).map(a => ({ ...newAddon(), ...a, _id: uid(), qty: a.qty === 0 || a.qty ? String(a.qty) : '1', includedInPrice: a.includedInPrice !== false,
     forItem: a.forItemId ? String(a.forItemId) : '', perUnit: a.perUnit === 0 || a.perUnit ? String(a.perUnit) : '1', itemCode: a.itemCode ? String(a.itemCode) : '' }));
+  const sites = (Array.isArray(o.deliverySites) ? o.deliverySites : []).filter(Boolean).map(st => {
+    const qty = {}; (st.lines || []).forEach(l => { const it = items[Number(l.itemIdx)]; if (it) qty[it._id] = String(l.qty ?? ''); });
+    return { ...newSite(), ...st, id: st.id || newSite().id, _id: uid(), qty };
+  });
   return {
-    v, items: items.length ? items : [newItem()], charges, plain, notes, same, addons,
+    v, items: items.length ? items : [newItem()], charges, plain, notes, same, addons, sites,
     specFiles: (o.specFiles || []).filter(Boolean).map(x => ({ ...x, name: x.name || x.fileName || 'Specification', _id: uid(), saved: true })),
     atts: (o.attachments || []).filter(Boolean).map(x => ({ ...x, name: x.name || x.fileName || 'Attachment', _id: uid(), saved: true })),
   };
 };
+/* one delivery site: where part of the order goes, with its own contact; qty: product row id → qty for this site */
+const newSite = () => ({ id: `S${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, _id: uid(), name: '', address: '', city: '', state: '', pincode: '', gstin: '', contact: '', mobile: '', date: '', qty: {} });
+const SITE_CSS = `
+.so-site { border:1px solid #CFE3E6; border-radius:8px; margin:10px 12px; overflow:hidden; }
+.so-site-h { display:flex; align-items:center; gap:8px; padding:6px 10px; background:#E8F3F4; font-size:12.5px; font-weight:700; color:#03444f; }
+.so-site-h .grow { flex:1; }
+.so-site .so-kv { margin:0; }
+.so-site-q { padding:6px 10px 10px; display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; font-size:12px; color:#344054; border-top:1px dashed #CFE3E6; }
+.so-site-q label { display:inline-flex; align-items:center; gap:6px; }
+.so-site-q input { width:70px; height:26px; text-align:right; }
+.so-site-sum { margin:0 12px 10px; font-size:12px; color:#475467; display:flex; flex-wrap:wrap; gap:6px 16px; }
+.so-site-sum .bad { color:#D92D20; font-weight:700; } .so-site-sum .ok { color:#067647; font-weight:600; }
+`;
 const fileNameOf = x => (x.file ? x.file.name : (x.originalName || x.fileName || x.name || 'file'));
 
 export default function BetaCreateSO({ companyId, company, orders = [], onSaved, editOrder, onClose, presetNo }) {
@@ -388,6 +405,9 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
   const [charges, setCharges] = useState(init ? init.charges : []);   // additional charges with GST
   const [plain, setPlain] = useState(init ? init.plain : []);         // charges without GST
   const [addons, setAddons] = useState(init ? init.addons : []);      // add-on items (optional, included in price)
+  const [sites, setSites] = useState(init ? init.sites : []);         // delivery sites (optional): the order goes to several places
+  const setSite = (i, k, val) => setSites(xs => xs.map((x, j) => (j === i ? { ...x, [k]: val } : x)));
+  const setSiteQty = (i, itemId, val) => setSites(xs => xs.map((x, j) => (j === i ? { ...x, qty: { ...x.qty, [itemId]: val } } : x)));
   const setAddon = (i, k, val) => setAddons(xs => xs.map((x, j) => (j === i ? { ...x, [k]: val } : x)));
   /* add-on of a product: qty per piece × that product's qty; otherwise the qty typed (for the whole order) */
   const addonFor = a => (a.forItem ? items.find(it => it._id === a.forItem) : null);
@@ -577,13 +597,15 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
       if (it.description.trim() && n(it.qty) <= 0) e[`q${i}`] = 'Qty?';
     });
     specFiles.concat(atts).forEach(f => { if (!f.name.trim()) e[`n${f._id}`] = 'Name?'; });
+    sites.forEach((st, k) => { if (!st.name.trim() && !st.address.trim()) e[`site${k}`] = 'Enter the site name or address'; });
+    filled.forEach(it => { const tot = sites.reduce((t, st) => t + n(st.qty[it._id]), 0); if (tot > n(it.qty) + 1e-9) e.sites = `${it.description}: the sites add up to ${num(tot)} — the order has ${num(n(it.qty))}`; });
     setErrs(e);
     return !Object.keys(e).length;
   };
 
   const reset = () => {
     setV({ ...EMPTY, orderDate: today() }); setItems([newItem()]); setCharges([]); setPlain([]); setNotes({}); setAddons([]);
-    setSpecFiles([]); setAtts([]); setSameShip(true); setErrs({});
+    setSpecFiles([]); setAtts([]); setSameShip(true); setErrs({}); setSites([]);
   };
 
   const save = async status => {
@@ -635,6 +657,11 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
           qty: addonQty({ ...a, forItem }) || 1 });
       }
       put('addons', JSON.stringify(outAddons));
+      const namedNow = items.filter(it => it.description.trim());
+      put('deliverySites', JSON.stringify(sites.filter(st => st.name.trim() || st.address.trim()).map(({ _id, qty, ...st }) => ({
+        ...Object.fromEntries(Object.entries(st).map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x])),
+        lines: namedNow.map((it, idx) => ({ itemIdx: idx, itemName: it.description.trim(), unit: it.unit, qty: n(qty[it._id]) })).filter(l => l.qty > 0),
+      }))));
       if (!isEdit) { put('scopeItems', '[]'); put('tasks', '[]'); }
       put('specSheet', JSON.stringify({
         mode: 'freewrite', html: '', groups: [],
@@ -833,6 +860,41 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
             </div>
           );
         })()}
+
+        {/* delivery sites — one order going to several places, each with its own address, contact and qty */}
+        <div className="so-card">
+          <style>{SITE_CSS}</style>
+          {head('globe', 'Delivery Sites', 'Order goes to more than one place? Add each site with its contact and how many go there — the DC and the bill pick it', <><span className="grow" />
+            {sites.length > 0 && <span className="cnt">{sites.length} site{sites.length > 1 ? 's' : ''}</span>}
+            <button type="button" className="so-add" disabled={busy} onClick={() => setSites(xs => [...xs, newSite()])}>+ Add site</button></>)}
+          {!sites.length ? <div className="so-empty">One place only — the Ship To above is used. Add sites when the goods go to several places.</div> : <>
+            {sites.map((st, k) => (
+              <div key={st._id} className="so-site">
+                <div className="so-site-h">Site {k + 1}{st.name.trim() ? ` · ${st.name.trim()}` : ''}<span className="grow" />
+                  <button type="button" className="so-rm" title="Remove site" aria-label={`Remove site ${k + 1}`} onClick={() => setSites(xs => xs.filter((_, j) => j !== k))} disabled={busy}>×</button></div>
+                <table className="so-kv"><tbody>
+                  <tr><th>Site Name</th><td><input value={st.name} onChange={e => setSite(k, 'name', e.target.value)} disabled={busy} placeholder="e.g. Gadchiroli Mine Camp" className={errs[`site${k}`] ? 'bad' : ''} />{errs[`site${k}`] && <span className="so-err">{errs[`site${k}`]}</span>}</td>
+                    <th>Delivery by</th><td><input type="date" value={st.date || ''} onChange={e => setSite(k, 'date', e.target.value)} disabled={busy} /></td></tr>
+                  <tr><th>Address</th><td colSpan={3}><textarea value={st.address} onChange={e => setSite(k, 'address', e.target.value)} disabled={busy} rows={2} /></td></tr>
+                  <tr><th>City</th><td><input value={st.city} onChange={e => setSite(k, 'city', e.target.value)} disabled={busy} /></td><th>Pincode</th><td><input value={st.pincode} onChange={e => setSite(k, 'pincode', e.target.value.replace(/\D/g, '').slice(0, 6))} disabled={busy} inputMode="numeric" /></td></tr>
+                  <tr><th>State</th><td><select value={st.state} onChange={e => setSite(k, 'state', e.target.value)} disabled={busy}><option value="">Select state</option>{STATES.map(x => <option key={x} value={x}>{x}</option>)}</select></td>
+                    <th>GSTIN</th><td><input value={st.gstin} onChange={e => setSite(k, 'gstin', e.target.value.toUpperCase())} disabled={busy} className="mono" placeholder="if different" /></td></tr>
+                  <tr><th>Contact Person</th><td><input value={st.contact} onChange={e => setSite(k, 'contact', e.target.value)} disabled={busy} /></td><th>Mobile</th><td><input value={st.mobile} onChange={e => setSite(k, 'mobile', e.target.value)} disabled={busy} inputMode="tel" /></td></tr>
+                </tbody></table>
+                <div className="so-site-q"><b>Qty to this site:</b>
+                  {named.length ? named.map(it => (
+                    <label key={it._id}>{it.description} <input value={st.qty[it._id] ?? ''} onChange={e => setSiteQty(k, it._id, e.target.value.replace(/[^\d.]/g, ''))} disabled={busy} inputMode="decimal" className="num" placeholder="0" aria-label={`Qty of ${it.description} to site ${k + 1}`} /> {it.unit}</label>
+                  )) : <span className="so-mut">Add the products first.</span>}
+                </div>
+              </div>
+            ))}
+            <div className="so-site-sum">
+              {named.map(it => { const tot = sites.reduce((t, st) => t + n(st.qty[it._id]), 0), q = n(it.qty);
+                return <span key={it._id} className={tot > q + 1e-9 ? 'bad' : tot === q ? 'ok' : ''}>{it.description}: {num(tot)} of {num(q)} {it.unit} given to sites{tot < q ? ` · ${num(q - tot)} not given to a site` : ''}</span>; })}
+            </div>
+            {errs.sites && <div className="so-empty" style={{ color: '#D92D20' }}>{errs.sites}</div>}
+          </>}
+        </div>
 
         {/* 4 — additional charges (GST) | 5 — without GST  + totals */}
         <div className="so-card">

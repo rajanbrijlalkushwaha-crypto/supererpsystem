@@ -410,6 +410,8 @@ export default function BetaShell() {
         </Link>
 
         <nav className="bx-nav" aria-label="Main menu">
+          {/* notifications: every entry, edit, delete and approval in the company */}
+          <div><BetaActivity companyId={selectedCompany?.companyId} user={user} side /></div>
           {sideNav.map(n => {
             const open = !!openNav[n.key];
             return (
@@ -464,9 +466,6 @@ export default function BetaShell() {
           {/* print the list on screen (any list page) */}
           {!isDash && <button type="button" className="bx-pl" title="Print the list shown on this page (as filtered)" onClick={doPrintList}><Svg name="file" size={14} />Print list</button>}
           {plMsg && <span className="bx-plm" role="status">{plMsg}</span>}
-
-          {/* notifications: every entry, edit, delete and approval in the company */}
-          <BetaActivity companyId={selectedCompany?.companyId} user={user} />
 
           {/* active company */}
           <div className="bx-dd" ref={coRef}>

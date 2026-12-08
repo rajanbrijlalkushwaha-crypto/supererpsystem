@@ -5,7 +5,7 @@ import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
 import { termsHtml } from './BetaTerms';
 import { vendorCode } from './vendorCode';
-import { previewFrame, previewPdf, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine } from './printKit';
+import { previewFrame, previewPdf, previewProgress, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -239,21 +239,32 @@ ${termsHtml(po, { pay: false, skip: ['freight'] })}
       // the order + its files as one PDF, with the signatures on the order and the page signatures on the files;
       // made again (in the open preview) after each signing
       const base = withTeal('<!DOCTYPE html>' + w.document.documentElement.outerHTML);
+      const t = w.document.title;
+      // the PO (text) opens at once; the PDF with its files takes longer and replaces it when ready — a progress bar meanwhile
+      previewFrame(fr, undefined, meta);
+      const shown = document.getElementById('cpv-root');
+      const prog = previewProgress(`Loading pages — adding ${files.length} attached file${files.length > 1 ? 's' : ''} (specs, drawings…)`);
       const pack = async (opt = {}) => {   // opt.noSign: the same PDF without any signature
         const pg = await signHtml(base, opt.noSign ? null : meta.sign);
-        const res = await axios.post(`/api/purchase-orders/${po.orderId}/print-pack`, { companyId, html: pg }, { params: { companyId }, responseType: 'blob' });
+        const res = await axios.post(`/api/purchase-orders/${po.orderId}/print-pack`, { companyId, html: pg }, { params: { companyId }, responseType: 'blob',
+          onDownloadProgress: opt.show ? e => { prog.text('Loading pages — receiving the full PDF'); prog.pct(e.total ? (e.loaded / e.total) * 100 : null); } : undefined });
         return { r: res, page: pg, blob: opt.noSign ? res.data : await finalPdf(res.data, meta.sign) };
       };
-      const { r, page, blob } = await pack();
+      let r, page, blob;
+      try { ({ r, page, blob } = await pack({ show: true })); }
+      catch {
+        prog.fail('The attachments could not be added — only the PO is shown.');
+        return { files: files.length, error: 'The attachments could not be added to the print — only the PO is printed.' };
+      }
       meta.rebuild = async opt => (await pack(opt)).blob;
       let notPrinted = [];
       try { notPrinted = JSON.parse(decodeURIComponent(r.headers['x-not-printed'] || '%5B%5D')); } catch { notPrinted = []; }
-      const t = w.document.title; fr.remove();
-      printPdf(blob, t, page, meta);
+      prog.done();
+      // still open, and not busy mailing / signing in it → swap in the full PDF
+      if (shown && shown.isConnected && document.getElementById('cpv-root') === shown && !shown.querySelector('.cpm, .cps')) printPdf(blob, t, page, meta);
       return { files: files.length, notPrinted };
     } catch (e) {
-      // the PO alone still prints
-      previewFrame(fr, undefined, meta);   // opens the preview: Sign · Email · Save PDF · Print
+      if (fr.isConnected) previewFrame(fr, undefined, meta);   // the PO alone still prints
       return { files: files.length, error: 'The attachments could not be added to the print — only the PO is printed.' };
     }
   }

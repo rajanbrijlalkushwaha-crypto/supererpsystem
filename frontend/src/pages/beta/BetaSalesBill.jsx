@@ -13,6 +13,7 @@ import { Svg } from '../../components/ui/Icon';
 import { useAuth } from '../../context/AuthContext';
 import { addonsOf, addonFill } from './BetaDispatch';
 import { addonOwner } from './addonLink';
+import { sitesOf, siteLines, siteAddr, SitePicker } from './deliverySites';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -171,7 +172,8 @@ const PDF_FIELDS = [['billNo', 'Bill No.'], ['billDate', 'Bill Date'], ['irnNo',
   ['ewayFromGstin'], ['ewayFromState'], ['ewayToGstin'], ['ewayToState']];   // no label → filled, not listed as a separate chip
 const blankHead = () => ({ billNo: '', billDate: today(), irnNo: '', acknNo: '', acknDate: '', ewayBillNo: '', ewayGenDate: '', ewayValidUpto: '', ewayGeneratedBy: '', vehicleNo: '', approxDistanceKm: '',
   ewayMode: '1 - Road', supplyType: 'Outward-Supply', transactionType: '', transporterName: '', transporterId: '', vehicleFromCity: '', cewbNo: '', transDocNo: '', transDocDate: '', einvoiceQr: '', ewayQr: '',
-  ewayFromName: '', ewayFromGstin: '', ewayFromState: '', dispatchFrom: '', ewayToName: '', ewayToGstin: '', ewayToState: '', ewayShipTo: '' });
+  ewayFromName: '', ewayFromGstin: '', ewayFromState: '', dispatchFrom: '', ewayToName: '', ewayToGstin: '', ewayToState: '', ewayShipTo: '',
+  /* delivery site of the order this bill is for (its address becomes the ship-to) */ siteId: '', siteName: '' });
 
 export const SB_FORM_CSS = `
 .sf { padding-bottom:4px; }
@@ -504,6 +506,19 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
   const mode = mm || autoMode;
   const dupe = head.billNo.trim() && allBills.find(b => low(b.billNo) === low(head.billNo) && b.billId !== editBill?.billId);
   const set = k => e => { const v = e.target.value; setHead(h => ({ ...h, [k]: v })); setFilled(f => (f[k] ? { ...f, [k]: false } : f)); };
+  /* delivery sites of the order: picking one takes its address as the ship-to and the qty it still needs to be billed */
+  const sites = useMemo(() => sitesOf(order), [order]);
+  const site = sites.find(x => String(x.id) === String(head.siteId)) || null;
+  const siteDocs = useMemo(() => (order ? (billsByOrder[String(order.orderId)] || []).filter(b => !editBill || b.billId !== editBill.billId) : []), [order, billsByOrder, editBill]);
+  const pickSite = id => {
+    const st = sites.find(x => String(x.id) === String(id));
+    setHead(h => (st ? { ...h, siteId: st.id, siteName: st.name || '', ewayShipTo: [st.name, siteAddr(st)].filter(Boolean).join(', '), ewayToState: st.state || h.ewayToState }
+      : { ...h, siteId: '', siteName: '', ewayShipTo: '' }));
+    if (st && bl) {
+      const left = {}; siteLines(st, siteDocs).forEach(l => { left[l.itemIdx] = l.left; });
+      setQty(q => { const nx = { ...q }; bl.lines.forEach(l => { const v = Math.min(left[l.idx] || 0, l.pending); nx[l.idx] = v > 0 ? String(v) : ''; }); return nx; });
+    }
+  };
 
   /* ── PDF upload → parse → fill ── */
   const readPdf = async file => {
@@ -588,6 +603,9 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
         billToCity: o.customerCity || '', billToState: o.customerState || '', billToPincode: o.customerPincode || '',
         shipToName: o.shipToName || o.customerName || '', shipToAddress: o.shipToAddress || o.deliveryAddr || '',
         shipToCity: o.shipToCity || '', shipToState: o.shipToState || o.customerState || '', shipToPincode: o.shipToPincode || '',
+        shipToContact: o.shipToContact || '', shipToMobile: o.shipToMobile || o.mobile || '',
+        ...(site ? { shipToAddress: [site.name, site.address].filter(Boolean).join(', '), shipToCity: site.city || '', shipToState: site.state || o.shipToState || o.customerState || '',
+          shipToPincode: String(site.pincode || ''), shipToContact: site.contact || '', shipToMobile: site.mobile || '', siteId: site.id, siteName: site.name || '' } : {}),
       };
       const r = editBill
         ? await axios.put(`/api/bills/${editBill.billId}`, payload, { params: { companyId, type: 'sales' } })
@@ -622,9 +640,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
             customerName: o.customerName || o.party || '', customerGstin: o.customerGstin || o.partyGstin || '',
             billingName: o.contactPerson || '', billingMobile: o.mobile || '', billingEmail: o.email || '',
             billingAddress: o.address || '', billingCity: o.customerCity || '', billingState: o.customerState || '', billingPincode: o.customerPincode || '',
-            shippingName: payload.ewayToName || o.shipToName || o.customerName || '', shippingMobile: o.shipToMobile || o.mobile || '',
-            shippingAddress: payload.ewayShipTo || o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: o.shipToCity || o.customerCity || '',
-            shippingState: o.shipToState || o.customerState || '', shippingPincode: o.shipToPincode || o.customerPincode || '',
+            shippingName: payload.ewayToName || o.shipToName || o.customerName || '', shippingMobile: payload.shipToMobile || o.shipToMobile || o.mobile || '',
+            shippingContact: payload.shipToContact || '', siteId: payload.siteId || '', siteName: payload.siteName || '',
+            shippingAddress: payload.ewayShipTo || payload.shipToAddress || o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: payload.shipToCity || o.shipToCity || o.customerCity || '',
+            shippingState: payload.shipToState || o.shipToState || o.customerState || '', shippingPincode: payload.shipToPincode || o.shipToPincode || o.customerPincode || '',
             ewayBillNo: payload.ewayBillNo, ewayGenDate: payload.ewayGenDate, ewayValidUpto: payload.ewayValidUpto, vehicleNo: payload.vehicleNo,
             transporterName: payload.transporterName, transporterId: payload.transporterId, transDocNo: payload.transDocNo, transDocDate: payload.transDocDate,
             approxDistanceKm: payload.approxDistanceKm, dispatchFrom: payload.dispatchFrom, remarks: '',
@@ -776,6 +795,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
 
       <div className="sf-card">
         <div className="sf-ch"><span className="ico"><Svg name="box" size={13} /></span><b>1 · Products</b><span className="grow" />{order && <small>Bill Qty starts at the pending qty — lower it for a part bill</small>}</div>
+        {bl && sites.length > 0 && <div style={{ padding: '10px 12px 0' }}>
+          <SitePicker sites={sites} docs={siteDocs} value={head.siteId} onPick={pickSite} doneLabel="Billed" disabled={saving} />
+          {site && <div style={{ margin: '-4px 0 8px', fontSize: 12, color: '#344054' }}>Ship to: <b>{site.name}</b>{siteAddr(site) ? ` — ${siteAddr(site)}` : ''}{site.contact || site.mobile ? ` · Contact: ${[site.contact, site.mobile].filter(Boolean).join(', ')}` : ''}</div>}
+        </div>}
         {!bl ? <div className="sf-empty">{orderId ? 'Loading the order…' : 'Pick the sales order (or upload the invoice PDF) to see its products.'}</div> : (
           <table className="sf-t sf-pt">
             <colgroup><col style={{ width: 34 }} /><col /><col style={{ width: 82 }} /><col style={{ width: 70 }} /><col style={{ width: 74 }} /><col style={{ width: 112 }} /><col style={{ width: 104 }} /><col style={{ width: 112 }} /><col style={{ width: 60 }} /><col style={{ width: 96 }} /><col style={{ width: 116 }} /></colgroup>
