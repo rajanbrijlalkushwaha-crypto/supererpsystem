@@ -233,6 +233,12 @@ const CSS = `
 .bx-mc .go:disabled { opacity:.45; cursor:default; } .bx-mc .hl { border-radius:0 5px 5px 0; }
 .bx-mc .go:hover:not(:disabled), .bx-mc .hl:hover { background:rgba(255,255,255,.14); } .bx-mc:focus-within .go:hover:not(:disabled), .bx-mc:focus-within .hl:hover { background:#F2F4F7; }
 .bx-mc .bx-res { right:auto; width:380px; top:31px; }
+/* the shortcut box sits in the side nav: full width, its list opens over the page */
+.bx-side { position:relative; z-index:40; }
+.bx-mcw { padding:6px 8px; flex-shrink:0; border-bottom:1px solid rgba(255,255,255,.08); background:#023a43; }
+.bx-mcw .bx-mc { width:100%; }
+.bx-mcw .bx-mc input { flex:1; width:auto; min-width:0; }
+@media (max-width:900px) { .bx-mcw { display:none; } }
 .bx-res .pg { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bx-res code { min-width:46px; padding:2px 6px; border-radius:4px; background:var(--c); color:#fff; font:700 11px ui-monospace, Menlo, Consolas, monospace; letter-spacing:.6px; text-align:center; }
 .bx-res .pg { font-weight:600; }
@@ -411,6 +417,29 @@ export default function BetaShell() {
           <span className="bx-mark">S</span><b>{PRODUCT_NAME}</b>
         </Link>
 
+        {/* menu shortcut box — in the side nav, above Notifications */}
+        <div className="bx-mcw">
+            {/* menu shortcut — Finacle style: type a code (SO, SINV, GST…) and press Enter */}
+            <div className="bx-mc" ref={searchBox}>
+              <span className="lb">Menu</span>
+              <input ref={searchRef} value={q} placeholder="Shortcut" aria-label="Menu shortcut — type a code like SO, PO, GST and press Enter" spellCheck={false} autoComplete="off"
+                onChange={e => { setQ(e.target.value.toUpperCase()); setQOpen(true); }} onFocus={() => setQOpen(true)} onKeyDown={onSearchKey} />
+              <button type="button" className="go" title="Open" onClick={() => results[sel] && go(results[sel].path)} disabled={!results.length}><Svg name="arrow" size={13} /></button>
+              <button type="button" className="hl" title="All shortcuts (F1)" onClick={() => { setQOpen(false); setCodeList(true); }}>?</button>
+              {qOpen && q.trim() && (
+                <div className="bx-res" role="listbox">
+                  {results.length ? results.map((r, i) => (
+                    <a key={r.path} href={r.path} className={i === sel ? 'sel' : ''} role="option" aria-selected={i === sel}
+                      onMouseEnter={() => setSel(i)} onClick={e => { e.preventDefault(); go(r.path); }}>
+                      <code style={{ '--c': NAV_COLOR[r.key] || '#03444f' }}>{r.code || '—'}</code><span className="pg">{r.label}</span><small>{r.group}</small>
+                    </a>
+                  )) : <div className="none">No shortcut “{q}”. Press <b>F1</b> for the list.</div>}
+                  <div className="ft"><span>↑↓ move</span><span>↵ open</span><span>F1 all shortcuts</span><span>Esc close</span></div>
+                </div>
+              )}
+            </div>
+        </div>
+
         <nav className="bx-nav" aria-label="Main menu">
           {/* notifications: every entry, edit, delete and approval in the company */}
           <div><BetaActivity companyId={selectedCompany?.companyId} user={user} side /></div>
@@ -437,28 +466,6 @@ export default function BetaShell() {
 
       <div className="bx-main">
         <header className="bx-top">
-          <div className="bx-grow" />
-
-          {/* menu shortcut — Finacle style: type a code (SO, SINV, GST…) and press Enter */}
-          <div className="bx-mc" ref={searchBox}>
-            <span className="lb">Menu</span>
-            <input ref={searchRef} value={q} placeholder="Shortcut" aria-label="Menu shortcut — type a code like SO, PO, GST and press Enter" spellCheck={false} autoComplete="off"
-              onChange={e => { setQ(e.target.value.toUpperCase()); setQOpen(true); }} onFocus={() => setQOpen(true)} onKeyDown={onSearchKey} />
-            <button type="button" className="go" title="Open" onClick={() => results[sel] && go(results[sel].path)} disabled={!results.length}><Svg name="arrow" size={13} /></button>
-            <button type="button" className="hl" title="All shortcuts (F1)" onClick={() => { setQOpen(false); setCodeList(true); }}>?</button>
-            {qOpen && q.trim() && (
-              <div className="bx-res" role="listbox">
-                {results.length ? results.map((r, i) => (
-                  <a key={r.path} href={r.path} className={i === sel ? 'sel' : ''} role="option" aria-selected={i === sel}
-                    onMouseEnter={() => setSel(i)} onClick={e => { e.preventDefault(); go(r.path); }}>
-                    <code style={{ '--c': NAV_COLOR[r.key] || '#03444f' }}>{r.code || '—'}</code><span className="pg">{r.label}</span><small>{r.group}</small>
-                  </a>
-                )) : <div className="none">No shortcut “{q}”. Press <b>F1</b> for the list.</div>}
-                <div className="ft"><span>↑↓ move</span><span>↵ open</span><span>F1 all shortcuts</span><span>Esc close</span></div>
-              </div>
-            )}
-          </div>
-
           <div className="bx-grow" />
 
           {/* the look: Beta (this one) ↔ Classic */}
