@@ -496,7 +496,8 @@ function BillForm({ companyId, company, pos, poMap, soMap, bills, grns, vendors 
         {editBill ? <button type="button" className="sf-b ghost" onClick={onCancel} disabled={busy}>Cancel</button> : null}
         {(!editBill || ['draft', 'rejected'].includes(editBill.status)) && <button type="button" className="sf-b ghost" onClick={() => save('draft')} disabled={busy}>Save as Draft</button>}
         {editBill && !['draft', 'rejected'].includes(editBill.status)
-          ? <button type="button" className="sf-b pri" onClick={() => save(null)} disabled={busy}>{busy ? 'Saving…' : 'Update Bill'}</button>
+          ? <>{editBill.status !== 'cancelled' && <button type="button" className="sf-b ghost" onClick={() => save('pending')} disabled={busy} title="Save the changes and send the bill for approval — the approver sees what changed">Save &amp; Re-send for Approval</button>}
+            <button type="button" className="sf-b pri" onClick={() => save(null)} disabled={busy}>{busy ? 'Saving…' : 'Update Bill'}</button></>
           : <button type="button" className="sf-b pri" onClick={() => save('pending')} disabled={busy}>{busy ? 'Saving…' : 'Send for Approval'}</button>}
       </div>
 

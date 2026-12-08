@@ -897,7 +897,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
         <span className="info">{v.vendorName ? <><b style={{ color: '#101828' }}>{v.poNo}</b> · {v.vendorName}{order ? ` · for ${order.orderNo}` : ''} · ₹ {amt(grandTotal)}</> : 'Choose the vendor and fill the items'}</span>
         {isEdit ? <>
           <button type="button" className="cf-b ghost" disabled={busy} onClick={onClose}>Back to list</button>
-          {['draft', 'rejected'].includes(status || 'draft') && <button type="button" className="cf-b draft" disabled={busy} onClick={() => save('pending')}>Submit for Approval</button>}
+          {status !== 'cancelled' && <button type="button" className="cf-b draft" disabled={busy} onClick={() => save('pending')} title="Save the changes and send the PO for approval — the approver sees what changed">{['pending', 'approved'].includes(status) ? 'Save & Re-send for Approval' : 'Submit for Approval'}</button>}
           <button type="button" className="cf-b pri" disabled={busy} onClick={() => save(null)}>{busy ? 'Saving…' : 'Save Changes'}</button>
         </> : <>
           <button type="button" className="cf-b ghost" disabled={busy} onClick={onClose}>Clear</button>

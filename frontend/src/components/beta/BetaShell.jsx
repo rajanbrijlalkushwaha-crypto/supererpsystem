@@ -13,6 +13,7 @@ import { PRODUCT_NAME } from '../../utils/brand';
 import { Svg } from '../ui/Icon';
 import { printList } from '../../pages/beta/printList';
 import BetaActivity from './BetaActivity';
+import BetaNotifications from '../../pages/beta/BetaNotifications';
 import { useVendorCodes } from '../../pages/beta/vendorCode';
 import { VOUCHERS, isTransactionPath } from '../VoucherBar';
 import BetaDashboard from '../../pages/beta/BetaDashboard';
@@ -89,7 +90,7 @@ const SHORTCUTS = {
   '/beta/insurance/policies': 'INS', '/beta/insurance/claims': 'CLM', '/beta/passwords': 'PWD',
   '/beta/whatsapp': 'WA', '/beta/office': 'OFC', '/beta/office/word': 'WORD', '/beta/office/excel': 'XLS', '/beta/office/letterheads': 'LHD',
   '/beta/admin/approvals': 'APR', '/beta/admin/company': 'CO', '/beta/admin/users': 'USR',
-  '/beta/profile': 'PROF', '/beta/profile?tab=signature': 'SIGN',
+  '/beta/profile': 'PROF', '/beta/profile?tab=signature': 'SIGN', '/beta/notifications': 'NTF',
 };
 /* extra entries that are not in the side nav (create screens, own profile) */
 const EXTRA_PAGES = [
@@ -97,6 +98,7 @@ const EXTRA_PAGES = [
   { path: '/beta/order?tab=create', label: 'Create sales order', group: 'Sales Order', key: 'so', perm: 'salesOrder' },
   { path: '/beta/account/expense?tab=create', label: 'Add expense', group: 'Account', key: 'acc', perm: 'accExpense' },
   { path: '/beta/profile', label: 'My profile', group: 'Me', key: 'pm' },
+  { path: '/beta/notifications', label: 'Notifications', group: 'Home', key: 'dash' },
   { path: '/beta/profile?tab=signature', label: 'My signature', group: 'Me', key: 'pm' },
 ];
 /* side nav buttons — added one by one as decided */
@@ -535,6 +537,7 @@ export default function BetaShell() {
         })()}
         <div className="bx-body">
           {(pathname === '/dashboard' || pathname === '/beta' || pathname === '/beta/') && <BetaDashboard key={`dash-${selectedCompany?.companyId || 'none'}`} />}
+          {pathname.startsWith('/beta/notifications') && <BetaNotifications key={`ntf-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/client') && <BetaClients key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/order') && <BetaOrders key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/proforma') && <BetaProforma key={selectedCompany?.companyId || 'none'} />}

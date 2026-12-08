@@ -8,19 +8,19 @@ import axios from 'axios';
 import { Svg } from '../ui/Icon';
 
 const TEAL = '#03444f';
-const ACT = {   // action → badge colours (always shown with the word)
+export const ACT = {   // action → badge colours (always shown with the word)
   Created: ['#E0F2F4', '#03444f'], Edited: ['#EEF4FF', '#3538CD'], Deleted: ['#FEE4E2', '#B42318'],
-  Approved: ['#DCFAE6', '#067647'], Rejected: ['#FEE4E2', '#B42318'], Cancelled: ['#F2F4F7', '#475467'], 'Sent for approval': ['#FEF0C7', '#B54708'],
+  Approved: ['#DCFAE6', '#067647'], 'Changed & sent again for approval': ['#FEF0C7', '#B54708'], Rejected: ['#FEE4E2', '#B42318'], Cancelled: ['#F2F4F7', '#475467'], 'Sent for approval': ['#FEF0C7', '#B54708'],
 };
-const actKey = a => (/^Created/.test(a) ? 'Created' : a);
-const PATH = {
+export const actKey = a => (/^Created/.test(a) ? 'Created' : a);
+export const PATH = {
   'Sales Order': '/beta/order', 'Purchase Order': '/beta/po?tab=list', 'Sales Bill': '/beta/sales?tab=list', 'Purchase Bill': '/beta/purchase-bill',
   'Delivery Challan': '/beta/delivery-challan', 'Proforma Invoice': '/beta/proforma', 'GRN (Material Receipt)': '/beta/grn', 'Return Note': '/beta/return-note',
   'Return to Vendor': '/beta/return-vendor', 'BG / Deposit': '/beta/bank-guarantee', Client: '/beta/client', Vendor: '/beta/vendor',
   Receipt: '/beta/account/receipt?tab=list', Payment: '/beta/account/payment?tab=list', 'Credit Note': '/beta/account/credit-note', 'Debit Note': '/beta/account/debit-note',
   Journal: '/beta/account/journal', Expense: '/beta/account/expense',
 };
-const GROUP = {
+export const GROUP = {
   Sales: ['Sales Order', 'Sales Bill', 'Delivery Challan', 'Proforma Invoice', 'Return Note', 'BG / Deposit'],
   Purchase: ['Purchase Order', 'Purchase Bill', 'GRN (Material Receipt)', 'Return to Vendor'],
   Accounts: ['Receipt', 'Payment', 'Credit Note', 'Debit Note', 'Journal', 'Expense'],
@@ -34,6 +34,12 @@ const timeOf = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLoca
 const seenKey = (cid, uid) => `erp-act-seen-${cid}-${uid}`;
 const getSeen = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const setSeenLs = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
+/* the notifications page was opened: all shown up to `at` is seen (the side-nav count goes to 0) */
+export const markSeen = (cid, user, at) => {
+  const k = seenKey(cid, String(user?.id ?? user?.userId ?? ''));
+  setSeenLs(k, at || new Date().toISOString());
+  window.dispatchEvent(new Event('erp-act-seen'));
+};
 
 /* the bell + the panel; place it in the top bar */
 /* side: the trigger is a side-nav item ("Notifications" with the new count) instead of the top-bar bell */
@@ -48,6 +54,7 @@ export default function BetaActivity({ companyId, user, side = false }) {
   const key = seenKey(companyId, uid);
   const [seen, setSeen] = useState(() => getSeen(key));
   useEffect(() => { setSeen(getSeen(key)); }, [key]);
+  useEffect(() => { const f = () => setSeen(getSeen(key)); window.addEventListener('erp-act-seen', f); return () => window.removeEventListener('erp-act-seen', f); }, [key]);
 
   const load = useCallback(() => {
     if (!companyId) return;
@@ -84,7 +91,7 @@ export default function BetaActivity({ companyId, user, side = false }) {
     <>
       <style>{CSS}</style>
       {side ? (
-        <button type="button" className={`bx-g ba-sideb${open ? ' on' : ''}`} onClick={toggle} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} aria-expanded={open} title="Notifications — every entry, edit, delete and approval">
+        <button type="button" className={`bx-g ba-sideb${window.location.pathname.startsWith('/beta/notifications') ? ' on' : ''}`} onClick={() => navigate('/beta/notifications')} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} title="Notifications — every entry, edit, delete and approval (opens the page)">
           <span className="ico" style={{ '--c': '#D92D20' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg></span>
           <span className="lbl">Notifications</span>
           {unread > 0 && <span className="ba-scnt">{unread > 99 ? '99+' : unread}</span>}
@@ -128,6 +135,9 @@ export default function BetaActivity({ companyId, user, side = false }) {
                       {x.amount != null && x.amount !== '' && Number(x.amount) !== 0 && <span className="am">{inr(x.amount)}</span>}
                     </div>
                     {x.party && <div className="r3"><span className={`pk ${x.partyKind || ''}`}>{x.partyKind === 'vendor' ? 'Vendor' : x.partyKind === 'client' ? 'Client' : 'Party'}</span><span className="pt">{x.party}</span></div>}
+                    {x.changes && x.changes.length > 0 && (
+                      <div className="ch">{x.changes.slice(0, 6).map((c, k) => <div key={k}><b>{c.f}</b>: <s>{c.from || '—'}</s> → <em>{c.to || '—'}</em></div>)}
+                        {x.changes.length > 6 && <div className="more">+ {x.changes.length - 6} more change{x.changes.length - 6 === 1 ? '' : 's'}</div>}</div>)}
                     <div className="r4">by <b>{x.by || '—'}</b>{x.recId && x.recId !== x.no ? <> · ID {x.recId}</> : null}{x.status ? <> · status {x.status}</> : null}</div>
                   </button>
                 );
@@ -179,6 +189,8 @@ const CSS = `
 .ba-it .pk.client { background:#E0F2F4; color:#03444f; } .ba-it .pk.vendor { background:#FDEAD7; color:#B93815; }
 .ba-it .pt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ba-it .r4 { margin-top:3px; font-size:11px; color:#8A979B; } .ba-it .r4 b { color:#475467; font-weight:600; }
+.ba-it .ch { margin-top:5px; padding:5px 7px; border-radius:5px; background:#FFF8EC; border:1px solid #F5DDB0; font-size:11.5px; color:#344054; line-height:1.45; }
+.ba-it .ch b { font-weight:600; } .ba-it .ch s { color:#B42318; } .ba-it .ch em { font-style:normal; color:#067647; font-weight:600; } .ba-it .ch .more { color:#8A4B00; font-weight:600; }
 .ba-empty { padding:24px 12px; text-align:center; font-size:12.5px; color:#667085; }
 @media (max-width:480px) { .ba-panel { width:100vw; } }
 `;

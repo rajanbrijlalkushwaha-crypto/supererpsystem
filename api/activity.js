@@ -50,6 +50,53 @@ const APR = { salesorder: 'sales-orders', purchaseorder: 'purchase-orders', sale
   receipt: 'accounts/payments', creditnote: 'accounts/credit-notes', debitnote: 'accounts/debit-notes', journal: 'accounts/journals',
   expense: 'accounts/expenses', deposit: 'deposits', client: 'clients', vendor: 'vendors' };
 
+/* ── what an edit changed: "before → after" per field (items, add-ons, charges and sites line by line) ── */
+const NOISE = new Set(['updatedAt', 'createdAt', 'audit', 'companyId', 'approvedAt', 'approvedBy', 'rejectedAt', 'rejectedBy', 'rejectReason', 'status',
+  'specSheet', 'logs', 'systemLogs', 'communication', 'docs', 'stockTxnId', 'approverId', 'createdBy', 'submittedBy', 'success', 'message', 'audit_trail']);
+const LABELS = { grandTotal: 'Grand total', subTotal: 'Sub total', totalGST: 'GST', totalGst: 'GST', customerName: 'Client', vendorName: 'Vendor', partyName: 'Party',
+  orderNo: 'Order no.', poNo: 'PO no.', billNo: 'Bill no.', dcNo: 'DC no.', orderDate: 'Order date', poDate: 'PO date', billDate: 'Bill date', dcDate: 'DC date',
+  deliveryDate: 'Delivery date', dueDate: 'Due date', customerPO: 'Client PO no.', paymentTerms: 'Payment terms', referenceNo: 'UTR / Ref. no.', paymentMode: 'Mode',
+  transactionDate: 'Transaction date', amount: 'Amount', qty: 'Qty', rate: 'Rate', gst: 'GST %', gstPercent: 'GST %', description: 'Description', itemName: 'Item',
+  discount: 'Discount', unit: 'Unit', hsnCode: 'HSN', bankId: 'Account', notes: 'Narration', shipToAddress: 'Ship-to address', deliveryAddr: 'Deliver to' };
+const ARR = { items: 'Item', addons: 'Add-on', charges: 'Charge', deliverySites: 'Site', poAllocations: 'PO split', lines: 'Line', entries: 'Entry' };
+const LINE_F = ['description', 'itemName', 'material', 'qty', 'rate', 'gst', 'gstPercent', 'discount', 'unit', 'amount', 'hsnCode', 'dueDate', 'debit', 'credit', 'ledger', 'name', 'address', 'contact', 'mobile'];
+const label = k => LABELS[k] || String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+const show = v => { if (v == null) return ''; const s = typeof v === 'object' ? JSON.stringify(v) : String(v); return s.length > 90 ? s.slice(0, 87) + '…' : s; };
+const same = (a, b) => {
+  const x = a == null ? '' : a, y = b == null ? '' : b;
+  if (x !== '' && y !== '' && !isNaN(Number(x)) && !isNaN(Number(y)) && typeof x !== 'object' && typeof y !== 'object') return Math.abs(Number(x) - Number(y)) < 0.005;
+  return show(x) === show(y);
+};
+const nameOf = x => (x && (x.description || x.itemName || x.material || x.name || x.chargeType || x.poNo || x.ledger)) || '';
+function diffOf(before, after) {
+  if (!before || !after) return [];
+  const out = [];
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  for (const k of keys) {
+    if (NOISE.has(k) || k.startsWith('_')) continue;
+    const a = before[k], b = after[k];
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const A = Array.isArray(a) ? a : [], B = Array.isArray(b) ? b : [];
+      if (ARR[k]) {
+        for (let i = 0; i < Math.max(A.length, B.length); i++) {
+          const p = A[i], q = B[i], tag = `${ARR[k]} ${i + 1}`;
+          if (p && !q) out.push({ f: `${tag} removed`, from: nameOf(p), to: '' });
+          else if (!p && q) out.push({ f: `${tag} added`, from: '', to: [nameOf(q), q.qty != null ? `qty ${q.qty}` : ''].filter(Boolean).join(' · ') });
+          else if (p && q) LINE_F.forEach(f => { if ((f in p || f in q) && !same(p[f], q[f])) out.push({ f: `${tag}${nameOf(q) ? ` (${nameOf(q)})` : ''} · ${label(f)}`, from: show(p[f]), to: show(q[f]) }); });
+        }
+      } else if (show(A.map(x => (x && (x.fileName || x.name)) || x)) !== show(B.map(x => (x && (x.fileName || x.name)) || x))) out.push({ f: label(k), from: `${A.length}`, to: `${B.length}` });
+    } else if (a && b && typeof a === 'object' && typeof b === 'object') {
+      [...new Set([...Object.keys(a), ...Object.keys(b)])].forEach(s => { if (!same(a[s], b[s])) out.push({ f: `${label(k)} · ${label(s)}`, from: show(a[s]), to: show(b[s]) }); });
+    } else if (!same(a, b)) out.push({ f: label(k), from: show(a), to: show(b) });
+    if (out.length >= 60) break;
+  }
+  return out.slice(0, 60);
+}
+/* the approvals module key of a record (for the approvers' notification) */
+const aprKeyOf = (mod, r) => ({ 'sales-orders': 'salesorder', 'purchase-orders': 'purchaseorder', bills: r.type === 'purchase' ? 'purchasebill' : 'salesbill',
+  'accounts/payments': r.type === 'receipt' ? 'receipt' : 'payment', 'accounts/credit-notes': 'creditnote', 'accounts/debit-notes': 'debitnote',
+  'accounts/journals': 'journal', 'accounts/expenses': 'expense', deposits: 'deposit', clients: 'client', vendors: 'vendor' })[mod.url] || '';
+
 const val = (f, r) => (typeof f === 'function' ? f(r || {}) : f);
 const recordOf = (cid, mod, id) => {
   if (!cid || id == null || id === '') return null;
@@ -84,7 +131,7 @@ function append(cid, entries) {
   fs.writeFileSync(f, JSON.stringify(list.length > KEEP ? list.slice(-KEEP) : list));   // one line per save: the file stays small
 }
 
-function lineFor(mod, { action, rec, by, recId, status }) {
+function lineFor(mod, { action, rec, by, recId, status, changes }) {
   const r = rec || {};
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -93,6 +140,7 @@ function lineFor(mod, { action, rec, by, recId, status }) {
     no: String(first(r, mod.no) || recId || ''), party: String(first(r, mod.party) || '').slice(0, 160), partyKind: val(mod.kind, r) || '',
     amount: mod.amt.length ? n(first(r, mod.amt)) : null, status: String(status || r.status || ''),
     by: by ? (by.name || by.username || '') : 'System', byId: by ? String(by.userId || '') : '',
+    ...(changes && changes.length ? { changes } : {}),
   };
 }
 
@@ -143,7 +191,19 @@ function logger(req, res, next) {
       const prev = before ? null : readLog(cid).reverse().find(x => x.mod === mod.url && x.recId === String(newId));
       const known = prev ? { [mod.no[0]]: prev.no, [mod.party[0]]: prev.party, ...(mod.amt.length ? { [mod.amt[0]]: prev.amount } : {}) } : {};
       const rec = { ...known, ...(before || {}), ...body, ...ans, ...(ans.record || ans.data || {}), ...(after || {}) };
-      append(cid, [lineFor(mod, { action: req._actApprove ? 'Approved' : actionOf(req.method, body, before), rec, by, recId: newId })]);
+      const changes = req.method === 'DELETE' ? [] : diffOf(before, after);
+      const line = lineFor(mod, { action: req._actApprove ? 'Approved' : actionOf(req.method, body, before), rec, by, recId: newId, changes });
+      // edited while waiting for approval and sent again: the module itself does not tell the approvers — tell them, with what changed
+      if (req.method !== 'POST' && before && after && String(before.status) === 'pending' && String(after.status) === 'pending' && changes.length) {
+        line.action = 'Changed & sent again for approval';
+        const key = aprKeyOf(mod, rec);
+        if (key) try {
+          require('./notifications').notifyApprovers({ companyId: cid, module: key, recordId: newId, recordLabel: `${line.type} ${line.no || newId}${line.party ? ` — ${line.party}` : ''}`,
+            message: `${line.type} ${line.no || newId}${line.party ? ` (${line.party})` : ''} was changed and sent again for approval — ${changes.length} change${changes.length === 1 ? '' : 's'}`,
+            createdBy: line.by });
+        } catch { /* the log line still shows it */ }
+      }
+      append(cid, [line]);
     } catch (e) { console.error('activity log:', e.message); }
   });
   return next();
@@ -153,10 +213,19 @@ const router = express.Router();
 /* GET /api/activity?limit=200&since=<iso> — newest first */
 router.get('/', (req, res) => {
   const cid = T.cidNow();
-  const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit, 10) || 200));
+  const limit = Math.min(KEEP, Math.max(1, parseInt(req.query.limit, 10) || 200));
   let list = readLog(cid);
   if (req.query.since) list = list.filter(x => String(x.at) > String(req.query.since));
+  if (req.query.mod) list = list.filter(x => x.mod === req.query.mod);
+  if (req.query.recId) list = list.filter(x => String(x.recId) === String(req.query.recId));
   res.json(list.slice(-limit).reverse());
 });
 
-module.exports = { logger, router };
+/* the last change of each record (newest line that has changes): Map 'mod|recId' → { at, by, action, changes } — for the approvals list */
+function lastChanges(cid) {
+  const m = new Map();
+  readLog(cid).forEach(x => { if (x.changes && x.changes.length && x.mod) m.set(`${x.mod}|${x.recId}`, { at: x.at, by: x.by, action: x.action, changes: x.changes }); });
+  return m;
+}
+
+module.exports = { logger, router, lastChanges, APR };

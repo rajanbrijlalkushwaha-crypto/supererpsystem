@@ -1085,6 +1085,7 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
         <span className="info">{v.customerName ? <>{v.customerName}{v.orderNo ? ` · ${v.orderNo}` : ''} · Grand total <b>₹ {amt(t.grand)}</b></> : 'Choose a client to start'}</span>
         {isEdit ? <>
           <button type="button" className="so-b ghost" disabled={busy} onClick={onClose}>Back to list</button>
+          {editOrder.status !== 'cancelled' && <button type="button" className="so-b draft" disabled={busy} onClick={() => save('pending')} title="Save the changes and send the order for approval — the approver sees what changed">{editOrder.status === 'pending' || editOrder.status === 'approved' ? 'Save & Re-send for Approval' : 'Save & Send for Approval'}</button>}
           <button type="button" className="so-b pri" disabled={busy} onClick={() => save(null)}>{busy ? 'Saving…' : 'Save Changes'}</button>
         </> : <>
           <button type="button" className="so-b ghost" disabled={busy} onClick={() => { reset(); setMsg(null); }}>Clear</button>

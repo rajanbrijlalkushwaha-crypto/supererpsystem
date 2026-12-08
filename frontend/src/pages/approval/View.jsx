@@ -232,6 +232,30 @@ function OrderContext({ module, raw, cid }) {
 /* ════════════════════════════════════════════════
    PREVIEW MODAL
 ════════════════════════════════════════════════ */
+/* what the last edit changed — "before → after" (from the activity log) */
+function ChangesBox({ lc }) {
+  if (!lc || !lc.changes || !lc.changes.length) return null;
+  return (
+    <div style={{ marginBottom:16, border:'1px solid #F5C77E', borderRadius:8, overflow:'hidden' }}>
+      <div style={{ padding:'7px 10px', background:'#FFF4E0', fontSize:11.5, fontWeight:700, color:'#8A4B00' }}>
+        Changed {lc.changes.length} thing{lc.changes.length === 1 ? '' : 's'} — {lc.action || 'Edited'} by {lc.by || '—'} on {new Date(lc.at).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}
+      </div>
+      <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
+        <thead><tr style={{ background:'#FFFBF3' }}>
+          <th style={{ textAlign:'left', padding:'5px 8px', color:'#374151' }}>Field</th>
+          <th style={{ textAlign:'left', padding:'5px 8px', color:'#B42318' }}>Before</th>
+          <th style={{ textAlign:'left', padding:'5px 8px', color:'#067647' }}>Now</th></tr></thead>
+        <tbody>{lc.changes.map((c, i) => (
+          <tr key={i} style={{ borderTop:'1px solid #F3E6CC' }}>
+            <td style={{ padding:'5px 8px', fontWeight:600, color:'#111827' }}>{c.f}</td>
+            <td style={{ padding:'5px 8px', color:'#B42318', textDecoration: c.from ? 'line-through' : 'none' }}>{c.from || '—'}</td>
+            <td style={{ padding:'5px 8px', color:'#067647', fontWeight:600 }}>{c.to || '—'}</td>
+          </tr>))}</tbody>
+      </table>
+    </div>
+  );
+}
+
 function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove }) {
   const raw = item.rawData || {};
   const mc  = MODULE_COLOR[item.module] || { bg:'#f3f4f6', color:'#374151' };
@@ -325,6 +349,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove })
 
           {/* Left: Key Details */}
           <div style={{ flex:'1 1 340px', minWidth:280 }}>
+            <ChangesBox lc={item.lastChange} />
             {['payment','receipt','expense'].includes(item.module) && <OrderContext module={item.module} raw={raw} cid={cid} />}
             <div style={{ fontSize:11, fontWeight:700, color:P, letterSpacing:.5, textTransform:'uppercase', marginBottom:8 }}>Key Details</div>
             {hlPairs.length === 0 && otherPairs.length === 0 && (
@@ -786,6 +811,10 @@ export default function ApprovalView() {
                       <td style={{ padding:'8px 12px', maxWidth:160 }}>
                         <div style={{ fontWeight:600, color:'#111827', fontSize:12 }}>{item.refNo||'—'}</div>
                         <div style={{ fontSize:10, color:'#9ca3af', marginTop:1 }}>{fmtD(item.registeredAt)}</div>
+                        {item.lastChange?.changes?.length > 0 && String(item.status).toLowerCase() === 'pending' && (
+                          <div title={item.lastChange.changes.slice(0, 8).map(c => `${c.f}: ${c.from || '—'} → ${c.to || '—'}`).join('\n')}
+                            style={{ display:'inline-block', marginTop:3, padding:'1px 6px', borderRadius:4, background:'#FFF4E0', color:'#8A4B00', fontSize:10, fontWeight:700 }}>
+                            Changed · {item.lastChange.changes.length}</div>)}
                       </td>
 
                       <td style={{ padding:'8px 12px', maxWidth:180 }}>

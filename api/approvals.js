@@ -85,7 +85,7 @@ const MODULES = [
     reader: co => readFlat(path.join(coBase(co), 'Journals')),
     getFile: (co, rec) => path.join(coBase(co), 'Journals', `${rec.journalId}.json`),
     idField: 'journalId', refField: 'refNo', partyField: null, amtField: 'totalDebit', dateField: 'date',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'posted',
   },
   {
@@ -93,7 +93,7 @@ const MODULES = [
     reader: co => readFlat(path.join(coBase(co), 'Expenses')),
     getFile: (co, rec) => path.join(coBase(co), 'Expenses', `${rec.expenseId}.json`),
     idField: 'expenseId', refField: 'expenseId', partyField: 'party', amtField: 'amount', dateField: 'date',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'approved',
   },
   {
@@ -101,7 +101,7 @@ const MODULES = [
     reader: co => readFlat(path.join(coBase(co), 'CreditNotes')),
     getFile: (co, rec) => path.join(coBase(co), 'CreditNotes', `${rec.cnId}.json`),
     idField: 'cnId', refField: 'cnNo', partyField: 'party', amtField: 'amount', dateField: 'date',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'approved',
   },
   {
@@ -109,7 +109,7 @@ const MODULES = [
     reader: co => readFlat(path.join(coBase(co), 'DebitNotes')),
     getFile: (co, rec) => path.join(coBase(co), 'DebitNotes', `${rec.dnId}.json`),
     idField: 'dnId', refField: 'dnNo', partyField: 'party', amtField: 'amount', dateField: 'date',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'approved',
   },
   {
@@ -121,7 +121,7 @@ const MODULES = [
       return null;
     },
     idField: 'orderId', refField: 'orderNo', partyField: 'customerName', amtField: 'grandTotal', dateField: 'orderDate',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'approved',
   },
   {
@@ -133,7 +133,7 @@ const MODULES = [
       return null;
     },
     idField: 'orderId', refField: 'orderNo', partyField: 'vendorName', amtField: 'grandTotal', dateField: 'poDate',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'approved',
   },
   {
@@ -145,7 +145,7 @@ const MODULES = [
       return null;
     },
     idField: 'billId', refField: 'billNo', partyField: 'customerName', amtField: 'grandTotal', dateField: 'billDate',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'posted',
   },
   {
@@ -157,7 +157,7 @@ const MODULES = [
       return null;
     },
     idField: 'billId', refField: 'billNo', partyField: 'vendorName', amtField: 'grandTotal', dateField: 'billDate',
-    pendingStatuses: ['pending', 'draft'],
+    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
     approvedStatus: 'posted',
   },
   {
@@ -200,6 +200,9 @@ router.get('/', (req, res) => {
     const wantStatus = (req.query.status || 'pending').toLowerCase();
     const reg = getRegistry(co);
     const results = [];
+    /* what the last edit changed (from the activity log) — shown to the approver as before → after */
+    let changesOf = () => null;
+    try { const A = require('./activity'), lc = A.lastChanges(co); changesOf = (key, id) => lc.get(`${A.APR[key]}|${id}`) || null; } catch { /* listed without it */ }
 
     MODULES.forEach(mod => {
       let records;
@@ -242,6 +245,7 @@ router.get('/', (req, res) => {
           rejectReason: rec.rejectReason || '',
           registeredAt: regEntry.registeredAt || rec.createdAt || '',
           rawData: rec,   /* full record for preview modal */
+          lastChange: changesOf(mod.key, refId),
         });
       });
     });
@@ -253,8 +257,8 @@ router.get('/', (req, res) => {
     results.sort((a, b) => {
       const ap = mod => mod.pendingStatuses?.includes((a.status||'').toLowerCase());
       const bp = mod => mod.pendingStatuses?.includes((b.status||'').toLowerCase());
-      const aP = ['pending','draft'].includes((a.status||'').toLowerCase()) ? 1 : 0;
-      const bP = ['pending','draft'].includes((b.status||'').toLowerCase()) ? 1 : 0;
+      const aP = (a.status||'').toLowerCase() === 'pending' ? 1 : 0;
+      const bP = (b.status||'').toLowerCase() === 'pending' ? 1 : 0;
       if (bP !== aP) return bP - aP;
       return new Date(b.date||0) - new Date(a.date||0);
     });
