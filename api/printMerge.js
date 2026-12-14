@@ -18,8 +18,7 @@ router.post('/', async (req, res) => {
   let browser;
   try {
     const { PDFDocument } = require('pdf-lib');
-    const puppeteer = require('puppeteer');
-    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    browser = await require('./chrome').lease();
     const page = await browser.newPage();
     const out = await PDFDocument.create();
     for (const html of htmls) {

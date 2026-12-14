@@ -141,18 +141,7 @@ router.delete('/docs/:id', (req, res) => {
 });
 
 /* ── PDF: the page laid out by headless Chrome (clear background), drawn on top of the letterhead ── */
-let browserP = null;
-async function browser() {
-  if (browserP) { const b = await browserP.catch(() => null); if (b && b.connected !== false && b.isConnected?.() !== false) return b; }
-  const puppeteer = require('puppeteer');
-  browserP = puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
-  return browserP;
-}
-async function withPage(fn) {
-  const b = await browser();
-  const page = await b.newPage();
-  try { return await fn(page); } finally { await page.close().catch(() => {}); }
-}
+const { withPage } = require('./chrome');   // the one shared headless Chrome
 
 async function onLetterhead(contentPdf, lh, co) {
   const { PDFDocument } = require('pdf-lib');

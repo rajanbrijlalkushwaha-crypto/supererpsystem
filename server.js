@@ -21,7 +21,8 @@ app.use('/api', (req, res, next) => {
   res.writeHead = function (...a) {
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     try { res.setHeader('Server-Timing', `app;dur=${ms.toFixed(1)}`); } catch { /* headers gone */ }
-    if (ms > 1000) console.log(`[slow] ${req.method} ${req.originalUrl.split('?')[0]} ${Math.round(ms)}ms`);
+    // the e-way helper's GET /helper/next waits up to 25 s for a job on purpose (long poll) — not slow
+    if (ms > 1000 && !req.originalUrl.includes('/eway-helper/helper/next')) console.log(`[slow] ${req.method} ${req.originalUrl.split('?')[0]} ${Math.round(ms)}ms`);
     return writeHead.apply(this, a);
   };
   next();

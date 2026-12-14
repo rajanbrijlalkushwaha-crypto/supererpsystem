@@ -120,41 +120,62 @@ ${legalNoteHtml()}`, true), 'dep-list-frame');
    orders: [{ no, date, client, items: [{ name, addon, qty, unit, due, status, lines: [{ vendor, poNo, poDate, qty, rate, taxable, gst, total } | { factory, jobs, note, qty }] }] }] */
 export async function printOrderPending({ orders, company, user, filter, stats = [] }) {
   const co = company || {}, logo = await logoOf(co);
-  const NC = 14;
+  const NC = 11;
+  const val = l => (l && !l.factory ? Number(l.total) || 0 : 0);
   let grand = 0;
   const body = orders.map((o, oi) => {
-    const span = o.items.reduce((t, x) => t + Math.max(1, x.lines.length), 0) || 1;
-    let first = true;
-    return (o.items.length ? o.items : [null]).map(x => {
-      if (!x) { first = false; return `<tr class="og"><td class="c">${oi + 1}</td><td><b>${esc(o.no)}</b><div class="sm">${esc(o.date)}</div></td><td>${esc(o.client)}</td><td colspan="${NC - 3}" class="sm">No products</td></tr>`; }
-      const sub = x.lines.length ? x.lines : [null];
-      return sub.map((l, li) => {
-        const head = first; first = false;
-        if (l && !l.factory) grand += Number(l.total) || 0;
-        const cells = !l ? '<td class="bl"></td>'.repeat(8)
-          : l.factory ? `<td class="fac"><b>Our factory</b><div class="sm">made in-house</div></td><td class="fac" colspan="2"><b>${esc(l.jobs)}</b><div class="sm">${esc(l.note)}</div></td><td class="c fac">${esc(l.qty)}</td><td class="fac sm" colspan="4">Not bought — no PO needed</td>`
-            : `<td>${esc(l.vendor)}${l.code ? `<div class="sm">Code ${esc(l.code)}</div>` : ''}</td><td class="nw"><b>${esc(l.poNo)}</b></td><td class="nw">${esc(l.poDate)}</td><td class="c">${esc(l.qty)}</td><td class="r">${inr(l.rate)}</td><td class="r">${inr(l.taxable)}</td><td class="r">${inr(l.gst)}</td><td class="r"><b>${inr(l.total)}</b></td>`;
-        return `<tr${head ? ' class="og"' : ''}>${head ? `<td rowspan="${span}" class="c">${oi + 1}</td><td rowspan="${span}" class="nw"><b>${esc(o.no)}</b><div class="sm">${esc(o.date)}</div></td><td rowspan="${span}">${esc(o.client)}</td>` : ''}${li === 0
-          ? `<td rowspan="${sub.length}">${esc(x.name)}${x.addon ? ' <span class="ao">ADD-ON</span>' : ''}</td><td rowspan="${sub.length}" class="c nw">${esc(x.qty)} ${esc(x.unit)}</td><td rowspan="${sub.length}" class="c nw st${x.due > 0 ? ' due' : ''}">${esc(x.status)}</td>` : ''}${cells}</tr>`;
+    const sub = o.items.reduce((t, x) => t + x.lines.reduce((u, l) => u + val(l), 0), 0);
+    grand += sub;
+    const dueN = o.items.filter(x => x.due > 0).length;
+    const band = `<tr class="ob"><td colspan="${NC}"><span class="on">${oi + 1}.</span> <b>${esc(o.no)}</b><span class="od">${esc(o.date)}</span><span class="oc">${esc(o.client)}</span>
+      <span class="oi">${o.items.length} product${o.items.length === 1 ? '' : 's'}${dueN ? ` · <b>${dueN} left for PO</b>` : ' · all covered'}</span></td></tr>`;
+    if (!o.items.length) return band + `<tr><td colspan="${NC}" class="c sm">No products</td></tr>`;
+    const rows = o.items.map(x => {
+      const lines = x.lines.length ? x.lines : [null];
+      const badge = `<span class="bd ${x.due > 0 ? 'due' : 'ok'}">${esc(x.status)}</span>`;
+      return lines.map((l, li) => {
+        const left = li === 0
+          ? `<td rowspan="${lines.length}" class="pr${x.addon ? ' ad' : ''}">${x.addon ? '<span class="arr">↳</span>' : ''}${esc(x.name)}${x.addon ? ' <span class="ao">ADD-ON</span>' : ''}</td>
+             <td rowspan="${lines.length}" class="c nw">${esc(x.qty)} <span class="sm">${esc(x.unit)}</span></td><td rowspan="${lines.length}" class="c nw">${badge}</td>` : '';
+        const right = !l ? `<td colspan="8" class="none">Not on any PO yet</td>`
+          : l.factory ? `<td colspan="3" class="fac"><b>Our factory</b> · ${esc(l.jobs)} <span class="sm">${esc(l.note)}</span></td><td class="c">${esc(l.qty)}</td><td colspan="4" class="fac sm">Made in-house — no PO needed</td>`
+            : `<td>${esc(l.vendor)}${l.code ? `<div class="sm">Code ${esc(l.code)}</div>` : ''}</td><td class="nw"><b>${esc(l.poNo)}</b></td><td class="c nw">${esc(l.poDate)}</td><td class="c">${esc(l.qty)}</td>
+               <td class="r">${inr(l.rate)}</td><td class="r">${inr(l.taxable)}</td><td class="r">${inr(l.gst)}</td><td class="r"><b>${inr(l.total)}</b></td>`;
+        return `<tr>${left}${right}</tr>`;
       }).join('');
     }).join('');
+    return band + rows + (sub ? `<tr class="st"><td colspan="${NC - 1}" class="r">PO value of ${esc(o.no)}</td><td class="r">${inr(sub)}</td></tr>` : '');
   }).join('');
+
   const css = `
-.lst { width:calc(100% - 1px); } .lst td { font-size:7.6pt; } .lst th { font-size:7.2pt; white-space:normal; }
-.lst tr.og > td { border-top:1.3pt solid #000; }
-.lst td.st { font-weight:bold; } .lst td.st.due { text-decoration:underline; }
-.lst td.bl { background:none; } .lst td.fac { font-style:italic; }
-.ao { font-size:6.4pt; font-weight:bold; border:0.6pt solid #000; padding:0 2px; vertical-align:1px; }
-.sum { display:flex; margin-top:6px; border:0.6pt solid #000; } .sum div { flex:1; padding:4px 8px; border-left:0.6pt solid #000; font-size:8pt; }
-.sum div:first-child { border-left:0; } .sum b { display:block; font-size:11pt; }`;
+.hdr .ttl .t { background:#03444f; color:#fff; }
+.sum { display:flex; margin-top:6px; border:0.6pt solid #000; }
+.sum div { flex:1; padding:5px 9px; border-left:0.6pt solid #000; font-size:7.6pt; color:#333; text-transform:uppercase; letter-spacing:.3px; }
+.sum div:first-child { border-left:0; } .sum b { display:block; font-size:12pt; color:#000; letter-spacing:0; margin-top:1px; }
+.sum div.hi { background:#E6F2F3; } .sum div.hi b { color:#03444f; }
+.lst { width:calc(100% - 1px); margin-top:8px; }
+.lst th { background:#D4EBEE; font-size:7.2pt; white-space:normal; }
+.lst td { font-size:7.6pt; padding:3px 5px; }
+.lst tr.ob td { background:#F2F2F2; border-top:1.2pt solid #000; padding:5px 6px; font-size:8.2pt; }
+.lst tr.ob .on { color:#03444f; font-weight:bold; } .lst tr.ob .od { margin-left:8px; color:#444; }
+.lst tr.ob .oc { margin-left:12px; font-weight:bold; } .lst tr.ob .oi { float:right; color:#333; font-size:7.6pt; }
+.lst td.pr { font-weight:bold; } .lst td.pr.ad { font-weight:normal; padding-left:14px; } .arr { color:#666; margin-right:3px; }
+.ao { font-size:6pt; font-weight:bold; border:0.6pt solid #000; padding:0 2px; vertical-align:1px; letter-spacing:.3px; white-space:nowrap; }
+.bd { display:inline-block; padding:1px 6px; border-radius:8px; font-size:7pt; font-weight:bold; border:0.6pt solid #000; }
+.bd.due { background:#FEF0C7; } .bd.ok { background:#DCFAE6; }
+.lst td.none { color:#777; font-style:italic; text-align:center; }
+.lst td.fac { font-style:italic; }
+.lst tr.st td { background:#FAFAFA; font-weight:bold; font-size:7.4pt; }
+.lst tr.tot td { background:#D4EBEE; font-size:8.4pt; }`;
+  const statCells = [...stats, ['Total PO value ₹', inr(grand)]];
   printPage(page('Order Pending', css, `
 ${header(co, logo, 'ORDER PENDING', [['Showing', esc(filter || 'All orders')], ['Orders', orders.length], ['Printed', esc(nowText())]])}
-${stats.length ? `<div class="sum">${stats.map(([k, v]) => `<div>${esc(k)}<b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-<table class="lst"><colgroup><col style="width:22px"><col style="width:8.5%"><col style="width:10%"><col><col style="width:5%"><col style="width:6%"><col style="width:9%"><col style="width:8%"><col style="width:5.6%"><col style="width:3.4%"><col style="width:6%"><col style="width:6.6%"><col style="width:5.6%"><col style="width:6.6%"></colgroup>
-<thead><tr><th>Sr</th><th>Order No. / Date</th><th>Client</th><th>Product</th><th>SO Qty</th><th>Status</th><th>Vendor</th><th>PO No.</th><th>PO Date</th><th>Qty</th><th>Rate ₹</th><th>Taxable ₹</th><th>GST ₹</th><th>PO Value ₹</th></tr></thead>
+<div class="sum">${statCells.map(([k, v], i) => `<div${i === statCells.length - 1 ? ' class="hi"' : ''}>${esc(k)}<b>${esc(v)}</b></div>`).join('')}</div>
+<table class="lst"><colgroup><col><col style="width:6.5%"><col style="width:7.5%"><col style="width:12%"><col style="width:10%"><col style="width:6.5%"><col style="width:4%"><col style="width:7%"><col style="width:8%"><col style="width:7%"><col style="width:8%"></colgroup>
+<thead><tr><th>Product</th><th>SO Qty</th><th>Status</th><th>Vendor</th><th>PO No.</th><th>PO Date</th><th>Qty</th><th>Rate ₹</th><th>Taxable ₹</th><th>GST ₹</th><th>PO Value ₹</th></tr></thead>
 <tbody>${body || `<tr><td colspan="${NC}" class="c">Nothing to show.</td></tr>`}
-<tr class="tot"><td colspan="${NC - 1}" class="r">TOTAL PO VALUE (orders shown)</td><td class="r">${inr(grand)}</td></tr></tbody></table>
-<div class="foot"><span>${brandLine(user)}</span><span></span></div>`, true), 'order-pending');
+<tr class="tot"><td colspan="${NC - 1}" class="r">TOTAL PO VALUE — ${orders.length} order${orders.length === 1 ? '' : 's'} shown</td><td class="r">${inr(grand)}</td></tr></tbody></table>
+<div class="foot"><span>${brandLine(user).replace(/\s*—\s*Epsilon Group/i, '')}</span><span>Due = SO qty not yet on a vendor PO or made in our factory</span></div>`, true), 'order-pending');
 }
 
 /* ───────── Dues — clients (Sales → Dues) and vendors (Purchase → Dues): the same layout as the other lists ─────────

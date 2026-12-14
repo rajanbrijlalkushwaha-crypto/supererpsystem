@@ -101,8 +101,7 @@ function mailHtml({ co, logoCid, message, docTitle, fileNames, by, summary = [],
 }
 
 async function htmlToPdf(html) {
-  const puppeteer = require('puppeteer');
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  const browser = await require('./chrome').lease();
   try {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load', timeout: 60000 });

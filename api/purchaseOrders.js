@@ -400,8 +400,7 @@ router.post('/:orderId/print-pack', async (req, res) => {
     const po = jstore.readOne('PurchaseOrder', companyId, req.params.orderId);
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
     const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
-    const puppeteer = require('puppeteer');
-    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    browser = await require('./chrome').lease();
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
     const poPdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
@@ -806,12 +805,10 @@ router.post('/:orderId/send-email', async (req, res) => {
     let poPdfBuffer = null;
     if (poHtml) {
       try {
-        const puppeteer = require('puppeteer');
-        const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox','--disable-setuid-sandbox'] });
-        const page = await browser.newPage();
-        await page.setContent(poHtml, { waitUntil: 'domcontentloaded' });
-        poPdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top:'10mm', bottom:'14mm', left:'10mm', right:'10mm' } });
-        await browser.close();
+        poPdfBuffer = await require('./chrome').withPage(async page => {
+          await page.setContent(poHtml, { waitUntil: 'domcontentloaded' });
+          return page.pdf({ format: 'A4', printBackground: true, margin: { top:'10mm', bottom:'14mm', left:'10mm', right:'10mm' } });
+        });
       } catch (pdfErr) {
         console.error('PO PDF generation failed:', pdfErr.message);
       }

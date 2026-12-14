@@ -639,8 +639,7 @@ router.post('/:orderId/print-pack', async (req, res) => {
     const so = jstore.readOne('SalesOrder', companyId, req.params.orderId);
     if (!so) return res.status(404).json({ error: 'Sales order not found' });
     const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
-    const puppeteer = require('puppeteer');
-    browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    browser = await require('./chrome').lease();
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
     const soPdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });

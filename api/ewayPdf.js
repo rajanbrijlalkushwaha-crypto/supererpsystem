@@ -58,8 +58,7 @@ const returnStore = store('Returns', 'Return note');
 /* the portal's print page (html sent by the helper: its own styles and pictures included) → an A4 PDF.
    A page wider than A4 is scaled down to fit the width. */
 async function htmlToPdf(html) {
-  const puppeteer = require('puppeteer');
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  const browser = await require('./chrome').lease();
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1000, height: 1400 });
