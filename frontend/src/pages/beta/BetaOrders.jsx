@@ -11,6 +11,7 @@ import { brandLine } from '../../utils/printBranding';
 import { dash, fmtDate, orderValue, soItems, fmtQty } from './BetaClients';
 import BetaCreateSO from './BetaCreateSO';
 import OrderPopup, { printInPlace } from './BetaOrderView';
+import { DpTag } from './dpExtension';
 import { Svg } from '../../components/ui/Icon';
 import { previewHtml } from './printKit';
 
@@ -560,7 +561,7 @@ export default function BetaOrders() {
                         <td rowSpan={n} className="wr">{dash(name)}</td>
                         <td rowSpan={n} className="wr">{dash(o.customerPO)}</td>
                         <td rowSpan={n}>{sdate(o.poDate)}</td>
-                        <td rowSpan={n}>{sdate(due)}</td>
+                        <td rowSpan={n}>{sdate(due)}{o.dpExtensions?.length > 0 && <br />}<DpTag o={o} /></td>
                       </>}
                       {it ? <>
                         <td className="pl wr">{dash(it.name)}</td>

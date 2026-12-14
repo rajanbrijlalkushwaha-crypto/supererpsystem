@@ -89,8 +89,13 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const items = b.items || [];
   const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const billAddr = tidy([b.billToAddress, b.billToCity, [b.billToState, b.billToPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
-  const shipName = b.ewayToName || b.shipToName || b.partyName;
-  const shipAddr = tidy(b.ewayShipTo || [b.shipToAddress, b.shipToCity, [b.shipToState, b.shipToPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
+  // a bill whose bill-to / ship-to was set on the bill form (addrSet) prints those; older bills: the e-way "To" first
+  const own = !!b.addrSet;
+  const shipJoined = [b.shipToAddress, b.shipToCity, [b.shipToState, b.shipToPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', ');
+  const shipName = own ? (b.shipToName || b.partyName) : (b.ewayToName || b.shipToName || b.partyName);
+  const shipAddr = tidy(own ? shipJoined : (b.ewayShipTo || shipJoined));
+  const shipGstin = own ? (b.shipToGstin || '') : (b.ewayToGstin || b.shipToGstin || '');
+  const shipState = own ? (b.shipToState || '') : (b.ewayToState || b.shipToState || '');
   const qtyTot = items.filter(li => li.unit !== 'LOT' || li.itemIdx != null).reduce((s, li) => s + n(li.qty), 0);
   const roundOff = Math.round(n(b.grandTotal)) - n(b.grandTotal);
   const payable = n(b.grandTotal) + roundOff;
@@ -207,8 +212,8 @@ tr.tot td { font-weight:bold; background:#F2F2F2; }
       <div class="pn">${esc(shipName || '')}</div>
       ${shipAddr ? `<div>${esc(shipAddr)}</div>` : ''}
       ${b.siteName && !String(shipAddr || '').includes(b.siteName) ? `<div>Site: <b>${esc(b.siteName)}</b></div>` : ''}
-      ${b.siteId && (b.shipToContact || b.shipToMobile) ? `<div>Contact: ${esc([b.shipToContact, b.shipToMobile].filter(Boolean).join(', '))}</div>` : ''}
-      ${(b.ewayToGstin || b.ewayToState) ? `<div>${[b.ewayToGstin && `GSTIN: <b>${esc(b.ewayToGstin)}</b>`, b.ewayToState && `State: ${esc(b.ewayToState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}</td>
+      ${(own || b.siteId) && (b.shipToContact || b.shipToMobile) ? `<div>Contact: ${esc([b.shipToContact, b.shipToMobile].filter(Boolean).join(', '))}</div>` : ''}
+      ${(shipGstin || shipState) ? `<div>${[shipGstin && `GSTIN: <b>${esc(shipGstin)}</b>`, shipState && `State: ${esc(shipState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}</td>
   </tr>
   ${b.dispatchFrom ? `<tr><td colspan="2"><span class="lbl">Dispatch From:</span> ${esc(tidy(b.dispatchFrom))}</td></tr>` : ''}
   </tbody>

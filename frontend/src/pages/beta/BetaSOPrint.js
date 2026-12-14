@@ -160,7 +160,7 @@ tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !importan
 <table>
   <colgroup><col style="width:50%"><col style="width:50%"></colgroup>
   <tbody><tr>
-    <td>${party(`Buyer (Bill To)${o.customerCode ? ` &nbsp;·&nbsp; Client ID ${esc(o.customerCode)}` : ''}`, o.customerName || o.party, o.address,
+    <td>${party(`Buyer (Bill To)${o.billPartyId ? ` &nbsp;·&nbsp; Client ID ${esc(o.billPartyId)}` : o.customerCode ? ` &nbsp;·&nbsp; Client ID ${esc(o.customerCode)}` : ''}`, o.billToName || o.customerName || o.party, o.address,
       [o.customerCity, o.customerPincode].filter(Boolean).join(' - '), o.customerGstin, o.customerState, billContact)}</td>
     <td>${party('Consignee (Ship To)', o.shipToName || o.customerName, o.shipToAddress || o.address,
       [o.shipToCity || o.customerCity, o.shipToPincode || o.customerPincode].filter(Boolean).join(' - '), o.shipToGstin || o.customerGstin, o.shipToState || o.customerState, shipContact)}</td>

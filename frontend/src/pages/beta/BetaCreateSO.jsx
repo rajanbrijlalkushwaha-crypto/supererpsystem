@@ -48,6 +48,7 @@ const EMPTY = {
   clientId: '', customerName: '', contactPerson: '', mobile: '', email: '',
   billName: '', billAddress: '', billCity: '', billState: '', billPincode: '', billGstin: '', billContact: '', billMobile: '',
   shipName: '', shipAddress: '', shipCity: '', shipState: '', shipPincode: '', shipGstin: '', shipContact: '', shipMobile: '',
+  billPartyId: '', shipPartyId: '',
   ct: {}, tnc: '',   // terms of delivery (commercialTerms) and other terms & conditions
 };
 
@@ -210,6 +211,8 @@ const CSS = `
 .so-ch .so-add { background:#fff; border-color:#fff; color:${TEAL}; height:26px; }
 .so-ch .so-add:hover { background:#E1EFF0; color:${TEAL}; }
 .so-ch .so-same { color:#fff; }
+.so-ch .so-pty { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 9px; margin-right:10px; border:1px solid rgba(255,255,255,.55); border-radius:3px; background:rgba(255,255,255,.12); color:#fff; font-size:11.5px; font-weight:600; cursor:pointer; }
+.so-ch .so-pty:hover { background:rgba(255,255,255,.25); } .so-ch .so-pty:disabled { opacity:.5; cursor:default; }
 .so-ch .so-same input { accent-color:#fff; }
 .so-tot { border-color:#B9CED1; box-shadow:none; }
 
@@ -364,10 +367,11 @@ const fromOrder = o => {
     customerPO: o.customerPO || '', poDate: o.poDate || '', paymentTerms: o.paymentTerms || '',
     ct: o.commercialTerms && typeof o.commercialTerms === 'object' ? { ...o.commercialTerms } : {}, tnc: o.termsConditions || '',
     clientId: String(o.customerCode || ''), customerName: o.customerName || o.party || '', contactPerson: o.contactPerson || '', mobile: o.mobile || '', email: o.email || '',
-    billName: o.customerName || o.party || '', billAddress: o.address || '', billCity: o.customerCity || '', billState: o.customerState || '',
+    billName: o.billToName || o.customerName || o.party || '', billAddress: o.address || '', billCity: o.customerCity || '', billState: o.customerState || '',
     billPincode: String(o.customerPincode || ''), billGstin: o.customerGstin || '', billContact: o.billToContact || '', billMobile: o.billToMobile || '',
     shipName: o.shipToName || '', shipAddress: o.shipToAddress || o.deliveryAddr || '', shipCity: o.shipToCity || '', shipState: o.shipToState || '',
     shipPincode: String(o.shipToPincode || ''), shipGstin: o.shipToGstin || '', shipContact: o.shipToContact || '', shipMobile: o.shipToMobile || '',
+    billPartyId: String(o.billPartyId || ''), shipPartyId: String(o.shipPartyId || ''),
   };
   const same = ['Name', 'Address', 'City', 'State', 'Pincode', 'Gstin'].every(k => String(v['ship' + k] || '') === String(v['bill' + k] || ''));
   const addons = (Array.isArray(o.addons) ? o.addons : []).filter(Boolean).map(a => ({ ...newAddon(), ...a, _id: uid(), qty: a.qty === 0 || a.qty ? String(a.qty) : '1', includedInPrice: a.includedInPrice !== false,
@@ -470,7 +474,7 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
   const [copyWhat, setCopyWhat] = useState({ client: true, items: true, charges: true, specs: true, terms: true });
   const CLIENT_KEYS = ['clientId', 'customerName', 'contactPerson', 'mobile', 'email',
     'billName', 'billAddress', 'billCity', 'billState', 'billPincode', 'billGstin', 'billContact', 'billMobile',
-    'shipName', 'shipAddress', 'shipCity', 'shipState', 'shipPincode', 'shipGstin', 'shipContact', 'shipMobile'];
+    'shipName', 'shipAddress', 'shipCity', 'shipState', 'shipPincode', 'shipGstin', 'shipContact', 'shipMobile', 'billPartyId', 'shipPartyId'];
   const applyCopy = () => {
     const src = copyFrom, f = fromOrder(src), w = copyWhat, done = [];
     let note = '';
@@ -520,10 +524,20 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
       contactPerson: cp.name || c.contactPerson || '', mobile: cp.mobileNumber || c.mobile || '', email: cp.email || c.email || '',
       billName: c.mailingName || name, billAddress: c.address || c.billingAddr || '', billCity: c.city || '', billState: c.state || '',
       billPincode: String(c.pincode || ''), billGstin: c.gstin || c.gst || '',
-      billContact: cp.name || c.contactPerson || '', billMobile: cp.mobileNumber || c.mobile || '',
+      billContact: cp.name || c.contactPerson || '', billMobile: cp.mobileNumber || c.mobile || '', billPartyId: '', shipPartyId: '',
     }));
     setPicker(null);
     setErrs(o => ({ ...o, customerName: undefined })); setMsg(null);
+  };
+  /* Bill To / Ship To: another party from the client master — fills only that side (the order's client stays) */
+  const chooseParty = (side, c) => {
+    const cp = (c.contactPersons || []).find(p => p && (p.name || p.mobileNumber)) || {};
+    const f = { Name: c.mailingName || c.companyName || c.clientName || '', Address: c.address || c.billingAddr || '', City: c.city || '', State: c.state || '',
+      Pincode: String(c.pincode || ''), Gstin: c.gstin || c.gst || '', Contact: cp.name || c.contactPerson || '', Mobile: cp.mobileNumber || c.mobile || '' };
+    if (side === 'ship') setSameShip(false);
+    setV(o => ({ ...o, ...Object.fromEntries(Object.entries(f).map(([k, x]) => [side + k, x])), [side + 'PartyId']: String(c.clientId) === String(o.clientId) ? '' : String(c.clientId || '') }));
+    setErrs(o => ({ ...o, [side + 'Gstin']: undefined }));
+    setPicker(null);
   };
   /* product chosen in the item search pop-up → fills that line */
   const chooseItem = (i, m) => {
@@ -632,6 +646,7 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
       put('commercialTerms', JSON.stringify(cleanTerms(v.ct)));
       put('termsConditions', String(v.tnc || '').trim());
       put('customerName', v.customerName); put('customerCode', v.clientId); put('customerGstin', v.billGstin);
+      put('billToName', v.billName); put('billPartyId', v.billPartyId); put('shipPartyId', sameShip ? v.billPartyId : v.shipPartyId);
       put('contactPerson', v.contactPerson); put('mobile', v.mobile); put('email', v.email);
       put('address', v.billAddress); put('customerCity', v.billCity); put('customerState', v.billState); put('customerPincode', v.billPincode);
       put('shipToName', ship.shipName); put('shipToAddress', ship.shipAddress); put('shipToCity', ship.shipCity);
@@ -758,8 +773,10 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
         {/* 2 — bill to | ship to */}
         <div className="so-2">
           <div className="so-card">
-            {head('biz', 'Bill To')}
+            {head('biz', 'Bill To', null, <><span className="grow" />
+              <button type="button" className="so-pty" disabled={busy} onClick={() => setPicker({ kind: 'party', side: 'bill' })} title="Bill to another party from the client list"><Svg name="search" size={12} />Select party</button></>)}
             <table className="so-kv"><tbody>
+              {v.billPartyId && <tr><th>Party</th><td colSpan={3} style={{ fontSize: 12, color: '#B54708' }}>Billed to another party (client ID {v.billPartyId}) — not the order's client <button type="button" className="so-lnk" style={{ marginLeft: 8, border: 0, background: 'none', color: '#03444f', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }} disabled={busy} onClick={() => { const c = clients.find(x => String(x.clientId) === String(v.clientId)); if (c) chooseParty('bill', c); }}>Use the order's client</button></td></tr>}
               <tr><th>Name</th><td colSpan={3}>{inp('billName')}</td></tr>
               <tr><th>Address</th><td colSpan={3}><textarea id="so-billAddress" value={v.billAddress} onChange={set('billAddress')} disabled={busy} rows={2} /></td></tr>
               <tr><th>City</th><td>{inp('billCity')}</td><th>Pincode</th><td>{inp('billPincode', { inputMode: 'numeric' })}</td></tr>
@@ -769,6 +786,7 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
           </div>
           <div className="so-card">
             {head('globe', 'Ship To', null, <><span className="grow" />
+              <button type="button" className="so-pty" disabled={busy} onClick={() => setPicker({ kind: 'party', side: 'ship' })} title="Ship to another party from the client list"><Svg name="search" size={12} />Select party</button>
               <label className="so-same"><input type="checkbox" checked={sameShip} disabled={busy}
                 onChange={e => { const on = e.target.checked; if (!on) setV(o => ({ ...o, shipName: o.billName, shipAddress: o.billAddress, shipCity: o.billCity, shipState: o.billState, shipPincode: o.billPincode, shipGstin: o.billGstin, shipContact: o.billContact, shipMobile: o.billMobile })); setSameShip(on); }} />
                 Same as Bill To</label></>)}
@@ -1038,6 +1056,12 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
           cols={[['ID', c => c.clientId, 80], ['Client Name', c => c.companyName || c.clientName], ['GSTIN', c => c.gstin, 150], ['City', c => c.city, 120], ['State', c => c.state, 120],
             ['Status', c => (c.status === 'suspended' ? <span className="so-susp">Suspended</span> : ''), 100]]}
           onPick={chooseClient} onClose={() => setPicker(null)} />
+      )}
+      {picker?.kind === 'party' && (
+        <Picker title={picker.side === 'ship' ? 'Ship To — select party' : 'Bill To — select party'} placeholder="Search by name, client ID, GSTIN, city…" rows={clients}
+          keyOf={c => c.clientId} textOf={c => `${c.clientId} ${c.companyName || c.clientName || ''} ${c.mailingName || ''} ${c.gstin || ''} ${c.city || ''} ${c.state || ''}`}
+          cols={[['ID', c => c.clientId, 80], ['Party Name', c => c.companyName || c.clientName], ['GSTIN', c => c.gstin, 150], ['City', c => c.city, 120], ['State', c => c.state, 120]]}
+          onPick={c => chooseParty(picker.side, c)} onClose={() => setPicker(null)} />
       )}
       {picker?.kind === 'copy' && (
         <Picker title="Copy from Order" placeholder="Search by order no., client, client PO or product…"

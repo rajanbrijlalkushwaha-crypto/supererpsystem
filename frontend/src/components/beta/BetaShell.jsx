@@ -51,6 +51,7 @@ import BetaFixedAssets from '../../pages/beta/BetaFixedAssets';
 import BetaJournal from '../../pages/beta/BetaJournal';
 import BetaNotes from '../../pages/beta/BetaNotes';
 import BetaExpense from '../../pages/beta/BetaExpense';
+import BetaAccLedger from '../../pages/beta/BetaAccLedger';
 import BetaHREmployees from '../../pages/beta/BetaHREmployees';
 import BetaHRAssets from '../../pages/beta/BetaHRAssets';
 import BetaHRAttendance from '../../pages/beta/BetaHRAttendance';
@@ -83,7 +84,7 @@ const SHORTCUTS = {
   '/beta/mfg/job-sheet': 'JS', '/beta/mfg/bom': 'BOM', '/beta/mfg/raw-material': 'RM', '/beta/mfg/issue': 'MI', '/beta/mfg/mrp': 'MRP', '/beta/mfg/qc': 'QC', '/beta/mfg/cost': 'PCOST',
   '/beta/items': 'ITEM', '/beta/stock': 'STK', '/beta/raw-stock': 'RMSTK',
   '/beta/account/payment': 'PAY', '/beta/account/receipt': 'REC', '/beta/account/journal': 'JV', '/beta/account/debit-note': 'DN', '/beta/account/credit-note': 'CN',
-  '/beta/account/expense': 'EXP', '/beta/account/expense?tab=create': 'EXPC',
+  '/beta/account/expense': 'EXP', '/beta/account/ledger': 'ALG', '/beta/account/expense?tab=create': 'EXPC',
   '/beta/books/ledger': 'LED', '/beta/books/chart': 'COA', '/beta/books/trial': 'TB', '/beta/books/pl': 'PL', '/beta/books/bs': 'BS', '/beta/books/cash': 'CB',
   '/beta/books/gst': 'GST', '/beta/books/gst-portal': 'GSTP', '/beta/books/tds': 'TDS', '/beta/books/ageing': 'AGE', '/beta/books/assets': 'FA',
   '/beta/hr/employees': 'EMP', '/beta/hr/assets': 'HRA', '/beta/hr/attendance': 'ATT', '/beta/hr/payroll': 'PR', '/beta/hr/policy': 'HRP',
@@ -126,11 +127,12 @@ const SIDE_NAV = [
       { label: 'Material — where lying', path: '/beta/stock', perm: 'stock' },
       { label: 'Raw Material Stock', path: '/beta/raw-stock', perm: 'stock' },
     ] },
-  { key: 'acc', label: 'Account', icon: 'ledger', perms: ['accPayment', 'accReceipt', 'accJournal', 'accDebitNote', 'accCreditNote', 'accExpense'],
+  { key: 'acc', label: 'Account', icon: 'ledger', perms: ['accPayment', 'accReceipt', 'accJournal', 'accDebitNote', 'accCreditNote', 'accExpense', 'accLedger'],
     sub: [
       { label: 'Payment', path: '/beta/account/payment', perm: 'accPayment' }, { label: 'Receipt', path: '/beta/account/receipt', perm: 'accReceipt' },
       { label: 'Journal', path: '/beta/account/journal', perm: 'accJournal' }, { label: 'Debit Note', path: '/beta/account/debit-note', perm: 'accDebitNote' },
       { label: 'Credit Note', path: '/beta/account/credit-note', perm: 'accCreditNote' }, { label: 'Expense', path: '/beta/account/expense', perm: 'accExpense' },
+      { label: 'Ledger', path: '/beta/account/ledger', perm: 'accLedger' },
     ] },
   { key: 'books', label: 'Books & Reports', icon: 'chart', perms: ['accLedger', 'accReports', 'accBank', 'accDues', 'gst', 'accAsset'],
     sub: [
@@ -575,6 +577,7 @@ export default function BetaShell() {
           {pathname.startsWith('/beta/account/debit-note') && <BetaNotes kind="debit" key={`dn-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/account/credit-note') && <BetaNotes kind="credit" key={`cn-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/account/expense') && <BetaExpense key={`ae-${selectedCompany?.companyId || 'none'}`} />}
+          {pathname.startsWith('/beta/account/ledger') && <BetaAccLedger key={`al-${selectedCompany?.companyId || 'none'}`} />}
           {['ledger', 'chart', 'trial', 'pl', 'bs', 'cash', 'tds', 'ageing'].map(v => pathname.startsWith(`/beta/books/${v}`) && <BetaBooks key={`bk-${v}-${selectedCompany?.companyId || 'none'}`} view={v} />)}
           {pathname.startsWith('/beta/books/gst-portal') && <BetaGstPortal key={`gsp-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/books/gst') && !pathname.startsWith('/beta/books/gst-portal') && <BetaGstReturns key={`gst-${selectedCompany?.companyId || 'none'}`} />}

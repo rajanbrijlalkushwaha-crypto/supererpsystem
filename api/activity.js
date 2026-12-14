@@ -57,9 +57,9 @@ const LABELS = { grandTotal: 'Grand total', subTotal: 'Sub total', totalGST: 'GS
   orderNo: 'Order no.', poNo: 'PO no.', billNo: 'Bill no.', dcNo: 'DC no.', orderDate: 'Order date', poDate: 'PO date', billDate: 'Bill date', dcDate: 'DC date',
   deliveryDate: 'Delivery date', dueDate: 'Due date', customerPO: 'Client PO no.', paymentTerms: 'Payment terms', referenceNo: 'UTR / Ref. no.', paymentMode: 'Mode',
   transactionDate: 'Transaction date', amount: 'Amount', qty: 'Qty', rate: 'Rate', gst: 'GST %', gstPercent: 'GST %', description: 'Description', itemName: 'Item',
-  discount: 'Discount', unit: 'Unit', hsnCode: 'HSN', bankId: 'Account', notes: 'Narration', shipToAddress: 'Ship-to address', deliveryAddr: 'Deliver to' };
-const ARR = { items: 'Item', addons: 'Add-on', charges: 'Charge', deliverySites: 'Site', poAllocations: 'PO split', lines: 'Line', entries: 'Entry' };
-const LINE_F = ['description', 'itemName', 'material', 'qty', 'rate', 'gst', 'gstPercent', 'discount', 'unit', 'amount', 'hsnCode', 'dueDate', 'debit', 'credit', 'ledger', 'name', 'address', 'contact', 'mobile'];
+  discount: 'Discount', unit: 'Unit', hsnCode: 'HSN', bankId: 'Account', notes: 'Narration', shipToAddress: 'Ship-to address', originalDueDate: 'Original due date', dpExtensions: 'DP extensions', deliveryAddr: 'Deliver to' };
+const ARR = { items: 'Item', addons: 'Add-on', charges: 'Charge', deliverySites: 'Site', poAllocations: 'PO split', lines: 'Line', entries: 'Entry', miscItems: 'Misc item' };
+const LINE_F = ['description', 'itemName', 'material', 'qty', 'rate', 'gst', 'gstPercent', 'discount', 'unit', 'amount', 'hsnCode', 'dueDate', 'debit', 'credit', 'ledger', 'name', 'address', 'contact', 'mobile', 'reason'];
 const label = k => LABELS[k] || String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 const show = v => { if (v == null) return ''; const s = typeof v === 'object' ? JSON.stringify(v) : String(v); return s.length > 90 ? s.slice(0, 87) + '…' : s; };
 const same = (a, b) => {
@@ -159,9 +159,11 @@ function logger(req, res, next) {
     let rest = url.slice(mod.url.length).replace(/^\//, '');
     const apv = /^([\w-]+)\/approve$/.exec(rest);   // e.g. /deposits/:id/approve
     if (apv) { rest = apv[1]; req._actApprove = true; }
+    const dpx = /^([\w-]+)\/dp-extension$/.exec(rest);   // /sales-orders/:id/dp-extension
+    if (dpx) { rest = dpx[1]; req._actName = 'Delivery date extended'; }
     if (rest.includes('/')) return next();          // uploads, e-way PDFs, print packs … are not entries
     if (rest && !/^[\w-]+$/.test(rest)) return next();
-    if (req.method === 'POST' && rest) return next();  // POST to /:id/… actions
+    if (req.method === 'POST' && rest && !req._actName) return next();  // POST to /:id/… actions
     if (req.method !== 'POST' && !rest) return next();
     id = rest;
   }
@@ -192,7 +194,7 @@ function logger(req, res, next) {
       const known = prev ? { [mod.no[0]]: prev.no, [mod.party[0]]: prev.party, ...(mod.amt.length ? { [mod.amt[0]]: prev.amount } : {}) } : {};
       const rec = { ...known, ...(before || {}), ...body, ...ans, ...(ans.record || ans.data || {}), ...(after || {}) };
       const changes = req.method === 'DELETE' ? [] : diffOf(before, after);
-      const line = lineFor(mod, { action: req._actApprove ? 'Approved' : actionOf(req.method, body, before), rec, by, recId: newId, changes });
+      const line = lineFor(mod, { action: req._actName || (req._actApprove ? 'Approved' : actionOf(req.method, body, before)), rec, by, recId: newId, changes });
       // edited while waiting for approval and sent again: the module itself does not tell the approvers — tell them, with what changed
       if (req.method !== 'POST' && before && after && String(before.status) === 'pending' && String(after.status) === 'pending' && changes.length) {
         line.action = 'Changed & sent again for approval';

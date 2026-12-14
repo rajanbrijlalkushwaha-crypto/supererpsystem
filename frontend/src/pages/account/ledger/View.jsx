@@ -11,7 +11,7 @@ const P  = '#133d80';
 const BD = '#E5EAF2';
 const fmt  = n => (parseFloat(n)||0).toFixed(2);
 const fmt2 = n => (parseFloat(n)||0).toFixed(2);
-const fmtD = ds => {
+export const fmtD = ds => {
   if (!ds) return '—';
   const d = new Date(ds);
   return isNaN(d) ? ds : `${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`;
@@ -22,7 +22,7 @@ const now = () => {
 };
 
 /* ─── Business-friendly balance status label ─── */
-const balanceStatus = (partyType, balance, bankType) => {
+export const balanceStatus = (partyType, balance, bankType) => {
   const bal = parseFloat(balance) || 0;
   if (bankType) return { label: 'Bank Account', bg: '#f0fdf4', color: '#15803d', border: '#86efac' };
   if (bal === 0) return { label: 'No Dues',      bg: '#f1f5f9', color: '#64748b', border: '#cbd5e1' };
@@ -46,7 +46,7 @@ const balanceStatus = (partyType, balance, bankType) => {
 };
 
 /* ─── classify ─── */
-const classify = (name, partyType) => {
+export const classify = (name, partyType) => {
   if (partyType === 'client') return 'Clients';
   if (partyType === 'vendor') return 'Vendors';
   if (partyType === 'bank')   return 'Bank & Cash';
@@ -59,7 +59,7 @@ const classify = (name, partyType) => {
   return 'Other';
 };
 
-const GC = {
+export const GC = {
   'Bank & Cash':         { bg:'#eff6ff', color:'#1e40af', dot:'#3b82f6' },
   'Trading':             { bg:'#f0fdf4', color:'#15803d', dot:'#22c55e' },
   'GST':                 { bg:'#fef9c3', color:'#92400e', dot:'#f59e0b' },
@@ -70,7 +70,7 @@ const GC = {
   'Vendors':             { bg:'#f0fdf4', color:'#14532d', dot:'#059669' },
   'Other':               { bg:'#f8fafc', color:'#475569', dot:'#94a3b8' },
 };
-const ALL_GROUPS = ['All','Bank & Cash','Trading','GST','Clients','Vendors','Expenses','Income & Equity','Assets & Liabilities','Other'];
+export const ALL_GROUPS = ['All','Bank & Cash','Trading','GST','Clients','Vendors','Expenses','Income & Equity','Assets & Liabilities','Other'];
 
 /* ════════════════════════════════════════════════════════
    PRINT HELPERS
@@ -96,7 +96,7 @@ const companyHeader = (company, printTime) => {
   </div>`;
 };
 
-const srcLabel = s =>
+export const srcLabel = s =>
   s==='sales-bill'       ? 'Sales Bill'       :
   s==='purchase-bill'    ? 'Purchase Bill'    :
   s==='receipt'          ? 'Receipt'          :
@@ -109,7 +109,7 @@ const srcLabel = s =>
 /* Narration / description line for a printed statement row */
 /* kept short: bills show the party's own bill no. (+ PO), payments/receipts show
    mode, Reference / Cheque No. and the Notes / Remarks typed on the payment */
-const printNarration = (e) => {
+export const printNarration = (e) => {
   if (e.source === 'purchase-bill') {
     return [`Vendor Bill No. ${e.vendorBillNo || 'Not updated'}`, e.poNo && `PO No. ${e.poNo}`]
       .filter(Boolean).join(' | ');
@@ -126,7 +126,7 @@ const printNarration = (e) => {
 /* Print individual ledger statements (one per page) — same format as the Sales Order print:
    one outer box whose sections share their borders, section headers, "Label : Value" rows,
    then the statement (column lines only), totals row, "End of Statement" and printed-by line. */
-const printSelectedLedgers = (selected, company, user, win) => {
+export const ledgerStatementsHtml = (selected, company, user, { button = true } = {}) => {
   const pt  = now();
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
   const NU  = '<span style="color:#888;font-style:italic">Not updated</span>';
@@ -263,19 +263,21 @@ const printSelectedLedgers = (selected, company, user, win) => {
     .btn{background:#133d80;color:#fff;border:none;padding:8px 20px;border-radius:5px;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:14px}
     @media print{.btn{display:none}body{padding:0}@page{margin:8mm;size:A4 portrait}tr{page-break-inside:avoid;break-inside:avoid}}
   `;
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Ledger Statements</title><style>${css}</style></head><body>
-  <button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
+  const title = selected.length === 1 ? `Ledger ${esc(selected[0].ledger)}` : 'Ledger Statements';
+  return withPrintFont(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${title}</title><style>${css}</style></head><body>
+  ${button ? '<button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>' : ''}
   ${pages.join('')}
-  </body></html>`;
-
+  </body></html>`);
+};
+const printSelectedLedgers = (selected, company, user, win) => {
   const w = win || window.open('','_blank','width=900,height=900');
   w.document.open();
-  w.document.write(withPrintFont(html));
+  w.document.write(ledgerStatementsHtml(selected, company, user));
   w.document.close();
 };
 
 /* Print summary of all (or filtered) ledgers */
-const printSummary = (ledgerList, company, user) => {
+export const ledgerSummaryHtml = (ledgerList, company, user, { button = true } = {}) => {
   const pt = now();
   const totalDr = ledgerList.reduce((s,l)=>s+l.totalDebit,0);
   const totalCr = ledgerList.reduce((s,l)=>s+l.totalCredit,0);
@@ -320,7 +322,7 @@ const printSummary = (ledgerList, company, user) => {
     .btn{background:#133d80;color:#fff;border:none;padding:8px 20px;border-radius:5px;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:18px}
     @media print{.btn{display:none}@page{margin:12mm;size:A4 portrait}}
   </style></head><body>
-  <button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
+  ${button ? '<button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>' : ''}
   <div class="page">
   ${companyHeader(company, pt)}
   <div style="background:#f0f4ff;border:1px solid #c7d2fe;border-radius:6px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center">
@@ -356,11 +358,63 @@ const printSummary = (ledgerList, company, user) => {
   </div>
   </div>
   </body></html>`;
-
+  return withPrintFont(html);
+};
+const printSummary = (ledgerList, company, user) => {
   const w = window.open('','_blank','width=860,height=900');
-  w.document.write(withPrintFont(html));
+  w.document.write(ledgerSummaryHtml(ledgerList, company, user));
   w.document.close();
 };
+
+/* Ledgers the server sent without party details get them from the vendor / client masters
+   (matched by name, ignoring case, "M/s" and punctuation); bill / payment rows get their
+   file no., PO no., mode, cheque no. and notes — used before printing statements. */
+export async function withPrintDetails(list, cid) {
+  if (list.some(l => !l.party)) {
+    const key = n => String(n || '').toLowerCase().replace(/^m\/s\.?\s*/, '').replace(/[^a-z0-9]/g, '');
+    const info = o => {
+      const cp = (o.contactPersons || []).find(p => p && (p.name || p.mobileNumber)) || {};
+      return { address: o.address || o.billingAddr || '', city: o.city || '', state: o.state || '', pincode: o.pincode || '',
+        gstin: o.gstin || o.gst || '', contactPerson: cp.name || o.contactPerson || '', mobile: cp.mobileNumber || o.mobile || '', email: cp.email || o.email || '' };
+    };
+    try {
+      const [v, c] = await Promise.all([
+        axios.get(`/api/vendors?companyId=${cid}`).then(r => r.data || []).catch(() => []),
+        axios.get(`/api/clients?companyId=${cid}`).then(r => r.data || []).catch(() => []),
+      ]);
+      const byKey = {};
+      v.forEach(o => { const k = key(o.vendorName || o.companyName); if (k && !byKey[k]) byKey[k] = info(o); });
+      c.forEach(o => { const k = key(o.clientName || o.companyName); if (k && !byKey[k]) byKey[k] = info(o); });
+      list = list.map(l => (l.party ? l : { ...l, party: byKey[key(l.ledger)] }));
+    } catch { /* print without the extra details */ }
+  }
+  if (list.some(l => (l.entries || []).some(e => ['purchase-bill','payment','receipt','sales-bill'].includes(e.source) && e.fileNo === undefined))) {
+    try {
+      const get = u => axios.get(u).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []);
+      const [pbs, sbs, pos, sos, pays] = await Promise.all([
+        get(`/api/bills?type=purchase&companyId=${cid}`), get(`/api/bills?type=sales&companyId=${cid}`),
+        get(`/api/purchase-orders?companyId=${cid}`), get(`/api/sales-orders?companyId=${cid}`),
+        get(`/api/accounts/payments?companyId=${cid}`),
+      ]);
+      const by = (arr, k) => { const m = {}; arr.forEach(o => { if (o && o[k] != null) m[String(o[k])] = o; }); return m; };
+      const pbById = by(pbs, 'billId'), sbById = by(sbs, 'billId'), poById = by(pos, 'orderId'), soById = by(sos, 'orderId'), payById = by(pays, 'paymentId');
+      const fileOf = id => { id = String(id || ''); if (soById[id]) return soById[id].orderNo || ''; const po = poById[id]; return po ? (soById[String(po.linkedSalesOrderId || '')]?.orderNo || '') : ''; };
+      const fill = e => {
+        if (e.fileNo !== undefined) return e;
+        if (e.source === 'purchase-bill') { const b = pbById[String(e.journalId)] || {}; return { ...e, fileNo: fileOf(b.orderId), poNo: b.orderNo || poById[String(b.orderId || '')]?.poNo || '', vendorBillNo: b.vendorBillNo || '' }; }
+        if (e.source === 'sales-bill')    { const b = sbById[String(e.journalId)] || {}; return { ...e, fileNo: b.orderNo || fileOf(b.orderId) }; }
+        if (e.source === 'payment' || e.source === 'receipt') {
+          const p = payById[String(e.journalId || '').replace(/^PMT-/, '')] || {};
+          return { ...e, fileNo: fileOf(p.orderId), poNo: poById[String(p.orderId || '')]?.poNo || '',
+            mode: p.paymentMode || '', chqNo: p.reference || p.referenceNo || '', notes: p.notes || '' };
+        }
+        return e;
+      };
+      list = list.map(l => ({ ...l, entries: (l.entries || []).map(fill) }));
+    } catch { /* print with what we have */ }
+  }
+  return list;
+}
 
 /* ════════════════════════════════════════════════════════
    COMPONENT
@@ -433,50 +487,7 @@ export default function LedgerView() {
   const printSelected = async () => {
     const win = window.open('', '_blank', 'width=900,height=900');
     if (win) win.document.write('<p style="font-family:Arial;padding:20px">Preparing statement…</p>');
-    let list = selectedLedgers;
-    if (list.some(l => !l.party)) {
-      const key = n => String(n || '').toLowerCase().replace(/^m\/s\.?\s*/, '').replace(/[^a-z0-9]/g, '');
-      const info = o => {
-        const cp = (o.contactPersons || []).find(p => p && (p.name || p.mobileNumber)) || {};
-        return { address: o.address || o.billingAddr || '', city: o.city || '', state: o.state || '', pincode: o.pincode || '',
-          gstin: o.gstin || o.gst || '', contactPerson: cp.name || o.contactPerson || '', mobile: cp.mobileNumber || o.mobile || '', email: cp.email || o.email || '' };
-      };
-      try {
-        const [v, c] = await Promise.all([
-          axios.get(`/api/vendors?companyId=${cid}`).then(r => r.data || []).catch(() => []),
-          axios.get(`/api/clients?companyId=${cid}`).then(r => r.data || []).catch(() => []),
-        ]);
-        const byKey = {};
-        v.forEach(o => { const k = key(o.vendorName || o.companyName); if (k && !byKey[k]) byKey[k] = info(o); });
-        c.forEach(o => { const k = key(o.clientName || o.companyName); if (k && !byKey[k]) byKey[k] = info(o); });
-        list = list.map(l => (l.party ? l : { ...l, party: byKey[key(l.ledger)] }));
-      } catch { /* print without the extra details */ }
-    }
-    if (list.some(l => (l.entries || []).some(e => ['purchase-bill','payment','receipt','sales-bill'].includes(e.source) && e.fileNo === undefined))) {
-      try {
-        const get = u => axios.get(u).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []);
-        const [pbs, sbs, pos, sos, pays] = await Promise.all([
-          get(`/api/bills?type=purchase&companyId=${cid}`), get(`/api/bills?type=sales&companyId=${cid}`),
-          get(`/api/purchase-orders?companyId=${cid}`), get(`/api/sales-orders?companyId=${cid}`),
-          get(`/api/accounts/payments?companyId=${cid}`),
-        ]);
-        const by = (arr, k) => { const m = {}; arr.forEach(o => { if (o && o[k] != null) m[String(o[k])] = o; }); return m; };
-        const pbById = by(pbs, 'billId'), sbById = by(sbs, 'billId'), poById = by(pos, 'orderId'), soById = by(sos, 'orderId'), payById = by(pays, 'paymentId');
-        const fileOf = id => { id = String(id || ''); if (soById[id]) return soById[id].orderNo || ''; const po = poById[id]; return po ? (soById[String(po.linkedSalesOrderId || '')]?.orderNo || '') : ''; };
-        const fill = e => {
-          if (e.fileNo !== undefined) return e;
-          if (e.source === 'purchase-bill') { const b = pbById[String(e.journalId)] || {}; return { ...e, fileNo: fileOf(b.orderId), poNo: b.orderNo || poById[String(b.orderId || '')]?.poNo || '', vendorBillNo: b.vendorBillNo || '' }; }
-          if (e.source === 'sales-bill')    { const b = sbById[String(e.journalId)] || {}; return { ...e, fileNo: b.orderNo || fileOf(b.orderId) }; }
-          if (e.source === 'payment' || e.source === 'receipt') {
-            const p = payById[String(e.journalId || '').replace(/^PMT-/, '')] || {};
-            return { ...e, fileNo: fileOf(p.orderId), poNo: poById[String(p.orderId || '')]?.poNo || '',
-              mode: p.paymentMode || '', chqNo: p.reference || p.referenceNo || '', notes: p.notes || '' };
-          }
-          return e;
-        };
-        list = list.map(l => ({ ...l, entries: (l.entries || []).map(fill) }));
-      } catch { /* print with what we have */ }
-    }
+    const list = await withPrintDetails(selectedLedgers, cid);
     printSelectedLedgers(list, selectedCompany, user, win);
   };
 

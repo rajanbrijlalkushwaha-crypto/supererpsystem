@@ -409,6 +409,17 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [tried, setTried] = useState(false);
+  /* misc items: material sent that is not in the order (extra fitting, replacement, site need…) — always free, record only */
+  const newMisc = () => ({ k: `${Date.now()}-${Math.random()}`, itemName: '', itemCode: '', qty: '', unit: 'NOS', reason: '' });
+  const [misc, setMisc] = useState(() => (editDc?.miscItems || []).map(m => ({ ...newMisc(), ...m, qty: String(m.qty ?? '') })));
+  const setMiscF = (k, f, v) => setMisc(xs => xs.map(x => (x.k === k ? { ...x, [f]: v } : x)));
+  const [master, setMaster] = useState([]);
+  useEffect(() => { if (!companyId) return; axios.get('/api/items', { params: { companyId } }).then(r => setMaster(Array.isArray(r.data) ? r.data : [])).catch(() => setMaster([])); }, [companyId]);
+  const pickMisc = (k, text) => {
+    const m = master.find(y => String(y.itemName || '').toLowerCase() === text.trim().toLowerCase());
+    setMisc(xs => xs.map(x => (x.k === k ? { ...x, itemName: text, itemCode: m ? String(m.itemCode || '') : '', unit: m && m.uom && m.uom !== 'N/A' ? m.uom : x.unit } : x)));
+  };
+  const miscOut = misc.filter(m => m.itemName.trim() && n(m.qty) > 0).map(({ k, ...m }) => ({ ...m, itemName: m.itemName.trim(), reason: m.reason.trim(), qty: n(m.qty), free: true }));
 
   useEffect(() => {
     if (!orderId) { setOrder(null); return; }
@@ -678,7 +689,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
     setQty(q); setPq(pp);
     const a = {}; (dp?.addons || []).forEach(x => { a[x.i] = x.toSend > 0 ? String(x.toSend) : ''; }); setAq(a);
   };
-  const reset = () => { initFor.current = null; defFor.current = null; autoFrom.current = ''; setOrderId(''); setOrder(null); setQty({}); setAq({}); setSrc({}); setPq({}); setHead(blankHead()); setTried(false); };
+  const reset = () => { initFor.current = null; defFor.current = null; autoFrom.current = ''; setOrderId(''); setOrder(null); setQty({}); setAq({}); setSrc({}); setPq({}); setHead(blankHead()); setTried(false); setMisc([]); };
 
   const save = async () => {
     setTried(true); setMsg(null);
@@ -686,7 +697,8 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
     if (!head.dcDate) return setMsg({ k: 'err', t: 'Enter the DC date.' });
     if (head.dcType === 'against-bill' && !bill) return setMsg({ k: 'err', t: 'Choose the bill this material is sent against.' });
     if (Object.keys(errs).length) return setMsg({ k: 'err', t: 'Some quantities are more than what is left to send — see the red boxes.' });
-    if (!sendItems.length && !sendAddons.length) return setMsg({ k: 'err', t: 'Enter the quantity to send for at least one product or add-on item.' });
+    if (misc.some(m => m.itemName.trim() && !(n(m.qty) > 0))) return setMsg({ k: 'err', t: 'Enter the qty of each misc item (or remove the line).' });
+    if (!sendItems.length && !sendAddons.length && !miscOut.length) return setMsg({ k: 'err', t: 'Enter the quantity to send for at least one product, add-on or misc item.' });
     setBusy(true);
     try {
       const o = order;
@@ -706,6 +718,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
         invoiceDate: head.dcType === 'against-bill' && bill ? (bill.billDate || '') : '',
         items: sendItems.flatMap(l => partsOf(l).filter(p => p.q > 0).map(p => ({ itemIdx: l.idx, itemCode: l.code, description: l.name, hsnCode: l.hsn, unit: l.unit, qty: p.q, rate: l.rate, gst: l.gstPct, ...fromV(p.v) }))),
         addons: sendAddons.map(x => { const fi = addonOwner(x.a, o.items); return { addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), forItemIdx: fi >= 0 ? fi : '', ...fromOf(`a${x.i}`) }; }),
+        miscItems: miscOut,
         totalValue: r2(value), totalGst: r2(gstAmt), grandTotal: r2(value + gstAmt), gstSplit: intra ? 'intra' : 'inter',
         cgst: intra ? r2(gstAmt / 2) : 0, sgst: intra ? r2(gstAmt / 2) : 0, igst: intra ? 0 : r2(gstAmt),
       };
@@ -862,6 +875,33 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
         )}
       </div>
 
+      {order && (
+        <div className="sf-card">
+          <datalist id="dc-misc-items">{master.map(m => <option key={m.itemCode || m.itemName} value={m.itemName}>{m.itemCode ? `#${m.itemCode}` : ''}</option>)}</datalist>
+          <div className="sf-ch"><span className="ico"><Svg name="plus" size={13} /></span><b>Misc items — not in the order</b><small>extra material sent (fittings, replacement, site need…) · free of cost · kept on record with this order</small><span className="grow" />
+            <button type="button" className="sf-lnk" onClick={() => setMisc(xs => [...xs, newMisc()])}>+ Misc item</button></div>
+          {!misc.length ? <div className="sf-empty" style={{ padding: '10px 14px' }}>None. Use “+ Misc item” to send something that is not in the order.</div> : (
+            <table className="sf-t">
+              <colgroup><col style={{ width: 34 }} /><col /><col style={{ width: 100 }} /><col style={{ width: 90 }} /><col style={{ width: '30%' }} /><col style={{ width: 34 }} /></colgroup>
+              <thead><tr><th>Sl</th><th>Item</th><th className="r">Qty</th><th>Unit</th><th>Reason / remarks</th><th /></tr></thead>
+              <tbody>{misc.map((m, i) => (
+                <tr key={m.k}>
+                  <td>M{i + 1}</td>
+                  <td><input list="dc-misc-items" value={m.itemName} onChange={e => pickMisc(m.k, e.target.value)} placeholder="Search or type the item" aria-label={`Misc item ${i + 1}`} style={{ width: '100%' }} />
+                    {m.itemName.trim() && <div className="ps" style={{ fontSize: 11, color: '#98A2B3' }}>{m.itemCode ? `Item #${m.itemCode}` : 'Not in Stock Items — kept by name'}</div>}</td>
+                  <td className="r"><input className={`sf-q${tried && m.itemName.trim() && !(n(m.qty) > 0) ? ' bad' : ''}`} inputMode="decimal" value={m.qty} placeholder="0" onChange={e => setMiscF(m.k, 'qty', e.target.value.replace(/[^\d.]/g, ''))} aria-label={`Qty of misc item ${i + 1}`} /></td>
+                  <td><input value={m.unit} onChange={e => setMiscF(m.k, 'unit', e.target.value.toUpperCase())} aria-label={`Unit of misc item ${i + 1}`} style={{ width: '100%' }} /></td>
+                  <td><input value={m.reason} onChange={e => setMiscF(m.k, 'reason', e.target.value)} placeholder="e.g. extra fitting for site, replacement…" aria-label={`Reason for misc item ${i + 1}`} style={{ width: '100%' }} /></td>
+                  <td className="c"><button type="button" className="rc-del" style={{ width: 24, height: 24, border: '1px solid #F5C2C0', borderRadius: 4, background: '#fff', color: '#B42318', cursor: 'pointer' }} onClick={() => setMisc(xs => xs.filter(x => x.k !== m.k))} aria-label={`Remove misc item ${i + 1}`} title="Remove">×</button></td>
+                </tr>))}</tbody>
+            </table>)}
+          {(() => {   // misc sent earlier on this order's other DCs
+            const prev = (dp?.dcs || []).flatMap(d => (d.miscItems || []).map(m => ({ ...m, dcNo: d.dcNo || d.dcId, dcDate: d.dcDate })));
+            return prev.length ? <div style={{ padding: '6px 14px 10px', fontSize: 12, color: '#475467' }}><b>Misc sent earlier on this order:</b> {prev.map(m => `${m.itemName} × ${num(m.qty)} ${m.unit || ''} (DC ${m.dcNo})`).join('; ')}</div> : null;
+          })()}
+        </div>
+      )}
+
       {dp && dp.dcs.length > 0 && (
         <div className="sf-card">
           <div className="sf-ch"><span className="ico"><Svg name="ledger" size={13} /></span><b>DCs already made for this order</b></div>
@@ -932,7 +972,7 @@ function OrderPicker({ rows, onPick, onClose }) {
 }
 
 /* ── DC List ── */
-const DCOLS = [['', '2.4%', 'c'], ['DC Date', '6.2%'], ['DC No.', '9%'], ['Client', '11.6%'], ['Order No.', '8.6%'], ['Client PO', '10%'], ['Products', '20%'], ['Add-ons', '9%'],
+const DCOLS = [['', '2.4%', 'c'], ['DC Date', '6.2%'], ['DC No.', '9%'], ['Client', '11.6%'], ['Order No.', '8.6%'], ['Client PO', '10%'], ['Products', '20%'], ['Add-ons / Misc', '9%'],
   ['Qty', '4.4%', 'r'], ['E-Way Bill', '8%'], ['Vehicle', '7%'], ['Type', '7%', 'c'], ['Bill', '6.8%']];
 
 function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote }) {
@@ -1084,7 +1124,7 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
                   <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}</td><td className="cl">{dash(d.customerName || so.customerName)}</td>
                   <td className="no">{dash(d.orderNo || so.orderNo)}</td><td>{dash(d.clientOrderNo || so.customerPO)}</td>
                   <td>{(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`).join('; ') || <span className="mut">—</span>}</td>
-                  <td>{(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`).join('; ') || <span className="mut">—</span>}</td>
+                  <td>{[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)].join('; ') || <span className="mut">—</span>}</td>
                   <td className="r">{num(qtyOf(d))}</td><td className="nw">{d.ewayBillNo ? (d.ewayStatus === 'cancelled' ? <span title="This e-way bill is cancelled on the portal"><span className="ew-no-x">{d.ewayBillNo}</span><span className="ew-cx">✕ Cancelled</span></span>
                     : d.ewayStatus === 'expired' ? <span title="Not active on the portal — its validity is over (not cancelled)">{d.ewayBillNo}<span className="ew-cx ew-exp">Validity over</span></span> : d.ewayBillNo) : <span className="mut">—</span>}</td><td className="nw">{dash(d.vehicleNo)}</td>
                   <td className="c keep">{d._gap ? <span className="px-tag del" title="Deleted before deleted DCs were kept — details not available">Deleted earlier</span> : gone(d) ? <span className="px-tag del" title={`Deleted${d.deletedBy ? ` by ${d.deletedBy}` : ''}${d.deletedAt ? ` on ${sdate(d.deletedAt)}` : ''}`}>Deleted{d.deletedAt ? ` ${sdate(d.deletedAt)}` : ''}</span>

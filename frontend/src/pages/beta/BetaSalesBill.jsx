@@ -175,6 +175,17 @@ const blankHead = () => ({ billNo: '', billDate: today(), irnNo: '', acknNo: '',
   ewayFromName: '', ewayFromGstin: '', ewayFromState: '', dispatchFrom: '', ewayToName: '', ewayToGstin: '', ewayToState: '', ewayShipTo: '',
   /* delivery site of the order this bill is for (its address becomes the ship-to) */ siteId: '', siteName: '' });
 
+/* bill-to / ship-to of the bill: start from the order, can be changed on this bill */
+const ADDR_KEYS = ['billToName', 'billToAddress', 'billToCity', 'billToState', 'billToPincode', 'partyGstin',
+  'shipToName', 'shipToAddress', 'shipToCity', 'shipToState', 'shipToPincode', 'shipToGstin', 'shipToContact', 'shipToMobile'];
+const shipFromOrder = o => ({ shipToName: o.shipToName || o.customerName || '', shipToAddress: o.shipToAddress || o.deliveryAddr || '', shipToCity: o.shipToCity || '',
+  shipToState: o.shipToState || o.customerState || '', shipToPincode: String(o.shipToPincode || ''), shipToGstin: o.shipToGstin || o.customerGstin || o.partyGstin || '',
+  shipToContact: o.shipToContact || '', shipToMobile: o.shipToMobile || o.mobile || '' });
+const addrFromOrder = o => ({ billToName: o.billToName || o.customerName || o.contactPerson || '', billToAddress: o.address || o.customerAddress || '', billToCity: o.customerCity || '',
+  billToState: o.customerState || '', billToPincode: String(o.customerPincode || ''), partyGstin: o.customerGstin || o.partyGstin || '', ...shipFromOrder(o) });
+const withSite = (a, st) => ({ ...a, shipToAddress: [st.name, st.address].filter(Boolean).join(', '), shipToCity: st.city || '', shipToState: st.state || a.shipToState,
+  shipToPincode: String(st.pincode || ''), shipToGstin: st.gstin || a.shipToGstin, shipToContact: st.contact || '', shipToMobile: st.mobile || '' });
+
 export const SB_FORM_CSS = `
 .sf { padding-bottom:4px; }
 .sf-hero { display:flex; align-items:center; gap:10px; padding:8px 14px; background:${HEAD}; color:#fff; }
@@ -237,6 +248,8 @@ export const SB_FORM_CSS = `
 .sf .sf-mm input { width:auto; height:auto; margin-top:2px; flex-shrink:0; accent-color:${TEAL}; box-shadow:none; }
 .sf-mm b { display:block; font-size:12px; color:#101828; } .sf-mm small { display:block; font-size:11px; color:#667085; }
 .sf-ewd { display:flex; align-items:flex-start; } .sf-ewd .sf-eg { flex:1; }
+.sf-addr .full { margin-bottom:8px; } .sf-addr .g3 + .g3 { margin-top:8px; }
+.sf-addr h4 .lnk { float:right; border:0; background:none; padding:0; color:${TEAL}; font-weight:600; font-size:11.5px; cursor:pointer; }
 .sf-qrbox { width:130px; flex-shrink:0; margin:10px 10px 10px 0; padding:6px; border:1px solid #DCE6E8; border-radius:4px; background:#fff; text-align:center; }
 .sf-qrbox > span { display:block; font-size:11px; font-weight:600; color:#475467; margin-bottom:4px; }
 .sf-qrimg { width:96px; height:96px; image-rendering:pixelated; display:block; margin:0 auto; border:1px solid #EDF2F3; }
@@ -335,6 +348,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     Object.keys(h).forEach(k => { if (editBill[k] != null && editBill[k] !== '') h[k] = editBill[k]; });
     return h;
   });
+  /* bill-to / ship-to (editable on this bill) */
+  const [ad, setAd] = useState(() => Object.fromEntries(ADDR_KEYS.map(k => [k, ''])));
+  const adFor = useRef(null);
+  const setA = k => e => { let v = e.target.value; if (k === 'partyGstin' || k === 'shipToGstin') v = v.toUpperCase().replace(/\s/g, '').slice(0, 15); setAd(a => ({ ...a, [k]: v })); };
   const [qty, setQty] = useState({});          // order item idx → bill qty (string)
   const [chg, setChg] = useState([]);          // charge rows in this bill (see chargeRow)
   const [removed, setRemoved] = useState([]);  // order charges taken out of this bill (can be added back)
@@ -363,6 +380,14 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
       .catch(() => { if (live) setOrder(fallback); });
     return () => { live = false; };
   }, [orderId, companyId]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {   // bill-to / ship-to from the order (an edited bill keeps what it was saved with)
+    if (!order || adFor.current === String(order.orderId)) return;
+    adFor.current = String(order.orderId);
+    const base = addrFromOrder(order);
+    if (editBill && String(editBill.orderId) === String(order.orderId)) ADDR_KEYS.forEach(k => { if (editBill[k] != null && editBill[k] !== '') base[k] = String(editBill[k]); });
+    setAd(base);
+  }, [order, editBill]);
 
   const bl = useMemo(() => (order ? billingOf(order, billsByOrder[String(order.orderId)] || [], editBill?.billId, cnsByOrder[String(order.orderId)] || []) : null), [order, billsByOrder, cnsByOrder, editBill]);
   const intra = order ? isIntra(company, order) : false;
@@ -514,6 +539,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     const st = sites.find(x => String(x.id) === String(id));
     setHead(h => (st ? { ...h, siteId: st.id, siteName: st.name || '', ewayShipTo: [st.name, siteAddr(st)].filter(Boolean).join(', '), ewayToState: st.state || h.ewayToState }
       : { ...h, siteId: '', siteName: '', ewayShipTo: '' }));
+    if (order) setAd(a => (st ? withSite(a, st) : { ...a, ...shipFromOrder(order) }));
     if (st && bl) {
       const left = {}; siteLines(st, siteDocs).forEach(l => { left[l.itemIdx] = l.left; });
       setQty(q => { const nx = { ...q }; bl.lines.forEach(l => { const v = Math.min(left[l.idx] || 0, l.pending); nx[l.idx] = v > 0 ? String(v) : ''; }); return nx; });
@@ -576,7 +602,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
   const pdfDiff = pdf?.data?.pdfTotal ? r2(calc.total - pdf.data.pdfTotal) : null;
 
   const reset = () => {
-    initFor.current = null;
+    initFor.current = null; adFor.current = null;
     setOrderId(''); setOrder(null); setQty({}); setChg([]); setRemoved([]); setPdf(null); setFilled({}); setQtyFromPdf({}); setTried(false);
     setHead({ ...blankHead(), billNo: suggestBillNo(allBills) });
   };
@@ -587,6 +613,9 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     if (!head.billNo.trim()) return setMsg({ k: 'err', t: 'Enter the bill number.' });
     if (dupe) return setMsg({ k: 'err', t: `Bill no. ${head.billNo} is already used (${dupe.billId}).` });
     if (!head.billDate) return setMsg({ k: 'err', t: 'Enter the bill date.' });
+    const gstRe = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+    if (ad.partyGstin && !gstRe.test(ad.partyGstin)) return setMsg({ k: 'err', t: 'Bill To GSTIN is not valid (15 characters, e.g. 27ABCDE1234F1Z5).' });
+    if (ad.shipToGstin && !gstRe.test(ad.shipToGstin)) return setMsg({ k: 'err', t: 'Ship To GSTIN is not valid (15 characters, e.g. 27ABCDE1234F1Z5).' });
     if (Object.keys(calc.errs).length) return setMsg({ k: 'err', t: 'Some bill quantities are more than what is pending — see the red boxes.' });
     if (!calc.lines.length) return setMsg({ k: 'err', t: 'Enter a bill quantity for at least one product (or a charge amount).' });
     setSaving(true);
@@ -595,17 +624,13 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
       const payload = {
         type: 'sales', materialMode: mode, ...Object.fromEntries(Object.entries(head).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])),
         orderId: String(o.orderId), orderNo: o.orderNo || `SO-${o.orderId}`,
-        partyName: o.customerName || o.clientName || o.party || '—', partyGstin: o.customerGstin || o.partyGstin || '',
-        partyState: o.customerState || o.shipToState || '', companyState: company?.state || '', gstType: intra ? 'intrastate' : 'interstate',
+        partyName: o.customerName || o.clientName || o.party || '—', partyGstin: ad.partyGstin.trim(),
+        partyState: ad.billToState.trim() || o.customerState || o.shipToState || '', companyState: company?.state || '', gstType: intra ? 'intrastate' : 'interstate',
         items: calc.lines, addons: billAddons, subTotal: calc.sub, totalCGST: calc.cgst, totalSGST: calc.sgst, totalIGST: calc.igst, totalGST: calc.gst, grandTotal: calc.total,
         companyId,
-        billToName: o.customerName || o.contactPerson || '', billToAddress: o.address || o.customerAddress || '',
-        billToCity: o.customerCity || '', billToState: o.customerState || '', billToPincode: o.customerPincode || '',
-        shipToName: o.shipToName || o.customerName || '', shipToAddress: o.shipToAddress || o.deliveryAddr || '',
-        shipToCity: o.shipToCity || '', shipToState: o.shipToState || o.customerState || '', shipToPincode: o.shipToPincode || '',
-        shipToContact: o.shipToContact || '', shipToMobile: o.shipToMobile || o.mobile || '',
-        ...(site ? { shipToAddress: [site.name, site.address].filter(Boolean).join(', '), shipToCity: site.city || '', shipToState: site.state || o.shipToState || o.customerState || '',
-          shipToPincode: String(site.pincode || ''), shipToContact: site.contact || '', shipToMobile: site.mobile || '', siteId: site.id, siteName: site.name || '' } : {}),
+        // bill-to / ship-to as set on this bill (from the order / delivery site, changed here if needed)
+        ...Object.fromEntries(ADDR_KEYS.filter(k => k !== 'partyGstin').map(k => [k, String(ad[k] || '').trim()])), addrSet: true,
+        ...(site ? { siteId: site.id, siteName: site.name || '' } : {}),
       };
       const r = editBill
         ? await axios.put(`/api/bills/${editBill.billId}`, payload, { params: { companyId, type: 'sales' } })
@@ -639,10 +664,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
             linkedSalesOrderId: o.orderId, orderNo: o.orderNo || '', orderDate: o.orderDate || '', clientOrderNo: o.customerPO || '', clientPoDate: o.poDate || '',
             customerName: o.customerName || o.party || '', customerGstin: o.customerGstin || o.partyGstin || '',
             billingName: o.contactPerson || '', billingMobile: o.mobile || '', billingEmail: o.email || '',
-            billingAddress: o.address || '', billingCity: o.customerCity || '', billingState: o.customerState || '', billingPincode: o.customerPincode || '',
-            shippingName: payload.ewayToName || o.shipToName || o.customerName || '', shippingMobile: payload.shipToMobile || o.shipToMobile || o.mobile || '',
+            billingAddress: payload.billToAddress || o.address || '', billingCity: payload.billToCity || o.customerCity || '', billingState: payload.billToState || o.customerState || '', billingPincode: payload.billToPincode || o.customerPincode || '',
+            shippingName: payload.shipToName || payload.ewayToName || o.shipToName || o.customerName || '', shippingGstin: payload.shipToGstin || '', shippingMobile: payload.shipToMobile || o.shipToMobile || o.mobile || '',
             shippingContact: payload.shipToContact || '', siteId: payload.siteId || '', siteName: payload.siteName || '',
-            shippingAddress: payload.ewayShipTo || payload.shipToAddress || o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: payload.shipToCity || o.shipToCity || o.customerCity || '',
+            shippingAddress: payload.shipToAddress || payload.ewayShipTo || o.shipToAddress || o.deliveryAddr || o.address || '', shippingCity: payload.shipToCity || o.shipToCity || o.customerCity || '',
             shippingState: payload.shipToState || o.shipToState || o.customerState || '', shippingPincode: payload.shipToPincode || o.shipToPincode || o.customerPincode || '',
             ewayBillNo: payload.ewayBillNo, ewayGenDate: payload.ewayGenDate, ewayValidUpto: payload.ewayValidUpto, vehicleNo: payload.vehicleNo,
             transporterName: payload.transporterName, transporterId: payload.transporterId, transDocNo: payload.transDocNo, transDocDate: payload.transDocDate,
@@ -765,6 +790,27 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
           </tbody></table>
         </div>
       </div>
+
+      {order && (
+        <div className="sf-card">
+          <div className="sf-ch"><span className="ico"><Svg name="biz" size={13} /></span><b>Bill To / Ship To</b><small>from the order{site ? ' and the delivery site' : ''} · change here for this bill</small><span className="grow" />
+            <button type="button" className="sf-lnk" onClick={() => { const b = addrFromOrder(order); setAd(site ? withSite(b, site) : b); }}>Reset from order</button></div>
+          <div className="sf-addr">
+            <div className="box"><h4>Bill To (Buyer)</h4>
+              <label className="full"><span>Name</span><input value={ad.billToName} onChange={setA('billToName')} /></label>
+              <label className="full"><span>Address</span><textarea rows={2} value={ad.billToAddress} onChange={setA('billToAddress')} /></label>
+              <div className="g3"><label><span>City</span><input value={ad.billToCity} onChange={setA('billToCity')} /></label><label><span>State</span><input value={ad.billToState} onChange={setA('billToState')} /></label><label><span>Pincode</span><input value={ad.billToPincode} onChange={setA('billToPincode')} inputMode="numeric" /></label></div>
+              <div className="g3"><label><span>GSTIN</span><input className={'mono' + (tried && ad.partyGstin && ad.partyGstin.length !== 15 ? ' bad' : '')} value={ad.partyGstin} onChange={setA('partyGstin')} placeholder="15 characters" /></label></div>
+            </div>
+            <div className="box"><h4>Ship To (Consignee)<button type="button" className="lnk" onClick={() => setAd(a => ({ ...a, shipToName: a.billToName, shipToAddress: a.billToAddress, shipToCity: a.billToCity, shipToState: a.billToState, shipToPincode: a.billToPincode, shipToGstin: a.partyGstin }))}>Same as Bill To</button></h4>
+              <label className="full"><span>Name</span><input value={ad.shipToName} onChange={setA('shipToName')} /></label>
+              <label className="full"><span>Address</span><textarea rows={2} value={ad.shipToAddress} onChange={setA('shipToAddress')} /></label>
+              <div className="g3"><label><span>City</span><input value={ad.shipToCity} onChange={setA('shipToCity')} /></label><label><span>State</span><input value={ad.shipToState} onChange={setA('shipToState')} /></label><label><span>Pincode</span><input value={ad.shipToPincode} onChange={setA('shipToPincode')} inputMode="numeric" /></label></div>
+              <div className="g3"><label><span>GSTIN</span><input className={'mono' + (tried && ad.shipToGstin && ad.shipToGstin.length !== 15 ? ' bad' : '')} value={ad.shipToGstin} onChange={setA('shipToGstin')} placeholder="15 characters" /></label><label><span>Contact person</span><input value={ad.shipToContact} onChange={setA('shipToContact')} /></label><label><span>Mobile</span><input value={ad.shipToMobile} onChange={setA('shipToMobile')} inputMode="tel" /></label></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="sf-card">
         <div className="sf-ch"><span className="ico"><Svg name="swap" size={13} /></span><b>E-Way Bill</b><small>optional · same layout as the e-way bill page of the PDF</small></div>

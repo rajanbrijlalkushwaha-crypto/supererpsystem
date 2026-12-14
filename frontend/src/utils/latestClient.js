@@ -15,6 +15,9 @@ export async function latestClientPatch(order, companyId) {
   try { c = (await axios.get(`/api/clients/${encodeURIComponent(id)}`, { params: { companyId } })).data; } catch { return {}; }
   if (!c || String(c.clientId ?? c.id ?? '') !== id) return {};
 
+  // bill-to / ship-to set to another party on the order: keep what the order has
+  const billOther = s(order.billPartyId) && s(order.billPartyId) !== id;
+  const shipOther = s(order.shipPartyId) && s(order.shipPartyId) !== id;
   const pick = (fromMaster, old) => s(fromMaster) || old;
   const cp = Array.isArray(c.contactPersons) ? c.contactPersons.find(p => p && s(p.name)) : null;
   const bill = {
@@ -29,8 +32,8 @@ export async function latestClientPatch(order, companyId) {
     email: s(order.email) || s(cp?.email) || s(c.email),
   };
 
-  const shipSame = !s(order.shipToAddress)
-    || (s(order.shipToAddress) === s(order.address) && s(order.shipToCity) === s(order.customerCity));
+  const shipSame = !shipOther && !billOther && (!s(order.shipToAddress)
+    || (s(order.shipToAddress) === s(order.address) && s(order.shipToCity) === s(order.customerCity)));
   const ship = shipSame ? {
     shipToName: !s(order.shipToName) || s(order.shipToName) === s(order.customerName) ? bill.customerName : order.shipToName,
     shipToAddress: s(c.shippingAddr) || bill.address,
@@ -39,6 +42,7 @@ export async function latestClientPatch(order, companyId) {
     shipToPincode: bill.customerPincode,
   } : {};
 
+  if (billOther) return { customerName: bill.customerName, ...ship };   // the client's own name stays current; the bill-to party's details stay as saved
   return { ...bill, ...ship };
 }
 

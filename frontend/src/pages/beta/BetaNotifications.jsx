@@ -80,7 +80,6 @@ export default function BetaNotifications() {
       return w.every(s => text.includes(s));
     });
   }, [list, from, to, grp, act, who, q]);
-  const total = shown.reduce((s, x) => s + (Number(x.amount) || 0), 0);
   const count = k => shown.filter(x => actKey(x.action) === k || (k === 'Approved' && x.action === 'Approved')).length;
   const clear = () => { pick('7'); setGrp(''); setAct(''); setWho(''); setQ(''); };
 
@@ -105,7 +104,6 @@ export default function BetaNotifications() {
         <div><small>Edited</small><b>{count('Edited') + count('Changed & sent again for approval')}</b></div>
         <div><small>Approved</small><b className="ok">{count('Approved')}</b></div>
         <div><small>Rejected / Deleted</small><b className="bad">{count('Rejected') + count('Deleted')}</b></div>
-        <div><small>Amount of these entries</small><b>₹ {money(total)}</b></div>
       </div>
       {err && <div className="nt-err">{err}</div>}
       <div className="nt-body">
@@ -160,7 +158,7 @@ const CSS = `
 .nt-q:focus { box-shadow:inset 0 -2px 0 ${TEAL}; }
 .nt-btn { display:inline-flex; align-items:center; gap:5px; padding:0 14px; border:0; background:#fff; color:${TEAL}; font:600 12px ${F}; cursor:pointer; }
 .nt-btn:hover { background:${TEAL}; color:#fff; }
-.nt-kpi { display:grid; grid-template-columns:repeat(6, 1fr); gap:1px; background:#C9DCDE; border-bottom:1px solid #C9DCDE; flex-shrink:0; }
+.nt-kpi { display:grid; grid-template-columns:repeat(5, 1fr); gap:1px; background:#C9DCDE; border-bottom:1px solid #C9DCDE; flex-shrink:0; }
 .nt-kpi div { background:#fff; padding:5px 14px; display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
 .nt-kpi small { font-size:10px; font-weight:700; color:#667085; text-transform:uppercase; letter-spacing:.5px; }
 .nt-kpi b { font-size:13.5px; color:#101828; font-variant-numeric:tabular-nums; } .nt-kpi b.ok { color:#067647; } .nt-kpi b.bad { color:#B42318; }

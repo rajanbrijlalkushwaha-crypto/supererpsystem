@@ -139,12 +139,16 @@ export async function printDC({ dc, company, user, withValue: wv, collect, ewayB
     addons.filter(a => ownerOf(a) === Number(it.itemIdx)).forEach((a, j) => seq.push({ a, no: `${sl}.${j + 1}`, sub: true }));
   });
   addons.filter(a => ownerOf(a) == null).forEach(a => { sl += 1; seq.push({ a, no: sl, sub: false }); });
+  // misc items: sent with this DC but not in the order — free of cost, listed last
+  const misc = (dc.miscItems || []).filter(m => m && n(m.qty) > 0);
+  misc.forEach(m => { sl += 1; seq.push({ m, no: sl }); });
+  const miscName = m => `<b>${esc(m.itemName || '')}</b> <span class="ao">(Misc — not in the order · free of cost)</span>${m.reason ? `<div class="ao">${esc(m.reason)}</div>` : ''}`;
   const aoName = x => `${x.sub ? '↳ ' : ''}<b>${esc(x.a.description)}</b> <span class="ao">(Add-on${x.sub ? '' : ' · with the order'})</span>${x.a.remarks ? `<div class="ao">${esc(x.a.remarks)}</div>` : ''}`;
   const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const billAddr = tidy([dc.billingAddress, dc.billingCity, [dc.billingState, dc.billingPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const shipAddr = tidy([dc.shippingAddress, dc.shippingCity, [dc.shippingState, dc.shippingPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const kv = (k, v) => (v ? `<tr><td>${k}</td><td>:</td><td><b>${v}</b></td></tr>` : '');
-  const qtyTot = items.reduce((s, it) => s + n(it.qty), 0) + addons.reduce((s, a) => s + n(a.qty), 0);
+  const qtyTot = items.reduce((s, it) => s + n(it.qty), 0) + addons.reduce((s, a) => s + n(a.qty), 0) + misc.reduce((s, m) => s + n(m.qty), 0);
   const withValue = wv == null ? dc.withValue !== false : !!wv;
   const coSt = String(co.state || '').trim().toLowerCase(), toSt = String(dc.billingState || '').trim().toLowerCase();
   const intra = dc.gstSplit ? dc.gstSplit === 'intra' : !!(coSt && toSt && coSt === toSt);
@@ -243,6 +247,8 @@ ${withValue ? `<table>
   <thead><tr class="hd"><th>Sl</th><th>Description of Goods</th><th>HSN/SAC</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Taxable</th><th>GST</th>${intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>'}<th>Amount (₹)</th></tr></thead>
   <tbody>
     ${seq.map(x => {
+      if (x.m) return `<tr class="it"><td class="c">${x.no}</td><td>${miscName(x.m)}</td><td></td>
+      <td class="c">${QTY.format(n(x.m.qty))}</td><td class="c">${esc(x.m.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Free of cost</td></tr>`;
       if (x.a) {
         return `<tr class="it${x.sub ? ' sub' : ''}"><td class="c">${x.no}</td><td>${aoName(x)}</td><td></td>
       <td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Included</td></tr>`;
@@ -260,7 +266,7 @@ ${withValue ? `<table>
   <colgroup><col style="width:26px"><col><col style="width:70px"><col style="width:70px"><col style="width:52px"></colgroup>
   <thead><tr class="hd"><th>Sl</th><th>Description of Goods</th><th>HSN/SAC</th><th>Qty</th><th>Unit</th></tr></thead>
   <tbody>
-    ${seq.map(x => (x.a
+    ${seq.map(x => (x.m ? `<tr class="it"><td class="c">${x.no}</td><td>${miscName(x.m)}</td><td></td><td class="c">${QTY.format(n(x.m.qty))}</td><td class="c">${esc(x.m.unit || '')}</td></tr>` : x.a
     ? `<tr class="it${x.sub ? ' sub' : ''}"><td class="c">${x.no}</td><td>${aoName(x)}</td><td></td><td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td></tr>`
     : `<tr class="it"><td class="c">${x.no}</td><td><b>${esc(x.it.description || x.it.itemName || '')}</b></td><td class="c">${esc(String(x.it.hsnCode || '').trim())}</td><td class="c">${QTY.format(n(x.it.qty))}</td><td class="c">${esc(x.it.unit || '')}</td></tr>`)).join('')}
     <tr class="fill" id="fillrow"><td></td><td></td><td></td><td></td><td></td></tr>

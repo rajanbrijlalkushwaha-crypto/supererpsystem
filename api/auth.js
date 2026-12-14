@@ -214,6 +214,86 @@ router.delete('/users/:id', needLogin, (req, res) => {
 /* ── Password Reset Tokens ─────────────────────── */
 /* (kept in each company's auth-tokens.json — readTokens / findToken above) */
 
+/* Password reset email — Beta look (teal header, one clear button, expiry + safety note).
+   Tables and inline styles only, so it shows the same in Gmail, Outlook and phone mail apps. */
+const escH = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function resetMailHtml({ name, email, company, resetUrl }) {
+  const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const url = escH(resetUrl), co = escH(company || 'ERP');
+  const F = "font-family:Inter,'Segoe UI',Roboto,Arial,Helvetica,sans-serif";
+  return `<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reset your password</title></head>
+<body style="margin:0;padding:0;background:#EEF4F4;${F}">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">Set a new password for ${co} — this link works for 1 hour.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF4F4;padding:28px 12px">
+<tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #C9DCDE;border-radius:8px;overflow:hidden">
+
+  <!-- header -->
+  <tr><td bgcolor="#03444f" style="background:#03444f;background:linear-gradient(90deg,#03444f 0%,#1B7682 60%,#3C9AA4 100%);padding:18px 24px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="vertical-align:middle">
+        <div style="${F};font-size:18px;font-weight:700;color:#ffffff;line-height:1.25">${co}</div>
+        <div style="${F};font-size:12px;color:#CDE7EA;margin-top:3px">Super ERP System &middot; Account security</div>
+      </td>
+      <td align="right" style="vertical-align:middle">
+        <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="width:40px;height:40px;border-radius:20px;background:#ffffff;background:rgba(255,255,255,.16);text-align:center;vertical-align:middle;font-size:20px;line-height:40px">&#128274;</td></tr></table>
+      </td>
+    </tr></table>
+  </td></tr>
+
+  <!-- body -->
+  <tr><td style="padding:28px 28px 8px">
+    <div style="${F};font-size:20px;font-weight:700;color:#101828;margin:0 0 6px">Reset your password</div>
+    <p style="${F};font-size:14px;color:#344054;line-height:1.65;margin:0 0 18px">
+      Hi <strong>${escH(name) || 'there'}</strong>,<br>
+      We received a request to reset the password of your account <strong>${escH(email)}</strong> on <strong>${co}</strong>.
+      Click the button below to choose a new password.
+    </p>
+
+    <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px"><tr>
+      <td bgcolor="#03444f" style="background:#03444f;border-radius:6px">
+        <a href="${url}" target="_blank" style="display:inline-block;padding:12px 30px;${F};font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:6px">Set a new password</a>
+      </td>
+    </tr></table>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px"><tr>
+      <td style="background:#F0F7F7;border:1px solid #D4EBEE;border-left:4px solid #1B7682;border-radius:4px;padding:10px 14px;${F};font-size:12.5px;color:#03444f;line-height:1.6">
+        &#9201; This link works for <strong>1 hour</strong> and can be used only once.<br>
+        Requested on <strong>${escH(when)}</strong> (IST).
+      </td>
+    </tr></table>
+
+    <p style="${F};font-size:12.5px;color:#475467;line-height:1.6;margin:0 0 6px">Button not working? Copy this link into your browser:</p>
+    <p style="${F};font-size:12px;line-height:1.5;margin:0 0 20px;word-break:break-all"><a href="${url}" target="_blank" style="color:#1B7682;text-decoration:underline">${url}</a></p>
+  </td></tr>
+
+  <!-- safety note -->
+  <tr><td style="padding:0 28px 24px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="background:#FFFAEB;border:1px solid #FEDF89;border-radius:4px;padding:10px 14px;${F};font-size:12px;color:#7A2E0E;line-height:1.6">
+        <strong>Didn't ask for this?</strong> Ignore this email &mdash; your password stays the same. Never share this link with anyone; our team will never ask for it.
+      </td>
+    </tr></table>
+  </td></tr>
+
+  <!-- footer -->
+  <tr><td style="background:#F7FAFA;border-top:1px solid #DCE6E8;padding:14px 28px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="${F};font-size:11px;color:#667085;line-height:1.6">
+        This is an automatic email from the ${co} ERP &mdash; please do not reply.<br>
+        &copy; ${new Date().getFullYear()} ${co}. All rights reserved.
+      </td>
+      <td align="right" style="${F};font-size:12px;font-weight:700;color:#03444f;white-space:nowrap">Super ERP</td>
+    </tr></table>
+  </td></tr>
+
+</table>
+</td></tr>
+</table>
+</body></html>`;
+}
+
 /* POST /api/auth/forgot-password */
 router.post('/forgot-password', async (req, res) => {
   const { email } = req.body || {};
@@ -257,95 +337,7 @@ router.post('/forgot-password', async (req, res) => {
       from:    `"Universal Core ERP Solutions" <${cfg.email}>`,
       to:      user.email,
       subject: `Password Reset Request — ${T.companyName(cid)}`,
-      html: `<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f0ede8;font-family:Arial,Helvetica,sans-serif">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f0ede8;padding:32px 16px">
-<tr><td align="center">
-<table width="540" cellpadding="0" cellspacing="0" style="max-width:540px;width:100%;background:#ffffff;border-radius:6px;overflow:hidden;box-shadow:0 2px 16px rgba(0,0,0,0.12)">
-
-  <!-- Top accent bar -->
-  <tr><td style="background:linear-gradient(90deg,#CC0000,#3A6186);height:4px;font-size:0">&nbsp;</td></tr>
-
-  <!-- Header: brand left, badge right -->
-  <tr>
-    <td style="padding:0">
-      <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <!-- Left: title -->
-          <td style="padding:22px 24px 16px;vertical-align:bottom">
-            <div style="font-size:22px;color:#111;line-height:1.2">
-              <span style="font-weight:300">⚡ Universal Core </span><strong>ERP Solutions</strong>
-            </div>
-            <div style="font-size:12px;color:#888;margin-top:4px">Password Reset Request</div>
-          </td>
-          <!-- Right: red badge (like Finacle) -->
-          <td align="right" style="vertical-align:top;padding:0">
-            <table cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="background:#CC0000;padding:14px 18px;border-bottom-left-radius:10px">
-                  <div style="font-size:16px;font-weight:900;color:#fff;line-height:1;letter-spacing:-0.3px">Finacle ERP</div>
-                  <div style="font-size:9px;color:rgba(255,255,255,0.75);font-style:italic;margin-top:3px;letter-spacing:0.5px">Transforming Business</div>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-
-  <!-- Divider -->
-  <tr><td style="padding:0 24px"><div style="height:1px;background:#e5e7eb"></div></td></tr>
-
-  <!-- Body -->
-  <tr>
-    <td style="padding:28px 24px 20px">
-      <p style="font-size:15px;color:#111827;margin:0 0 10px">Hi <strong>${user.name}</strong>,</p>
-      <p style="font-size:13px;color:#374151;line-height:1.7;margin:0 0 24px">
-        We received a request to reset your <strong>Universal Core ERP Solutions</strong> password.<br>
-        Click the button below to set a new password. This link expires in <strong>1 hour</strong>.
-      </p>
-
-      <!-- CTA Button -->
-      <table cellpadding="0" cellspacing="0" style="margin-bottom:24px">
-        <tr>
-          <td style="border-radius:4px;background:linear-gradient(180deg,#4A7FAA 0%,#2D5F8A 100%);border:1px solid #1E4A70;box-shadow:0 2px 6px rgba(0,0,0,0.25)">
-            <a href="${resetUrl}" style="display:inline-block;color:#ffffff;padding:11px 32px;font-size:14px;font-weight:700;text-decoration:none;letter-spacing:0.3px;font-family:Arial,sans-serif">
-              Reset My Password &rarr;
-            </a>
-          </td>
-        </tr>
-      </table>
-
-      <!-- Info / disclaimer -->
-      <p style="font-size:12px;color:#9ca3af;margin:0;line-height:1.7">
-        If you didn't request this, you can safely ignore this email — your password won't change.<br>
-        Link: <a href="${resetUrl}" style="color:#3A6186;word-break:break-all">${resetUrl}</a>
-      </p>
-    </td>
-  </tr>
-
-  <!-- Footer -->
-  <tr>
-    <td style="background:#f8fafc;border-top:1px solid #e5e7eb;padding:12px 24px">
-      <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <td style="font-size:10px;color:#9CA3AF;line-height:1.5">
-            Copyright &copy; 2024&ndash;2025 Epsilon Group Limited. All rights reserved. epsilonprefab.org
-          </td>
-          <td align="right" style="font-size:16px;font-weight:900;color:#003580;font-style:italic;white-space:nowrap;letter-spacing:-0.3px">
-            Epsilongroup
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-
-</table>
-</td></tr>
-</table>
-</body></html>`,
+      html: resetMailHtml({ name: user.name || user.username || "", email: user.email, company: T.companyName(cid), resetUrl }),
     });
 
     res.json({ success: true, message: 'Password reset link sent to your email.' });

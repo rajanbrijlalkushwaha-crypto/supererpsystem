@@ -268,6 +268,7 @@ router.post('/', soUploadFields, async (req, res) => {
       shipToCity: str('shipToCity'), shipToState: str('shipToState'), shipToPincode: str('shipToPincode'),
       shipToContact: str('shipToContact'), shipToMobile: str('shipToMobile'), shipToEmail: str('shipToEmail'),
       shipToGstin: str('shipToGstin'), billToContact: str('billToContact'), billToMobile: str('billToMobile'),
+      billToName: str('billToName'), billPartyId: str('billPartyId'), shipPartyId: str('shipPartyId'),
       address: str('address'),
       contactPerson: str('contactPerson'), mobile: str('mobile'), email: str('email'),
       customerPO: str('customerPO'), poDate: str('poDate'), enquiryRef: str('enquiryRef'),
@@ -388,6 +389,9 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
       shipToPincode: str('shipToPincode') || ex.shipToPincode || '',
       shipToContact: str('shipToContact') || ex.shipToContact || '',
       shipToGstin: str('shipToGstin') || ex.shipToGstin || '', billToContact: str('billToContact') || ex.billToContact || '', billToMobile: str('billToMobile') || ex.billToMobile || '',
+      // bill-to name / other party: a form that sends them may clear them ('' = the order's client)
+      billToName: 'billToName' in b ? str('billToName') : (ex.billToName || ''),
+      billPartyId: 'billPartyId' in b ? str('billPartyId') : (ex.billPartyId || ''), shipPartyId: 'shipPartyId' in b ? str('shipPartyId') : (ex.shipPartyId || ''),
       shipToMobile: str('shipToMobile') || ex.shipToMobile || '', shipToEmail: str('shipToEmail') || ex.shipToEmail || '',
       address: str('address') || ex.address || '',
       contactPerson: str('contactPerson') || ex.contactPerson || '', mobile: str('mobile') || ex.mobile || '',
@@ -460,6 +464,68 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
     }
 
     res.json({ success: true, message: 'Sales order updated successfully' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* POST - delivery period (DP) extension: the client allowed more time. Moves the order's due date (and the products
+   due before it) to the new date, keeps every extension with its reason and the client's approval letter. */
+router.post('/:orderId/dp-extension', upload.single('letter'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const companyId = req.query.companyId || b.companyId;
+    const orderId = req.params.orderId;
+    let ex = null;
+    if (db.connected) {
+      const [[row]] = await db.query('SELECT * FROM sales_orders WHERE id = ? AND company_id = ?', [orderId, companyId]);
+      if (row) ex = parseJ(row.data, {});
+    }
+    if (!ex) ex = jstore.readOne('SalesOrder', companyId, orderId);
+    if (!ex) return res.status(404).json({ error: 'Sales order not found' });
+
+    const toDate = String(b.toDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(toDate)) return res.status(400).json({ error: 'Enter the new due date.' });
+    const fromDate = String(ex.dueDate || ex.deliveryDate || '').slice(0, 10);
+    if (fromDate && toDate <= fromDate) return res.status(400).json({ error: `The new due date must be after the current one (${fromDate}).` });
+    const reason = String(b.reason || '').trim().slice(0, 500);
+    if (!reason) return res.status(400).json({ error: 'Enter the reason for the extension.' });
+
+    let letter = null;
+    if (req.file) {
+      const dir = path.join(docsBase(companyId, orderId), 'dp');
+      fs.mkdirSync(dir, { recursive: true });
+      const fname = Date.now() + '-' + path.basename(req.file.originalname).replace(/[^\w.\- ]/g, '_');
+      fs.writeFileSync(path.join(dir, fname), req.file.buffer);
+      letter = { name: req.file.originalname, fileName: fname, filePath: 'docs/dp/' + fname, fileType: path.extname(fname).slice(1).toLowerCase() };
+    }
+    const who = resolveUser(req);
+    const entry = {
+      id: `DPX-${Date.now()}`, at: new Date().toISOString(), fromDate, toDate, reason,
+      letterRef: String(b.letterRef || '').trim().slice(0, 120), letterDate: String(b.letterDate || '').slice(0, 10),
+      letter, by: who ? (who.name || who.username || '') : '',
+    };
+    // products due before the new date move to it; those due later keep their date
+    const items = (Array.isArray(ex.items) ? ex.items : []).map(it => (it && (!it.dueDate || String(it.dueDate).slice(0, 10) < toDate) ? { ...it, dueDate: toDate } : it));
+    const data = { ...ex, items, dueDate: toDate, deliveryDate: toDate, originalDueDate: ex.originalDueDate || fromDate,
+      dpExtensions: [...(Array.isArray(ex.dpExtensions) ? ex.dpExtensions : []), entry] };
+
+    if (db.connected) {
+      await db.query('UPDATE sales_orders SET delivery_date=?, data=? WHERE id=? AND company_id=?', [toDate, JSON.stringify(data), orderId, companyId]);
+    }
+    saveJson(soJsonPath(companyId, orderId), { ...data, updatedAt: new Date().toISOString(),
+      audit: pushAudit(ex, req, 'dp_extended', { from: fromDate, to: toDate }) });
+    try { addSystemLog(companyId, orderId, 'System', `Delivery period extended ${fromDate || '—'} → ${toDate}: ${reason}${entry.letterRef ? ` (client letter ${entry.letterRef})` : ''}`, new Date().toISOString().slice(0, 10)); } catch { /* log only */ }
+    res.json({ success: true, orderId, entry, dueDate: toDate });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET - the client's DP extension letter
+router.get('/:orderId/dp-letter/:fileName', (req, res) => {
+  try {
+    const dir = path.resolve(docsBase(req.query.companyId, req.params.orderId), 'dp');
+    const fp = path.resolve(dir, path.basename(req.params.fileName));
+    if (!fp.startsWith(dir + path.sep) || !fs.existsSync(fp)) return res.status(404).json({ error: 'File not found' });
+    if (req.query.download) return res.download(fp);
+    res.sendFile(fp);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

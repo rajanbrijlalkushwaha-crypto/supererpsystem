@@ -7,6 +7,7 @@ import { printSO } from './BetaSOPrint';
 import { withAddons } from './addonLink';
 import { withLatestClient, latestClientPatch } from '../../utils/latestClient';
 import { Svg } from '../../components/ui/Icon';
+import DpExtension, { DpTag } from './dpExtension';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -221,6 +222,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
                 <tr><th>Quote Ref. No.</th><td>{dash(o.quotationRef)}</td><th>Date</th><td>{fdate(o.quotationDate)}</td></tr>
                 <tr><th>Client PO No.</th><td>{dash(o.customerPO)}</td><th>Date</th><td>{fdate(o.poDate)}</td></tr>
                 <tr><th>Payment Terms</th><td colSpan={3}>{dash(o.paymentTerms)}</td></tr>
+                <tr><th>Due Date</th><td colSpan={3}>{fdate(o.dueDate || o.deliveryDate)} <DpTag o={o} /></td></tr>
               </tbody></table>
             </div>
           </div>
@@ -229,7 +231,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
             <div className="ov-card">
               {head('biz', 'Bill To')}
               <table className="ov-kv"><tbody>
-                <tr><th>Name</th><td colSpan={3}>{dash(o.customerName || o.party)}</td></tr>
+                <tr><th>Name</th><td colSpan={3}>{dash(o.billToName || o.customerName || o.party)}{o.billPartyId && String(o.billPartyId) !== String(o.customerCode) ? <span style={{ color: '#B54708', fontSize: 11.5 }}> · other party (ID {o.billPartyId})</span> : null}</td></tr>
                 <tr><th>Address</th><td colSpan={3}>{dash(o.address)}</td></tr>
                 <tr><th>City</th><td>{dash(o.customerCity)}</td><th>Pincode</th><td>{dash(o.customerPincode)}</td></tr>
                 <tr><th>State</th><td>{dash(o.customerState)}</td><th>GSTIN</th><td className="mono">{dash(o.customerGstin)}</td></tr>
@@ -348,6 +350,9 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
               </div></div></div>
             )}
           </div>
+
+          <DpExtension o={o} companyId={companyId} head={head} onView={setViewer} disabled={cancelled}
+            onSaved={(upd, text) => { onChanged(upd); setNote({ ok: true, text }); }} />
 
           <div className="ov-card">
             {head('folder', 'Attachments', <><span className="grow" /><small>{atts.length} file{atts.length === 1 ? '' : 's'}</small></>)}

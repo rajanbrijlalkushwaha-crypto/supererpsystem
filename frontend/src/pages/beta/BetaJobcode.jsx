@@ -54,7 +54,10 @@ const CSS = `
 .jw .k1 { position:sticky; left:0; z-index:1; width:${W1}px; min-width:${W1}px; max-width:${W1}px; }
 .jw .k2 { position:sticky; left:${W1}px; z-index:1; width:${W2}px; min-width:${W2}px; max-width:${W2}px; overflow:hidden; text-overflow:ellipsis; border-right:1px solid #9FC3C8; }
 .jw th.k1, .jw th.k2 { z-index:3; } .jw tbody.sel td.k1 { box-shadow:inset 3px 0 0 #03444f; }
-.jw tfoot td { position:sticky; bottom:0; height:30px; border-right:1px solid #B9D0D3; background:#E6F2F3 !important; font-weight:700; border-top:1px solid #A9CDD2; z-index:1; } .jw tfoot td.k1, .jw tfoot td.k2 { z-index:2; }`;
+.jw tfoot td { position:sticky; bottom:0; height:30px; border-right:1px solid #B9D0D3; background:#E6F2F3 !important; font-weight:700; border-top:1px solid #A9CDD2; z-index:1; } .jw tfoot td.k1, .jw tfoot td.k2 { z-index:2; }
+/* thin black lines between the columns — the same as the PO list */
+.jw tbody td, .jw tbody td.k2, .jw tfoot td, .jw tfoot td.k2 { border-right:1px solid #000; }
+.jw tbody .s1, .jw tfoot .s1 { border-left:0; }   /* the cell before it already draws the line */`;
 
 export default function BetaJobcode() {
   const { selectedCompany } = useCompany() || {};

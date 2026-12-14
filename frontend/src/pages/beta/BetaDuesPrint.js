@@ -177,7 +177,7 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
   const byDate = k => (a, b) => String(a[k] || '').localeCompare(String(b[k] || ''));
   const dcs = allDcs.filter(x => x && mine(x) && x.status !== 'deleted' && x.status !== 'cancelled').sort(byDate('dcDate'));
   const bills = allBills.filter(b => b && b.type !== 'purchase' && mine(b) && billCounts(b)).sort(byDate('billDate'));
-  const dcLines = x => [...(x.items || []), ...(x.addons || [])].filter(it => it && n(it.qty) > 0);
+  const dcLines = x => [...(x.items || []), ...(x.addons || []), ...(x.miscItems || []).map(m => ({ ...m, description: `${m.itemName} (misc, free)` }))].filter(it => it && n(it.qty) > 0);
   const dcRows = dcs.flatMap(x => { const its = dcLines(x), span = Math.max(1, its.length);
     const tr = [x.vehicleNo && `Vehicle: ${esc(x.vehicleNo)}`, x.ewayBillNo && `E-way: ${esc(x.ewayBillNo)}`, x.transporterName && esc(x.transporterName)].filter(Boolean).join('<br>');
     return (its.length ? its : [null]).map((it, j) => '<tr class="pr">'
