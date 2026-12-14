@@ -40,6 +40,10 @@ router.post('/', async (req, res) => {
       (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
     }
     await browser.close(); browser = null;
+    // the saved page signatures (sign: { companyId, type, id }) drawn here — the PDF does not go to the browser and back
+    const sign = req.body?.sign;
+    if (sign && sign.type && sign.id) { try { await require('./signing').stampDoc(out, sign.companyId || req.query.companyId || require('./tenant').cidNow(), sign.type, sign.id); res.setHeader('X-Signed', '1'); } catch { /* unsigned */ } }
+    res.setHeader('Access-Control-Expose-Headers', 'X-Signed');
     res.setHeader('Content-Type', 'application/pdf');
     res.send(Buffer.from(await out.save()));
   } catch (e) {

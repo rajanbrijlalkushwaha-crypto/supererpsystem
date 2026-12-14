@@ -47,8 +47,8 @@ export async function printMerged(pages, pdfs = []) {   // pdfs: ready PDFs (bas
   const signs = docs.map(x => x.meta?.sign && { ...x.meta.sign, label: ((String(x.page).match(/<title>([^<]*)<\/title>/) || [])[1] || '').replace(/&amp;/g, '&') }).filter(Boolean);
   const build = async (o = {}) => {   // o.noSign: the same PDF without any signature
     const htmls = await Promise.all(docs.map(x => signHtml(withTeal(x.page), o.noSign ? null : x.meta?.sign)));
-    const r = await axios.post('/api/print-merge', { htmls, ...(pdfs.length ? { pdfs } : {}) }, { responseType: 'blob' });
-    return o.noSign ? r.data : finalPdf(r.data, signs[0]);
+    const r = await axios.post('/api/print-merge', { htmls, ...(pdfs.length ? { pdfs } : {}), sign: o.noSign ? null : signs[0] || null }, { responseType: 'blob' });
+    return o.noSign || r.headers['x-signed'] ? r.data : finalPdf(r.data, signs[0]);
   };
   const title = [...docs.map(x => ((String(x.page).match(/<title>([^<]*)<\/title>/) || [])[1] || '').replace(/&amp;/g, '&')), ...(pdfs.length ? ['Portal E-Way Bill'] : [])].filter(Boolean).join(' + ') || 'Documents';
   previewPdf(await build(), title, undefined, { html: docs.map(x => x.page).join(''), mail: docs[0]?.meta?.mail, sign: signs[0], signs, rebuild: build });

@@ -265,9 +265,9 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
       const prog = previewProgress(`Loading pages — adding ${files.length} attached file${files.length > 1 ? 's' : ''} (drawings, PO…)`);
       const pack = async (opt = {}) => {   // opt.noSign: the same PDF without any signature
         const pg = await signHtml(base, opt.noSign ? null : meta.sign);
-        const res = await axios.post(`/api/sales-orders/${o.orderId}/print-pack`, { companyId, html: pg }, { params: { companyId }, responseType: 'blob',
+        const res = await axios.post(`/api/sales-orders/${o.orderId}/print-pack`, { companyId, html: pg, sign: opt.noSign ? null : meta.sign }, { params: { companyId }, responseType: 'blob',
           onDownloadProgress: opt.show ? e => { prog.text('Loading pages — receiving the full PDF'); prog.pct(e.total ? (e.loaded / e.total) * 100 : null); } : undefined });
-        return { r: res, page: pg, blob: opt.noSign ? res.data : await finalPdf(res.data, meta.sign) };
+        return { r: res, page: pg, blob: opt.noSign || res.headers['x-signed'] ? res.data : await finalPdf(res.data, meta.sign) };
       };
       const t = (base.match(/<title>([^<]*)<\/title>/) || [])[1] || 'Sales Order';
       let r, page, blob;

@@ -5,8 +5,8 @@
  *   const b = await require('./chrome').lease();   // looks like a browser: b.newPage(), b.close()
  *   const page = await b.newPage(); …; await b.close();   // close() shuts only the tabs this lease opened
  *
- * Chrome starts on first use, starts again if it crashed, and is closed after 10 minutes with no work. */
-const IDLE_MS = 10 * 60 * 1000;
+ * Chrome starts on first use, starts again if it crashed, and is closed after 30 minutes with no work. */
+const IDLE_MS = 30 * 60 * 1000;
 let browserP = null;
 let busy = 0;
 let idleT = null;

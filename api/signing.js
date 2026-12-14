@@ -147,12 +147,23 @@ router.post('/apply', async (req, res) => {
   const { companyId, type, id, pdf } = req.body || {};
   const buf = Buffer.from(String(pdf || ''), 'base64');
   if (!buf.length) return res.status(400).json({ error: 'No PDF.' });
-  const stamps = (readJ(docFile(companyId, type, id), {}).stamps || []);
   res.setHeader('Content-Type', 'application/pdf');
-  if (!stamps.length) return res.send(buf);
+  if (!(readJ(docFile(companyId, type, id), {}).stamps || []).length) return res.send(buf);
   try {
-    const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+    const { PDFDocument } = require('pdf-lib');
     const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+    await stampDoc(doc, companyId, type, id);
+    res.send(Buffer.from(await doc.save()));
+  } catch (e) { res.status(500).json({ error: 'Could not sign the PDF pages: ' + e.message }); }
+});
+
+/* the saved page signatures of a document drawn on a pdf-lib PDFDocument (in place) — used by /apply and by
+   the print packs / print merge, so the PDF does not have to travel to the browser and back to be signed */
+async function stampDoc(doc, companyId, type, id) {
+  const stamps = (readJ(docFile(companyId, type, id), {}).stamps || []);
+  if (!stamps.length) return 0;
+  {
+    const { StandardFonts, rgb } = require('pdf-lib');
     const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
     const imgs = {};
     const pages = doc.getPages();
@@ -179,11 +190,12 @@ router.post('/apply', async (req, res) => {
         pg.drawText(date, { x: x + (box - font.widthOfTextAtSize(date, 7.5)) / 2, y: y - 21, size: 7.5, font, color: rgb(0, 0, 0) });
       });
     }
-    res.send(Buffer.from(await doc.save()));
-  } catch (e) { res.status(500).json({ error: 'Could not sign the PDF pages: ' + e.message }); }
-});
+  }
+  return stamps.length;
+}
 
 module.exports = router;
+module.exports.stampDoc = stampDoc;
 module.exports.sigData = sigData;
 module.exports.fullUser = fullUser;
 module.exports.nameOf = nameOf;

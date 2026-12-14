@@ -638,7 +638,7 @@ router.post('/:orderId/print-pack', async (req, res) => {
   try {
     const so = jstore.readOne('SalesOrder', companyId, req.params.orderId);
     if (!so) return res.status(404).json({ error: 'Sales order not found' });
-    const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+    const { PDFDocument } = require('pdf-lib');
     browser = await require('./chrome').lease();
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
@@ -646,11 +646,10 @@ router.post('/:orderId/print-pack', async (req, res) => {
     await browser.close(); browser = null;
 
     const out = await PDFDocument.load(soPdf);
-    const font = await out.embedFont(StandardFonts.HelveticaBold);
     const docsDir = path.resolve(docsBase(companyId, req.params.orderId));
     const files = [...(so.specFiles || []).map(f => ({ ...f, kind: 'Specification' })), ...(so.attachments || so.documents || []).map(f => ({ ...f, kind: 'Attachment' }))]
       .filter(f => f && f.fileName);
-    const seen = new Set(), notPrinted = [];
+    const seen = new Set(), notPrinted = [], take = [];
     for (const f of files) {
       if (seen.has(f.fileName)) continue;
       seen.add(f.fileName);
@@ -659,28 +658,17 @@ router.post('/:orderId/print-pack', async (req, res) => {
       if (!fs.existsSync(fp)) fp = path.resolve(docsDir, 'specs', base);
       const label = f.name || f.fileName;
       if (!fp.startsWith(docsDir + path.sep) || !fs.existsSync(fp)) { notPrinted.push(`${label} (missing)`); continue; }
-      const ext = path.extname(fp).toLowerCase();
-      try {
-        const buf = fs.readFileSync(fp);
-        if (ext === '.pdf') {
-          const src = await PDFDocument.load(buf, { ignoreEncryption: true });
-          (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
-        } else if (['.png', '.jpg', '.jpeg'].includes(ext)) {
-          const img = ext === '.png' ? await out.embedPng(buf) : await out.embedJpg(buf);
-          const W = 595.28, H = 841.89, M = 28, top = 24;   // A4 in points
-          const pg = out.addPage([W, H]);
-          const title = `${f.kind}: ${label}${f.itemName ? ` (${f.itemName})` : ''} — SO ${so.orderNo || so.orderId}`.replace(/[^\x20-\x7E]/g, ' ');
-          pg.drawText(title.slice(0, 110), { x: M, y: H - M - 10, size: 9, font, color: rgb(0, 0, 0) });
-          const k = Math.min((W - 2 * M) / img.width, (H - 2 * M - top) / img.height, 1.6);
-          const w = img.width * k, h = img.height * k;
-          pg.drawImage(img, { x: (W - w) / 2, y: H - M - top - h, width: w, height: h });
-        } else notPrinted.push(label);
-      } catch { notPrinted.push(`${label} (could not be read)`); }
+      take.push({ fp, label, title: `${f.kind}: ${label}${f.itemName ? ` (${f.itemName})` : ''} — SO ${so.orderNo || so.orderId}` });
     }
+    // the files (put together once and kept until they change), then the saved page signatures — on the server,
+    // so the big PDF does not go to the browser and back to be signed
+    notPrinted.push(...await require('./packFiles').appendFiles(out, take, path.join(docsDir, '.print-cache')));
+    const sign = req.body?.sign;
+    if (sign && sign.type && sign.id) { try { await require('./signing').stampDoc(out, companyId, sign.type, sign.id); res.setHeader('X-Signed', '1'); } catch { /* unsigned */ } }
     const bytes = await out.save();
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('X-Not-Printed', encodeURIComponent(JSON.stringify(notPrinted)));
-    res.setHeader('Access-Control-Expose-Headers', 'X-Not-Printed');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Not-Printed, X-Signed');
     res.send(Buffer.from(bytes));
   } catch (e) {
     if (browser) { try { await browser.close(); } catch { /* closed */ } }
