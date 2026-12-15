@@ -329,7 +329,7 @@ export default function AdminUsers() {
       </div>
 
       {/* Search */}
-      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search name, username, email…"
+      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search name, user ID, email…"
         style={{ ...inp(), height:34, marginBottom:12, width:'100%', boxSizing:'border-box' }}/>
 
       {/* Table */}
@@ -337,7 +337,7 @@ export default function AdminUsers() {
         <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5, fontFamily:F }}>
           <thead>
             <tr style={{ background:'#f8faff', borderBottom:`2px solid ${BD}` }}>
-              {['#','Name','Username','Email / Phone','Role','Status','Permissions',''].map((h,i)=>(
+              {['#','Name','User ID','Email / Phone','Role','Status','Permissions',''].map((h,i)=>(
                 <th key={i} style={{ padding:'9px 10px', textAlign:'left', fontSize:10.5, fontWeight:700, color:'#374151', borderBottom:`1px solid ${BD}` }}>{h}</th>
               ))}
             </tr>
@@ -366,7 +366,7 @@ export default function AdminUsers() {
                       </div>
                     </div>
                   </td>
-                  <td style={{ padding:'8px 10px', fontFamily:'monospace', fontSize:11.5, color:'#374151' }}>@{u.username}</td>
+                  <td style={{ padding:'8px 10px', fontFamily:'monospace', fontSize:11.5, color:'#374151', fontWeight:600 }}>{u.username||'—'}</td>
                   <td style={{ padding:'8px 10px', color:'#374151', fontSize:11.5 }}>
                     <div>{u.email||'—'}</div>
                     {u.phone && <div style={{ fontSize:10.5, color:'#9ca3af' }}>{u.phone}</div>}

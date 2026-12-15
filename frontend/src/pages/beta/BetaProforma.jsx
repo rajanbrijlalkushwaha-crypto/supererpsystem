@@ -782,7 +782,7 @@ tr.net td { font-weight:bold; font-size:12pt; padding:6px 6px !important; backgr
 <table>
   <colgroup><col style="width:36%"><col style="width:36%"><col style="width:28%"></colgroup>
   <tbody><tr>
-    <td>${party('Buyer (Bill To)', o.customerName || pi.customerName, o.address, [o.customerCity, o.customerPincode].filter(Boolean).join(' - '), o.customerGstin, o.customerState, [o.billToContact || o.contactPerson, o.billToMobile || o.mobile].filter(Boolean).join(', '))}</td>
+    <td>${party(`Buyer (Bill To)${o.billPartyId && String(o.billPartyId) !== String(o.customerCode) ? ` &nbsp;·&nbsp; Client ID ${esc(o.billPartyId)}` : ''}`, o.billToName || o.customerName || pi.customerName, o.address, [o.customerCity, o.customerPincode].filter(Boolean).join(' - '), o.customerGstin, o.customerState, [o.billToContact || o.contactPerson, o.billToMobile || o.mobile].filter(Boolean).join(', '))}</td>
     <td>${party('Consignee (Ship To)', o.shipToName || o.customerName || '', o.shipToAddress || o.address, [o.shipToCity, o.shipToPincode].filter(Boolean).join(' - '), o.shipToGstin || o.customerGstin, o.shipToState || o.customerState, [o.shipToContact, o.shipToMobile].filter(Boolean).join(', '))}</td>
     <td><div class="lbl">Milestone</div><div class="val">${esc(pi.milestone || '—')}</div>
       <div class="lbl" style="margin-top:5px">Payment Terms</div><div><b>${esc(o.paymentTerms || '—')}</b></div></td>
