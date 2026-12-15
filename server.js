@@ -101,6 +101,7 @@ app.use('/api/tally',             require('./api/tally'));
 app.use('/api/tally-reports',     require('./api/tallyReports'));   // read-only Balance Sheet / P&L from Tally
 app.use('/api/manufacturing',     require('./api/manufacturing'));
 app.use('/api/stock',             require('./api/stock'));
+app.use('/api/stock-manual',      require('./api/stockManual'));   // Beta Stock: material added / taken out by hand
 app.use('/api/projects',          require('./api/projects'));
 app.use('/api/bills',             require('./api/bills'));
 app.use('/api/edit-lock',         require('./api/editLock'));
