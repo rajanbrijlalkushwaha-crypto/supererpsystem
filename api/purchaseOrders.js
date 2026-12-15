@@ -401,7 +401,7 @@ router.post('/:orderId/print-pack', async (req, res) => {
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
     const { PDFDocument } = require('pdf-lib');
     browser = await require('./chrome').lease();
-    const page = await browser.newPage();
+    const page = await require('./chrome').localOnly(await browser.newPage());   // the app's own files only — never waits on the network
     await page.setContent(html, { waitUntil: 'load' });
     const poPdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
     await browser.close(); browser = null;

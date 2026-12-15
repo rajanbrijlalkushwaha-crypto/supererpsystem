@@ -363,6 +363,9 @@ router.get('/manufacturing-orders', async (req, res) => {
 });
 
 // ── LOCATIONS ───────────────────────────────────────────────────────────────────
+/* the full address of a location (kept in the JSON record next to name / address / city) */
+const LOC_EXTRA = ['address2', 'district', 'state', 'stateCode', 'pincode', 'country', 'gstin', 'contactPerson', 'phone', 'email'];
+const locExtra = body => Object.fromEntries(LOC_EXTRA.filter(k => body[k] !== undefined).map(k => [k, String(body[k] == null ? '' : body[k]).trim()]));
 
 router.get('/locations', async (req, res) => {
   try {
@@ -409,7 +412,7 @@ router.post('/locations', async (req, res) => {
 
     // JSON fallback
     const id = nextLocId(companyId);
-    const record = { id, companyId, name, address, city, type, capacity, status, notes, createdAt: new Date().toISOString() };
+    const record = { id, companyId, name, address, city, ...locExtra(req.body), type, capacity, status, notes, createdAt: new Date().toISOString() };
     saveLocationJson(companyId, id, record);
     res.json({ success: true, id, message: `Location created with ID: ${id}` });
   } catch (e) {
@@ -459,7 +462,7 @@ router.put('/locations/:id', async (req, res) => {
     const fp = locFile(companyId, req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Location not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
-    const updated = { ...existing, name, address, city, type, capacity, status, notes };
+    const updated = { ...existing, name, address, city, ...locExtra(req.body), type, capacity, status, notes, updatedAt: new Date().toISOString() };
     saveLocationJson(companyId, req.params.id, updated);
     res.json({ success: true, message: 'Location updated' });
   } catch (e) {

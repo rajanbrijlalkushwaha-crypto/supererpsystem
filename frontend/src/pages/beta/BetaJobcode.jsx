@@ -16,6 +16,8 @@ import { printDepList, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, words, hit } from './BetaAccKit';
 import { printJobCost } from './BetaJobcodePrint';
 import { vendorCode, withCode, VCode, useVendorCodes } from './vendorCode';
+import { dispatchOf } from './BetaDispatch';
+import { stOf as jsStOf } from './BetaJobSheet';
 
 const n = v => Number(v) || 0;
 const r = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -39,7 +41,9 @@ const CSS = `
   border-right:1px solid #B9D0D3; border-bottom:1px solid #A9CDD2; }
 .jw thead tr:nth-child(2) th { top:30px; }
 .jw th.g { text-align:center; letter-spacing:.6px; text-transform:uppercase; font-size:11px; font-weight:800; color:#03444f; background:#C3E1E5; }
-.jw th.g.po, .jw th.g.ex, .jw th.g.st { background:#C3E1E5; }
+.jw th.g.po, .jw th.g.mf, .jw th.g.ex, .jw th.g.st { background:#C3E1E5; }
+.jw .dsp { display:inline-block; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; background:#F4F3FF; color:#5925DC; }
+.jw .dsp.part { background:#FFFAEB; color:#B54708; }
 .jw th.r, .jw td.r { text-align:right; }
 .jw td { padding:0 9px; height:26px; vertical-align:middle; white-space:nowrap; background:#fff; border-right:1px solid #D5E3E5; }
 .jw .s1 { border-left:1px solid #9FC3C8; }                  /* start of a block: Sales order | Purchase order | Expense | Status */
@@ -71,8 +75,9 @@ export default function BetaJobcode() {
     if (!companyId) return;
     const get = (u, d, extra) => axios.get(u, { params: { companyId, ...extra } }).then(x => x.data).catch(() => d);
     Promise.all([get('/api/sales-orders', []), get('/api/purchase-orders', []), get('/api/accounts/dues', {}), get('/api/accounts/expenses', []),
-      get('/api/accounts/payments', []), get('/api/bills', [], { type: 'purchase' }), get('/api/bills', [], { type: 'sales' })])
-      .then(([so, po, dues, ex, pay, pb, sb]) => setData({ so: arr(so), po: arr(po), cd: arr(dues?.clientDues), vd: arr(dues?.vendorDues), ex: arr(ex), pay: arr(pay), pb: arr(pb), sb: arr(sb) }));
+      get('/api/accounts/payments', []), get('/api/bills', [], { type: 'purchase' }), get('/api/bills', [], { type: 'sales' }),
+      get('/api/delivery-challans', []), get('/api/manufacturing/job-sheets', [])])
+      .then(([so, po, dues, ex, pay, pb, sb, dc, js]) => setData({ so: arr(so), po: arr(po), cd: arr(dues?.clientDues), vd: arr(dues?.vendorDues), ex: arr(ex), pay: arr(pay), pb: arr(pb), sb: arr(sb), dc: arr(dc), js: arr(js) }));
   }, [companyId, reload]);
   const vcVer = useVendorCodes(companyId);
   const jobs = useMemo(() => (data ? buildJobs(data) : null), [data, vcVer]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -93,7 +98,10 @@ export default function BetaJobcode() {
 const arr = v => (Array.isArray(v) ? v : []);
 
 /* one row per sales order, with everything linked to it */
-function buildJobs({ so, po, cd, vd, ex, pay, pb, sb }) {
+function buildJobs({ so, po, cd, vd, ex, pay, pb, sb, dc = [], js = [] }) {
+  // delivery challans per order (only a DC sends material) and job sheets per order (made in our factory)
+  const dcBy = {}; dc.filter(d => d && !['deleted', 'cancelled'].includes(d.status)).forEach(d => { const k = k0(d.linkedSalesOrderId || d.orderId); if (k) (dcBy[k] = dcBy[k] || []).push(d); });
+  const jsBy = {}; js.filter(x => x && !['cancelled', 'rejected'].includes(x.status)).forEach(x => { const k = k0(x.soId); if (k) (jsBy[k] = jsBy[k] || []).push(x); });
   const expPaid = e => pay.filter(p => p.type === 'payment' && p.status !== 'rejected' && (k0(p.expenseId) === k0(e.expenseId) || k0(p.orderId) === k0(e.expenseId)))
     .reduce((t, p) => t + n(p.amount), 0);
   return so.filter(o => !o.tallyImported && !['draft', 'rejected', 'cancelled'].includes(o.status)).map(o => {
@@ -112,6 +120,14 @@ function buildJobs({ so, po, cd, vd, ex, pay, pb, sb }) {
       const base = n(e.amount), total = n(e.grandTotal) || base + base * n(e.taxRate) / 100;
       return { e, date: e.date, category: e.expenseCategory || e.category, desc: e.description || e.notes || '', party: withCode(e.vendorName || e.vendor || e.ledgerName || e.paidBy || '', vendorCode({ vendorId: e.vendorId || (e.partyKind === 'vendor' ? e.ledgerId : ''), vendorName: e.vendorName || e.vendor || e.ledgerName || e.paidBy })), base, total, paid: Math.min(total, expPaid(e)) };
     });
+    // per order line: qty sent on DCs vs ordered → "Dispatched"
+    const disp = {};
+    try { dispatchOf(o, dcBy[id] || [], []).lines.forEach(l => { disp[l.idx] = { sent: n(l.sent), ordered: n(l.ordered) }; }); } catch { /* an odd order — no dispatch info */ }
+    const mfList = (jsBy[id] || []).sort((a, b) => n(a.id) - n(b.id)).map(x => {
+      const out = (x.outputItems || []).length ? x.outputItems : [{ itemName: x.itemName, mfgQty: x.qtyRequired, uom: x.uom }];
+      return { js: x, no: x.jobNo || `JS-${x.id}`, loc: x.locationName || '', status: x.status, produced: n(x.qtyProduced),
+        required: out.reduce((t, it) => t + n(it.mfgQty != null ? it.mfgQty : it.qty), 0), items: out };
+    });
     const soValue = n(o.grandTotal || o.amount), soTaxable = n(o.subTotal) || soValue - n(o.totalGST);
     const received = due ? n(due.received ?? due.paymentsReceived ?? due.totalPaid) : 0;
     const clientDue = due ? Math.max(0, n(due.due ?? due.balance)) : Math.max(0, soValue - received);
@@ -123,9 +139,9 @@ function buildJobs({ so, po, cd, vd, ex, pay, pb, sb }) {
     const clientOk = clientDue <= 0.5, vendorOk = poDue <= 0.5, expOk = unpaidExp === 0;
     const margin = soTaxable - poTaxable - expBase;
     return { id, so: o, no: o.orderNo || `SO-${o.orderId}`, client: o.customerName || o.clientName || '—', date: o.orderDate || o.date, fy: fyOf(o.orderDate || o.date),
-      soValue, soTaxable, received, clientDue, billed, poList, poTaxable, poValue, poPaid, poDue, expList, expBase, expTotal, expPaid: expPaidT, unpaidExp,
+      soValue, soTaxable, received, clientDue, billed, disp, mfList, poList, poTaxable, poValue, poPaid, poDue, expList, expBase, expTotal, expPaid: expPaidT, unpaidExp,
       margin, marginPct: soTaxable ? margin / soTaxable * 100 : 0, clientOk, vendorOk, expOk, canClose: clientOk && vendorOk && expOk, closed: o.status === 'closed',
-      text: `${o.orderNo} ${o.orderId} ${o.customerName} ${o.clientName} ${o.customerPO} ${(o.items || []).map(i => `${i.description} ${i.itemName}`).join(' ')} ${poList.map(p => `${p.vendor} ${p.no} ${p.items}`).join(' ')}` };
+      text: `${o.orderNo} ${o.orderId} ${o.customerName} ${o.clientName} ${o.customerPO} ${(o.items || []).map(i => `${i.description} ${i.itemName}`).join(' ')} ${poList.map(p => `${p.vendor} ${p.no} ${p.items}`).join(' ')} ${mfList.map(m => `${m.no} ${m.loc} ${m.items.map(i => i.itemName).join(' ')}`).join(' ')}` };
   }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || n(b.so.orderId) - n(a.so.orderId));
 }
 
@@ -138,7 +154,7 @@ function JobSheet({ jobs, company, user, slot, companyId, onChanged }) {
   const [ask, setAsk] = useState(null);          // rename: { j }
   const [newNo, setNewNo] = useState('');
   const [busy, setBusy] = useState(false);
-  const [show, setShowS] = useState(() => { try { return { so: true, po: true, ex: true, ...JSON.parse(localStorage.getItem('bx-jc-show') || '{}') }; } catch { return { so: true, po: true, ex: true }; } });
+  const [show, setShowS] = useState(() => { try { return { so: true, po: true, mf: true, ex: true, ...JSON.parse(localStorage.getItem('bx-jc-show') || '{}') }; } catch { return { so: true, po: true, mf: true, ex: true }; } });
   const setShow = f => setShowS(o => { const x = f(o); try { localStorage.setItem('bx-jc-show', JSON.stringify(x)); } catch { /* private mode */ } return x; });
   useClearSel(ask ? null : selId, setSelId, '.jw tbody, .sb-tools, .sb-ask, .cpv-ov, .jc-show');
   const canEdit = can(user, 'project', 'edit');
@@ -189,7 +205,7 @@ function JobSheet({ jobs, company, user, slot, companyId, onChanged }) {
           <div>Vendor dues<b style={{ color: '#B54708' }}>₹ {short(T.poDue || 0)}</b></div>
           <div>Expenses<b>₹ {short(T.expTotal || 0)}</b></div>
         </div>
-        <span className="jc-show">Show:{[['so', 'Sales order'], ['po', 'Purchase order'], ['ex', 'Expense']].map(([k, l]) => (
+        <span className="jc-show">Show:{[['so', 'Sales order'], ['po', 'Purchase order'], ['mf', 'Factory'], ['ex', 'Expense']].map(([k, l]) => (
           <label key={k}><input type="checkbox" checked={show[k]} onChange={() => setShow(o => ({ ...o, [k]: !o[k] }))} />{l}</label>))}</span>
       </div>
       <WideTable list={list} loading={jobs === null} selId={selId} setSelId={setSelId} T={T} show={show}
@@ -201,40 +217,47 @@ function JobSheet({ jobs, company, user, slot, companyId, onChanged }) {
 function linesOf(j) {
   const so = j.so.items || [];
   const po = j.poList.flatMap(p => { const it = p.po.items || []; return (it.length ? it : [null]).map((x, k) => ({ p, it: x, first: k === 0, span: Math.max(1, it.length) })); });
-  const N = Math.max(1, so.length, po.length, j.expList.length);
-  return Array.from({ length: N }, (_, i) => ({ so: so[i] || null, po: po[i] || null, ex: j.expList[i] || null, poTail: i >= po.length }));
+  const mf = (j.mfList || []).flatMap(m => m.items.map((x, k) => ({ m, it: x, first: k === 0, span: m.items.length })));
+  const N = Math.max(1, so.length, po.length, mf.length, j.expList.length);
+  return Array.from({ length: N }, (_, i) => ({ i, so: so[i] || null, po: po[i] || null, mf: mf[i] || null, ex: j.expList[i] || null, poTail: i >= po.length, mfTail: i >= mf.length }));
 }
 const soAmt = it => n(it.qty || it.quantity) * n(it.rate);
 const poAmt = it => { const b = n(it.qty || it.quantity) * n(it.rate), d = it.discountType === '%' ? b * n(it.discount) / 100 : n(it.discount); return b - d; };
 const nm = it => it.description || it.itemName || it.name || '';
+const q3 = v => { const x = Math.round(n(v) * 1000) / 1000; return String(x); };
+/* "Dispatched" (all of the line sent on DCs), "3 of 5" (part), "" (nothing yet) */
+const dispText = (j, i) => { const d = (j.disp || {})[i]; if (!d || !d.ordered) return ''; return d.sent >= d.ordered - 1e-9 ? 'Dispatched' : d.sent > 0 ? `${q3(d.sent)} of ${q3(d.ordered)} sent` : ''; };
+const mfQty = it => n(it.mfgQty != null ? it.mfgQty : it.qty);
 
 /* Excel in the same layout — one line per item */
 
 /* Excel in the same layout — one line per item */
 export function jobcodeExcel(list, fy) {
-  const head = ['Jobcode', 'Client', 'Order date', 'Client PO', 'SO product', 'SO qty', 'SO rate', 'SO amount', 'GST %', 'Order value', 'Received', 'Client dues',
+  const head = ['Jobcode', 'Client', 'Order date', 'Client PO', 'SO product', 'SO qty', 'Dispatched', 'SO rate', 'SO amount', 'GST %', 'Order value', 'Received', 'Client dues',
     'Vendor', 'PO no.', 'PO date', 'PO product', 'PO qty', 'PO rate', 'PO amount', 'PO value', 'Paid', 'PO dues',
+    'Job sheet', 'Factory location', 'Making', 'Job qty', 'Produced', 'Job status',
     'Exp. date', 'Expense', 'Paid to', 'Exp. amount', 'Exp. paid', 'Status'];
   const rows = [];
   list.forEach(j => linesOf(j).forEach((ln, i) => {
     const f = i === 0, p = ln.po;
     rows.push([f ? j.no : '', f ? j.client : '', f ? dmy(j.date) : '', f ? j.so.customerPO || '' : '',
-      ln.so ? nm(ln.so) : '', ln.so ? n(ln.so.qty || ln.so.quantity) : '', ln.so ? n(ln.so.rate) : '', ln.so ? r(soAmt(ln.so)) : '', ln.so ? n(ln.so.gst || ln.so.gstPercent) : '',
+      ln.so ? nm(ln.so) : '', ln.so ? n(ln.so.qty || ln.so.quantity) : '', ln.so ? dispText(j, ln.i) : '', ln.so ? n(ln.so.rate) : '', ln.so ? r(soAmt(ln.so)) : '', ln.so ? n(ln.so.gst || ln.so.gstPercent) : '',
       f ? r(j.soValue) : '', f ? r(j.received) : '', f ? r(j.clientDue) : '',
       p?.first ? withCode(p.p.vendor, p.p.code) : '', p?.first ? p.p.no : '', p?.first ? dmy(p.p.date) : '', p?.it ? nm(p.it) : '', p?.it ? n(p.it.qty || p.it.quantity) : '', p?.it ? n(p.it.rate) : '', p?.it ? r(poAmt(p.it)) : '',
       p?.first ? r(p.p.total) : '', p?.first ? r(p.p.paid) : '', p?.first ? r(p.p.due) : '',
+      ln.mf?.first ? ln.mf.m.no : '', ln.mf?.first ? ln.mf.m.loc : '', ln.mf ? ln.mf.it.itemName || '' : '', ln.mf ? mfQty(ln.mf.it) : '', ln.mf?.first ? ln.mf.m.produced : '', ln.mf?.first ? jsStOf(ln.mf.m.status)[1] : '',
       ln.ex ? dmy(ln.ex.date) : '', ln.ex ? [ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ') : '', ln.ex ? ln.ex.party : '', ln.ex ? r(ln.ex.total) : '', ln.ex ? r(ln.ex.paid) : '',
       f ? stOf(j.so.status)[0] : '']);
   }));
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
-  ws['!cols'] = head.map(h => ({ wch: /product|Client$|Vendor|Expense$|Paid to/.test(h) ? 28 : 13 }));
+  ws['!cols'] = head.map(h => ({ wch: /product|Client$|Vendor|Expense$|Paid to|Making|location/.test(h) ? 28 : 13 }));
   ws['!freeze'] = { xSplit: 2, ySplit: 1 };
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Jobcodes');
   XLSX.writeFile(wb, `Jobcodes_${fy || 'all'}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
-  const all = 2 + (show.so ? 10 : 0) + (show.po ? 10 : 0) + (show.ex ? 5 : 0) + 1;
+  const all = 2 + (show.so ? 11 : 0) + (show.po ? 10 : 0) + (show.mf ? 6 : 0) + (show.ex ? 5 : 0) + 1;
   const blanks = (cnt, rs, text) => Array.from({ length: cnt }, (_, i) => <td key={i} rowSpan={rs} className={i ? 'nil' : 'nil s1'}>{i ? '' : text}</td>);
   const money = (v, c, extra = {}) => <td className="r top" {...extra} style={{ color: v > 0.5 ? c : '#98A2B3', fontWeight: v > 0.5 ? 600 : 400 }}>{amt(v)}</td>;
   return (
@@ -242,15 +265,17 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
       <table className="jw">
         <thead>
           <tr>
-            <th colSpan={show.so ? 12 : 2} className="g so">Sales order</th>
+            <th colSpan={show.so ? 13 : 2} className="g so">Sales order</th>
             {show.po && <th colSpan={10} className="g po s1">Purchase order</th>}
+            {show.mf && <th colSpan={6} className="g mf s1">Factory (job sheet)</th>}
             {show.ex && <th colSpan={5} className="g ex s1">Expense</th>}
             <th rowSpan={2} className="g st s1">Status</th>
           </tr>
           <tr>
             <th className="k1">Order ID</th><th className="k2">Client name</th>
-            {show.so && <><th className="so">Order date</th><th className="so">Client PO</th><th className="so">Product</th><th className="so r">Qty</th><th className="so r">Rate</th><th className="so r">Amount</th><th className="so r">GST</th><th className="so r">Order value</th><th className="so r">Received</th><th className="so r">Dues</th></>}
+            {show.so && <><th className="so">Order date</th><th className="so">Client PO</th><th className="so">Product</th><th className="so r">Qty</th><th className="so">Dispatched</th><th className="so r">Rate</th><th className="so r">Amount</th><th className="so r">GST</th><th className="so r">Order value</th><th className="so r">Received</th><th className="so r">Dues</th></>}
             {show.po && <><th className="po s1">Vendor</th><th className="po">PO no.</th><th className="po">PO date</th><th className="po">Product</th><th className="po r">Qty</th><th className="po r">Rate</th><th className="po r">Amount</th><th className="po r">PO value</th><th className="po r">Paid</th><th className="po r">Dues</th></>}
+            {show.mf && <><th className="mf s1">Job sheet</th><th className="mf">Location</th><th className="mf">Making</th><th className="mf r">Qty</th><th className="mf r">Produced</th><th className="mf">Job status</th></>}
             {show.ex && <><th className="ex s1">Date</th><th className="ex">Expense</th><th className="ex">Paid to</th><th className="ex r">Amount</th><th className="ex r">Paid</th></>}
           </tr>
         </thead>
@@ -263,15 +288,23 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
                     {k === 0 && <><td rowSpan={N} className="k1 top"><span className="mono">{j.no}</span></td><td rowSpan={N} className="k2 b top" title={j.client}>{j.client}</td></>}
                     {show.so && <>
                       {k === 0 && <><td rowSpan={N} className="top">{dmy(j.date)}</td><td rowSpan={N} className="top tx" style={{ maxWidth: 170 }} title={j.so.customerPO || ''}>{j.so.customerPO || '—'}</td></>}
-                      {ln.so ? <><td className="tx" title={nm(ln.so)}>{nm(ln.so)}</td><td className="r">{n(ln.so.qty || ln.so.quantity)} {ln.so.unit || ''}</td><td className="r">{amt(ln.so.rate)}</td><td className="r">{amt(soAmt(ln.so))}</td><td className="r">{n(ln.so.gst || ln.so.gstPercent)}%</td></> : <><td /><td /><td /><td /><td /></>}
+                      {ln.so ? <><td className="tx" title={nm(ln.so)}>{nm(ln.so)}</td><td className="r">{n(ln.so.qty || ln.so.quantity)} {ln.so.unit || ''}</td><td>{(() => { const t = dispText(j, ln.i); return t ? <span className={`dsp${t === 'Dispatched' ? '' : ' part'}`}>{t === 'Dispatched' ? '✓ Dispatched' : t}</span> : <span style={{ color: '#98A2B3' }}>—</span>; })()}</td><td className="r">{amt(ln.so.rate)}</td><td className="r">{amt(soAmt(ln.so))}</td><td className="r">{n(ln.so.gst || ln.so.gstPercent)}%</td></> : <><td /><td /><td /><td /><td /><td /></>}
                       {k === 0 && <><td rowSpan={N} className="r top"><b>{amt(j.soValue)}</b></td>{money(j.received, '#067647', { rowSpan: N })}{money(j.clientDue, '#B42318', { rowSpan: N })}</>}
                     </>}
                     {show.po && (ln.poTail
-                      ? (k === 0 || lines[k - 1].poTail === false ? blanks(10, N - k, j.poList.length ? '' : 'No PO linked') : null)
+                      ? (k === 0 || lines[k - 1].poTail === false ? blanks(10, N - k, j.poList.length ? '' : j.mfList.length ? 'No PO — made in our factory' : 'No PO linked') : null)
                       : <>
                         {ln.po.first && <><td rowSpan={ln.po.span} className="s1 tx b top" style={{ maxWidth: 200 }} title={withCode(ln.po.p.vendor, ln.po.p.code)}>{ln.po.p.vendor}<VCode c={ln.po.p.code} /></td><td rowSpan={ln.po.span} className="top">{ln.po.p.no}</td><td rowSpan={ln.po.span} className="top">{dmy(ln.po.p.date)}</td></>}
                         {ln.po.it ? <><td className="tx" title={nm(ln.po.it)}>{nm(ln.po.it)}</td><td className="r">{n(ln.po.it.qty || ln.po.it.quantity)} {ln.po.it.unit || ''}</td><td className="r">{amt(ln.po.it.rate)}</td><td className="r">{amt(poAmt(ln.po.it))}</td></> : <><td /><td /><td /><td /></>}
                         {ln.po.first && <><td rowSpan={ln.po.span} className="r top"><b>{amt(ln.po.p.total)}</b></td>{money(ln.po.p.paid, '#067647', { rowSpan: ln.po.span })}{money(ln.po.p.due, '#B54708', { rowSpan: ln.po.span })}</>}
+                      </>)}
+                    {show.mf && (ln.mfTail
+                      ? (k === 0 || lines[k - 1].mfTail === false ? blanks(6, N - k, j.mfList.length ? '' : 'No job sheet') : null)
+                      : <>
+                        {ln.mf.first && <><td rowSpan={ln.mf.span} className="s1 top"><span className="mono">{ln.mf.m.no}</span></td><td rowSpan={ln.mf.span} className="top tx" style={{ maxWidth: 170 }} title={ln.mf.m.loc}>{ln.mf.m.loc || '—'}</td></>}
+                        <td className="tx" title={ln.mf.it.itemName || ''}>{ln.mf.it.itemName || '—'}</td><td className="r">{q3(mfQty(ln.mf.it))} {ln.mf.it.uom || ln.mf.it.unit || ''}</td>
+                        {ln.mf.first && <><td rowSpan={ln.mf.span} className="r top">{ln.mf.m.produced ? <b>{q3(ln.mf.m.produced)}</b> : <span style={{ color: '#98A2B3' }}>0</span>}{ln.mf.m.required ? <span style={{ color: '#667085' }}> / {q3(ln.mf.m.required)}</span> : ''}</td>
+                          <td rowSpan={ln.mf.span} className="top">{(() => { const [, l2, bg2, fg2] = jsStOf(ln.mf.m.status); return <span className="ac-pill" style={{ background: bg2, color: fg2 }}>{l2}</span>; })()}</td></>}
                       </>)}
                     {show.ex && (ln.ex
                       ? <><td className="s1">{dmy(ln.ex.date)}</td><td className="tx" title={[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}>{[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}</td><td className="tx" style={{ maxWidth: 180 }} title={ln.ex.party || ''}>{ln.ex.party || '—'}</td><td className="r">{amt(ln.ex.total)}</td><td className="r" style={{ color: ln.ex.paid < ln.ex.total - 0.5 ? '#B42318' : '#067647' }}>{amt(ln.ex.paid)}</td></>
@@ -281,8 +314,9 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
               </tbody>); })}
         {list.length > 1 && <tfoot><tr>
           <td className="k1">Total</td><td className="k2">{list.length} jobcodes</td>
-          {show.so && <><td /><td /><td /><td /><td /><td className="r">{amt(T.soTaxable)}</td><td /><td className="r">{amt(T.soValue)}</td><td className="r">{amt(T.received)}</td><td className="r">{amt(T.clientDue)}</td></>}
+          {show.so && <><td /><td /><td /><td /><td /><td /><td className="r">{amt(T.soTaxable)}</td><td /><td className="r">{amt(T.soValue)}</td><td className="r">{amt(T.received)}</td><td className="r">{amt(T.clientDue)}</td></>}
           {show.po && <><td className="s1" /><td /><td /><td /><td /><td /><td className="r">{amt(T.poTaxable)}</td><td className="r">{amt(T.poValue)}</td><td className="r">{amt(T.poPaid)}</td><td className="r">{amt(T.poDue)}</td></>}
+          {show.mf && <><td className="s1" /><td /><td /><td /><td /><td /></>}
           {show.ex && <><td className="s1" /><td /><td /><td className="r">{amt(T.expTotal)}</td><td className="r">{amt(T.expPaid)}</td></>}
           <td className="s1" />
         </tr></tfoot>}

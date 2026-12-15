@@ -18,6 +18,7 @@ import { ACC_CSS, today, words, hit, Picker } from './BetaAccKit';
 import { printJobSheet } from './BetaMfgPrint';
 import { useMfg, rawStock, bomFor, bomNeed } from './BetaMfgLib';
 import { poQtyOf } from './BetaPOForm';
+import { LocationForm, LocationList, locAddress } from './BetaMfgLocation';
 
 const ST = [['pending', 'Draft', '#F2F4F7', '#475467'], ['submitted', 'Submitted', '#EFF8FF', '#175CD3'], ['approved', 'Approved', '#F0F9FF', '#026AA2'],
   ['in-progress', 'In progress', '#FFFAEB', '#B54708'], ['completed', 'Completed', '#ECFDF3', '#067647'], ['rejected', 'Rejected', '#FEF3F2', '#B42318'], ['cancelled', 'Cancelled', '#F2F4F7', '#98A2B3']];
@@ -42,7 +43,8 @@ const toFd = (js, companyId, over = {}, files = [], names = []) => {
 export default function BetaJobSheet() {
   const navigate = useNavigate();
   const { search } = useLocation();
-  const tab = new URLSearchParams(search).get('tab') === 'create' ? 'create' : 'list';
+  const tab0 = new URLSearchParams(search).get('tab');
+  const tab = tab0 === 'create' ? 'create' : tab0 === 'locations' ? 'locations' : 'list';
   const { selectedCompany } = useCompany() || {};
   const { user } = useAuth() || {};
   const companyId = selectedCompany?.companyId;
@@ -51,6 +53,8 @@ export default function BetaJobSheet() {
   const [locations, setLocations] = useState([]);
   const [pos, setPos] = useState([]);
   const [reload, setReload] = useState(0);
+  const [locReload, setLocReload] = useState(0);
+  const [locEdit, setLocEdit] = useState(null);   // null | 'new' | location — the full address form
   const [editing, setEditing] = useState(null);
   const [note, setNote] = useState(null);
   const [slot, setSlot] = useState(null);
@@ -63,25 +67,34 @@ export default function BetaJobSheet() {
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/sales-orders', { params: { companyId } }).then(r => setOrders(Array.isArray(r.data) ? r.data : [])).catch(() => setOrders([]));
-    axios.get('/api/manufacturing/locations', { params: { companyId } }).then(r => setLocations(Array.isArray(r.data) ? r.data : [])).catch(() => setLocations([]));
     // purchase orders: qty bought from a vendor is not made in our factory
     axios.get('/api/purchase-orders', { params: { companyId } }).then(r => setPos(Array.isArray(r.data) ? r.data : [])).catch(() => setPos([]));
   }, [companyId]);
+  useEffect(() => {
+    if (!companyId) return;
+    axios.get('/api/manufacturing/locations', { params: { companyId } }).then(r => setLocations(Array.isArray(r.data) ? r.data : [])).catch(() => setLocations([]));
+  }, [companyId, locReload]);
   if (!can(user, 'jobSheets', 'view')) return <div className="sb"><style>{SALES_CSS}</style><div className="sb-empty" style={{ padding: 30 }}>You are not authorized to see Job Sheets.</div></div>;
-  const cur = editing ? 'create' : (tab === 'create' && canAdd ? 'create' : 'list');
-  const go = k => { setEditing(null); navigate(`/beta/mfg/job-sheet?tab=${k}`); };
+  const cur = editing ? 'create' : tab === 'locations' ? 'locations' : (tab === 'create' && canAdd ? 'create' : 'list');
+  const go = k => { setEditing(null); setLocEdit(null); navigate(`/beta/mfg/job-sheet?tab=${k}`); };
+  const locCan = a => can(user, 'mfgLocations', a) || can(user, 'jobSheets', a);
   return (
     <div className="sb">
       <style>{SALES_CSS + PX_CSS + ACC_CSS + '.js-bar { height:6px; background:#EAECF0; border-radius:99px; overflow:hidden; margin-top:3px; } .js-bar i { display:block; height:100%; background:#067647; }'}</style>
       <div className="sb-tabs" role="tablist">
-        {[['list', 'Job Sheets'], ...(canAdd || editing ? [['create', editing ? `Edit ${editing.jobNo}` : 'Create Job Sheet']] : [])].map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={cur === k} className={`sb-tab${cur === k ? ' on' : ''}`} onClick={() => go(k)}>{l}{k === 'list' && rows && <span className="n">{rows.length}</span>}</button>
+        {[['list', 'Job Sheets'], ...(canAdd || editing ? [['create', editing ? `Edit ${editing.jobNo}` : 'Create Job Sheet']] : []), ['locations', locEdit ? (locEdit === 'new' ? 'Add location' : `Edit ${locEdit.name}`) : 'Locations']].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={cur === k} className={`sb-tab${cur === k ? ' on' : ''}`} onClick={() => go(k)}>{l}{k === 'list' && rows && <span className="n">{rows.length}</span>}{k === 'locations' && !locEdit && <span className="n">{locations.length}</span>}</button>
         ))}
         <div className="sb-slot" ref={setSlot} />
       </div>
       {note && <div className="sb-note" role="status">{note}<button type="button" onClick={() => setNote(null)} aria-label="Dismiss">×</button></div>}
-      {cur === 'create'
-        ? <div className="sb-body"><JobForm key={editing ? editing.id : 'new'} companyId={companyId} edit={editing} orders={orders} locations={locations} jobs={rows || []} pos={pos} mfg={mfg} onCancel={() => go('list')} onSaved={t => { setReload(x => x + 1); setNote(t); go('list'); }} /></div>
+      {cur === 'locations'
+        ? (locEdit
+          ? <div className="sb-body"><LocationForm key={locEdit === 'new' ? 'new' : locEdit.id} companyId={companyId} edit={locEdit === 'new' ? null : locEdit} onCancel={() => setLocEdit(null)} onSaved={(l, t) => { setLocEdit(null); setLocReload(x => x + 1); setNote(t); }} /></div>
+          : <LocationList rows={locations} companyId={companyId} slot={slot} canAdd={locCan('create')} canEdit={locCan('edit')} canDel={locCan('delete')}
+            onAdd={() => { setNote(null); setLocEdit('new'); }} onEdit={l => { setNote(null); setLocEdit(l); }} onChanged={t => { setLocReload(x => x + 1); setNote(t); }} />)
+      : cur === 'create'
+        ? <div className="sb-body"><JobForm key={editing ? editing.id : 'new'} companyId={companyId} edit={editing} orders={orders} locations={locations} onLocAdded={() => setLocReload(x => x + 1)} canAddLoc={locCan('create')} jobs={rows || []} pos={pos} mfg={mfg} onCancel={() => go('list')} onSaved={t => { setReload(x => x + 1); setNote(t); go('list'); }} /></div>
         : <JobList rows={rows} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={j => { setNote(null); setEditing(j); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
     </div>
   );
@@ -189,7 +202,9 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
 
 let bid = 1;
 const blankBom = () => ({ k: bid++, material: '', qty: '', uom: '', hsn: '', availableQty: '' });
-function JobForm({ companyId, edit, orders, locations, jobs, pos = [], mfg, onSaved, onCancel }) {
+function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jobs, pos = [], mfg, onSaved, onCancel }) {
+  const [newLoc, setNewLoc] = useState(false);
+  const [added, setAdded] = useState([]);   // locations added from this form (before the list reloads)
   const e0 = edit || {};
   const [soId, setSoId] = useState(e0.soId ? String(e0.soId) : '');
   const [v, setV] = useState(() => ({ locationId: e0.locationId ? String(e0.locationId) : '', startDate: e0.startDate || '', dueDate: e0.dueDate || '', notes: e0.notes || '',
@@ -258,7 +273,7 @@ function JobForm({ companyId, edit, orders, locations, jobs, pos = [], mfg, onSa
     if (chosen.some(it => !(Number(picked[keyOf(it)]) > 0))) return setMsg({ k: 'err', t: 'Every ticked product needs a qty.' });
     if (v.startDate && v.dueDate && v.dueDate < v.startDate) return setMsg({ k: 'err', t: 'The due date is before the start date.' });
     setBusy(true);
-    const loc = locations.find(l => String(l.id) === v.locationId);
+    const loc = [...locations, ...added].find(l => String(l.id) === v.locationId);
     const out = chosen.map(it => ({ ...it, qty: Number(picked[keyOf(it)]) || 0, mfgQty: Number(picked[keyOf(it)]) || 0 }));
     const first = out[0] || {};
     const rec = { ...e0, soId, soNumber: so ? String(so.orderNo || '').trim() : e0.soNumber || '', customerName: so ? so.customerName || so.party || '' : e0.customerName || '',
@@ -282,7 +297,9 @@ function JobForm({ companyId, edit, orders, locations, jobs, pos = [], mfg, onSa
           <table className="sf-kv"><tbody>
             <tr><th>Sales order</th><td><Picker value={so ? `${String(so.orderNo || '').trim()} — ${so.customerName || so.party || ''}` : (e0.soNumber ? `${e0.soNumber} — ${e0.customerName || ''}` : '')} groups={orderGroups} placeholder="Type order no. or client…" ariaLabel="Sales order" autoFocus={!edit} onPick={o => pickOrder(o.key)} /></td></tr>
             <tr><th>Client</th><td>{so ? <b>{so.customerName || so.party}</b> : e0.customerName || '—'}{so?.customerPO && <span style={{ color: '#667085' }}> · PO {so.customerPO}</span>}</td></tr>
-            <tr><th>Location</th><td><select value={v.locationId} onChange={set('locationId')}><option value="">— choose the workshop / factory —</option>{locations.filter(l => l.status !== 'inactive' || String(l.id) === v.locationId).map(l => <option key={l.id} value={String(l.id)}>{l.name}{l.city ? ` · ${l.city}` : ''}</option>)}</select></td></tr>
+            <tr><th>Location</th><td><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><select value={v.locationId} onChange={set('locationId')} style={{ flex: 1 }}><option value="">— choose the workshop / factory —</option>{[...locations, ...added.filter(a => !locations.some(l => String(l.id) === String(a.id)))].filter(l => l.status !== 'inactive' || String(l.id) === v.locationId).map(l => <option key={l.id} value={String(l.id)}>{l.name}{l.city ? ` · ${l.city}` : ''}</option>)}</select>
+              {canAddLoc && <button type="button" className="sf-lnk" style={{ color: '#03444f', whiteSpace: 'nowrap' }} onClick={() => setNewLoc(x => !x)}>{newLoc ? 'Close' : '+ New location'}</button>}</div>
+              {(() => { const l = [...locations, ...added].find(x => String(x.id) === v.locationId); const a = l && locAddress(l); return a ? <div style={{ fontSize: 11.5, color: '#667085', marginTop: 3 }}>{a}{l.contactPerson || l.phone ? ` · ${[l.contactPerson, l.phone].filter(Boolean).join(' ')}` : ''}</div> : null; })()}</td></tr>
             <tr><th>Start / due date</th><td style={{ display: 'flex', gap: 6 }}><input type="date" value={v.startDate} onChange={set('startDate')} aria-label="Start date" /><input type="date" value={v.dueDate} onChange={set('dueDate')} aria-label="Due date" /></td></tr>
             <tr><th>Notes</th><td><input value={v.notes} onChange={set('notes')} placeholder="Optional" /></td></tr>
           </tbody></table></div>
@@ -294,6 +311,8 @@ function JobForm({ companyId, edit, orders, locations, jobs, pos = [], mfg, onSa
             {[...(e0.attachments || []).map(a => a.name || a.fileName), ...files.map(f => `${f.name} (on save)`)].map((n, i) => <div key={i} style={{ fontSize: 12, color: '#475467' }}>📎 {n}</div>)}
           </div></div>
       </div>
+      {newLoc && <div className="sf-card" style={{ padding: 8 }}><div style={{ font: '700 13px Inter, Arial, sans-serif', color: '#03444f', margin: '2px 2px 8px' }}>New manufacturing location — full address</div>
+        <LocationForm compact companyId={companyId} onCancel={() => setNewLoc(false)} onSaved={(l, t) => { setAdded(x => [...x, l]); setV(o => ({ ...o, locationId: String(l.id) })); setNewLoc(false); setMsg({ k: 'ok', t: `${t} It is chosen for this job.` }); if (onLocAdded) onLocAdded(); }} /></div>}
       <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="box" size={13} /></span><b>Products to make</b><span className="grow" /><span style={{ fontSize: 12, color: '#fff' }}>{chosen.length} ticked</span></div>
         {!so ? <div className="sf-empty">{edit && e0.outputItems?.length ? `${e0.outputItems.map(i => `${i.itemName} × ${q(mfgQty(i))}`).join(', ')} — pick the order again to change the products.` : 'Pick the sales order to see its products.'}</div> : !items.length ? <div className="sf-empty">This order has no products.</div> : (
           <table className="ac-lines"><thead><tr><th style={{ width: 34 }} /><th>Product</th><th className="r">SO qty</th><th className="r">On PO (bought)</th><th className="r">On other job sheets</th><th className="r">Pending</th><th className="r" style={{ width: 130 }}>Make in this job</th><th>Unit</th></tr></thead>

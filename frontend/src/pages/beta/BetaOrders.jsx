@@ -68,7 +68,7 @@ const dateForms = d => {
 };
 /* all searchable text of one order (lower case) */
 const searchText = o => [
-  o.orderId, o.orderNo, o.customerName, o.party, o.customerCode, o.customerPO, o.status,
+  o.orderId, o.orderNo, o.customerName, o.party, o.customerCode, o.customerPO, o.quotationRef, o.status,
   dateForms(o.orderDate), dateForms(o.poDate), dateForms(o.dueDate || o.deliveryDate),
   ...soItems(o).map(it => it.name), o.grandTotal,
 ].filter(x => x != null && x !== '').join(' ').toLowerCase();
@@ -107,7 +107,7 @@ async function printOrderList({ rows, company, user, totValue, totGrand, filter,
     return lines.map((it, j) => `<tr class="${j === 0 ? 'top' : ''}${off}${i % 2 ? ' alt' : ''}">`
       + (j === 0 ? `<td rowspan="${n}" class="c">${i + 1}</td>
           <td rowspan="${n}" class="nw"><b>${esc(o.orderNo)}</b><div class="sm">${d(o.orderDate)}</div></td>
-          <td rowspan="${n}"><b>${esc(o.customerName || o.party)}</b>${o.customerPO ? `<div class="sm">PO: ${esc(o.customerPO)}${o.poDate ? ' · ' + d(o.poDate) : ''}</div>` : ''}</td>
+          <td rowspan="${n}"><b>${esc(o.customerName || o.party)}</b>${o.customerPO ? `<div class="sm">PO: ${esc(o.customerPO)}${o.poDate ? ' · ' + d(o.poDate) : ''}</div>` : o.quotationRef ? `<div class="sm">Quote: ${esc(o.quotationRef)}${o.quotationDate ? ' · ' + d(o.quotationDate) : ''}</div>` : ''}</td>
           <td rowspan="${n}" class="c nw">${d(o.dueDate || o.deliveryDate) || '—'}</td>` : '')
       + (it ? `<td>${esc(it.name)}</td><td class="r">${esc(fmtQty(it.qty))}${it.unit ? ' <span class="u">' + esc(it.unit) + '</span>' : ''}</td><td class="r">${rate(it.rate)}</td><td class="c">${it.gst ? it.gst + '%' : ''}</td>`
         : '<td colspan="4" class="c sm">No product</td>')
@@ -559,7 +559,7 @@ export default function BetaOrders() {
                         <td rowSpan={n} className="no" title={o.orderNo || ''}>{dash(o.orderNo)}</td>
                         <td rowSpan={n}>{sdate(o.orderDate)}</td>
                         <td rowSpan={n} className="wr">{dash(name)}</td>
-                        <td rowSpan={n} className="wr">{dash(o.customerPO)}</td>
+                        <td rowSpan={n} className="wr">{o.customerPO ? o.customerPO : o.quotationRef ? <span title="No client PO — our quotation ref."><span style={{ color: '#667085' }}>Quote: </span>{o.quotationRef}</span> : dash('')}</td>
                         <td rowSpan={n}>{sdate(o.poDate)}</td>
                         <td rowSpan={n}>{sdate(due)}{o.dpExtensions?.length > 0 && <br />}<DpTag o={o} /></td>
                       </>}

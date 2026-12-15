@@ -51,10 +51,39 @@ async function lease() {
   };
 }
 
+/* A print page laid out in the browser (print merge / print pack) is complete in itself — its logo and pictures are
+   data URLs. Only the app's own files (the print font, /static/…) can still be linked, by the public address the
+   browser used: reaching that from the server itself can hang, and Chrome then waits up to 30 s per page.
+   So: /static/… is served straight from frontend/build, data:/blob: pass, anything else is dropped at once. */
+const path = require('path');
+const fsP = require('fs');
+const BUILD = path.join(__dirname, '..', 'frontend', 'build');
+const TYPES = { '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.css': 'text/css', '.js': 'application/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.gif': 'image/gif' };
+async function localOnly(page) {
+  await page.setRequestInterception(true);
+  page.on('request', r => {
+    const u = r.url();
+    if (/^(data|blob|about):/i.test(u)) { r.continue().catch(() => {}); return; }
+    let p = '';
+    try { p = decodeURIComponent(new URL(u).pathname); } catch { /* bad URL */ }
+    if (p.startsWith('/static/') && !p.includes('..')) {
+      const f = path.join(BUILD, p);
+      fsP.readFile(f, (err, body) => {
+        if (err) { r.abort().catch(() => {}); return; }
+        r.respond({ status: 200, contentType: TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream', body }).catch(() => {});
+      });
+      return;
+    }
+    r.abort().catch(() => {});
+  });
+  page.setDefaultTimeout(20000);
+  return page;
+}
+
 /* run fn(page) on a fresh tab, always closing it */
 async function withPage(fn) {
   const b = await lease();
   try { return await fn(await b.newPage()); } finally { await b.close(); }
 }
 
-module.exports = { lease, withPage };
+module.exports = { lease, withPage, localOnly };

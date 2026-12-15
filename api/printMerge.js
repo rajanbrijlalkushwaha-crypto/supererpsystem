@@ -19,7 +19,7 @@ router.post('/', async (req, res) => {
   try {
     const { PDFDocument } = require('pdf-lib');
     browser = await require('./chrome').lease();
-    const page = await browser.newPage();
+    const page = await require('./chrome').localOnly(await browser.newPage());   // the app's own files only — never waits on the network
     const out = await PDFDocument.create();
     for (const html of htmls) {
       await page.setContent(html, { waitUntil: 'load' });

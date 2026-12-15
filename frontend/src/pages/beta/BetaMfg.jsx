@@ -442,6 +442,72 @@ function MrpView({ d, slot, company, user }) {
 
 /* ═════════════ QC inspection ═════════════ */
 const RESULT = { pass: ['Passed', '#ECFDF3', '#067647'], partial: ['Partly passed', '#FFFAEB', '#B54708'], fail: ['Failed', '#FEF3F2', '#B42318'] };
+/* where the passed qty went after QC */
+const SEND = { store: ['Store', 'Our godown / finished-goods store', '#EFF8FF', '#175CD3'], party: ['Other party', 'Job work, painting, fitting… at another party', '#FFFAEB', '#B54708'],
+  client: ['Direct to client', 'Straight to the client of the order', '#ECFDF3', '#067647'] };
+const sentText = st => (st && SEND[st.to] ? `${SEND[st.to][0]}${st.name ? `: ${st.name}` : ''}${st.qty ? ` (${q(st.qty)})` : ''}` : '');
+/* after QC: ask where the passed material is going — store, another party, or direct to the client (then make the DC) */
+function SendTo({ r, d, companyId, onDone, onLater, later = 'Decide later' }) {
+  const navigate = useNavigate();
+  const st0 = r.sendTo || {};
+  const job = d.jobs.find(j => String(j.id) === String(r.jobId)) || null;
+  const soId = job?.soId || '';
+  const [to, setTo] = useState(st0.to || '');
+  const [name, setName] = useState(st0.to === 'client' ? '' : st0.name || '');
+  const [qty, setQty] = useState(String(st0.qty || r.passed || ''));
+  const [date, setDate] = useState(st0.date || today());
+  const [remarks, setRemarks] = useState(st0.remarks || '');
+  const [parties, setParties] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => {
+    const get = u => axios.get(u, { params: { companyId } }).then(x => (Array.isArray(x.data) ? x.data : [])).catch(() => []);
+    Promise.all([get('/api/vendors'), get('/api/clients')]).then(([v, c]) => setParties([...new Set([...v.map(x => x.vendorName || x.name || x.companyName), ...c.map(x => x.clientName || x.companyName || x.name)].map(x => String(x || '').trim()).filter(Boolean))].sort()));
+  }, [companyId]);
+  const pick = k => { setTo(k); setMsg(null); if (k === 'store' && !name) setName('Finished goods store'); if (k === 'party' && name === 'Finished goods store') setName(''); };
+  const save = async makeDc => {
+    if (!to) return setMsg('Choose where the material is going.');
+    const nm = to === 'client' ? r.customerName || '' : name.trim();
+    if (to === 'party' && !nm) return setMsg('Write the party name.');
+    const x = n(qty);
+    if (!(x > 0)) return setMsg('Enter the qty.');
+    if (x > n(r.passed) + 0.0005) return setMsg(`Only ${q(r.passed)} passed QC.`);
+    setBusy(true);
+    try {
+      const res = await axios.put(`/api/production/qc/${r.qcId}`, { companyId, sendTo: { to, name: nm, qty: x, date, remarks: remarks.trim() } }, { params: { companyId } });
+      onDone(`${r.no}: ${q(x)} ${r.uom || ''} → ${sentText(res.data?.sendTo)}.`);
+      if (makeDc && soId) navigate(`/beta/delivery-challan?tab=create&order=${encodeURIComponent(soId)}`);
+    } catch (e) { setMsg(e.response?.data?.error || 'Could not save.'); } finally { setBusy(false); }
+  };
+  const card = k => { const [l, sub, bg, fg] = SEND[k], on = to === k; return (
+    <button key={k} type="button" onClick={() => pick(k)} aria-pressed={on}
+      style={{ flex: 1, textAlign: 'left', padding: '10px 12px', borderRadius: 8, cursor: 'pointer', border: `2px solid ${on ? fg : '#DCE6E8'}`, background: on ? bg : '#fff', font: '13px Inter, Arial, sans-serif' }}>
+      <b style={{ color: on ? fg : '#101828', fontSize: 14 }}>{on ? '● ' : '○ '}{l}</b>
+      <div style={{ color: '#667085', fontSize: 12, marginTop: 3 }}>{k === 'client' ? (r.customerName ? `Straight to ${r.customerName}${r.soNumber ? ` (order ${r.soNumber})` : ''}` : 'This job has no client') : sub}</div></button>); };
+  return (
+    <div className="sf-card" style={{ marginTop: 10 }}>
+      <div className="sf-ch"><span className="ico"><Svg name="swap" size={13} /></span><b>{r.no} — {q(r.passed)} {r.uom || ''} of {r.itemName} passed QC. Where is it going?</b></div>
+      <div style={{ padding: 10, display: 'grid', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{['store', 'party', ...(r.customerName ? ['client'] : [])].map(card)}</div>
+        {to && <table className="sf-kv"><tbody>
+          {to !== 'client' && <tr><th>{to === 'store' ? 'Store' : 'Party'} <i>*</i></th><td>
+            <input list={`sendto-${to}`} value={name} onChange={e => { setName(e.target.value); setMsg(null); }} placeholder={to === 'store' ? 'Store / godown name' : 'Type the party name'} aria-label={to === 'store' ? 'Store' : 'Party'} autoFocus />
+            <datalist id={`sendto-${to}`}>{(to === 'store' ? ['Finished goods store', 'Main store', 'Godown'] : parties).map(p => <option key={p} value={p} />)}</datalist></td></tr>}
+          <tr><th>Qty</th><td style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input value={qty} onChange={e => { setQty(numIn(e.target.value)); setMsg(null); }} inputMode="decimal" style={{ width: 120 }} aria-label="Qty" /><span style={{ color: '#667085', fontSize: 12 }}>{r.uom || ''} · passed {q(r.passed)}</span></td></tr>
+          <tr><th>Date</th><td><input type="date" value={date} max={today()} onChange={e => setDate(e.target.value)} aria-label="Date" /></td></tr>
+          <tr><th>Remarks</th><td><input value={remarks} onChange={e => setRemarks(e.target.value)} placeholder={to === 'party' ? 'Why it goes there — e.g. painting, galvanising' : 'Optional'} aria-label="Remarks" /></td></tr>
+        </tbody></table>}
+        {msg && <div className="sf-msg err" role="status" style={{ margin: 0 }}>{msg}</div>}
+      </div>
+      <div className="sf-bar">
+        <div className="info">{to === 'client' ? (soId ? 'Material goes to the client only on a delivery challan — “Save & make DC” opens it for this order.' : 'No sales order on this job — make the DC from Delivery Challan.') : 'Saved on the QC report; it shows in the QC list under “Sent to”.'}</div>
+        <button type="button" className="sf-b ghost" onClick={onLater} disabled={busy}>{later}</button>
+        <button type="button" className="sf-b pri" onClick={() => save(false)} disabled={busy || !to}>{busy ? 'Saving…' : 'Save'}</button>
+        {to === 'client' && soId && <button type="button" className="sf-b pri" onClick={() => save(true)} disabled={busy}>Save &amp; make DC</button>}
+      </div>
+    </div>
+  );
+}
 const CHECKS = ['Dimensions as per drawing', 'Visual finish / surface', 'Thickness', 'Colour / shade', 'Leak / load test', 'Fittings & assembly'];
 function printQc(r, company, user) {
   printVoucher({ title: 'QC INSPECTION REPORT', sub: 'QUALITY CHECK OF PRODUCTION', company, user,
@@ -456,30 +522,33 @@ function QcList({ d, slot, company, user, companyId, canEdit, canDel, onEdit, ch
   const [res, setRes] = useState('');
   const [selId, setSelId] = useState(null);
   const [ask, setAsk] = useState(null);
+  const [sendFor, setSendFor] = useState(null);
   const [busy, setBusy] = useState(false);
-  useClearSel(ask ? null : selId, setSelId, '.bk tbody tr, .sb-tools, .sb-ask');
+  useClearSel(ask || sendFor ? null : selId, setSelId, '.bk tbody tr, .sb-tools, .sb-ask');
   const w = words(qs);
   const list = d.qc.filter(r => (!res || r.result === res) && hit(`${r.no} ${r.jobNo} ${r.soNumber} ${r.customerName} ${r.itemName} ${r.inspector}`, w));
   const sel = list.find(r => r.qcId === selId) || null;
   const ins = d.qc.reduce((t, r) => t + n(r.inspected), 0), pas = d.qc.reduce((t, r) => t + n(r.passed), 0);
-  const H = ['QC No.', 'Date', 'Job', 'Product', 'Inspected', 'Passed', 'Rework', 'Rejected', 'Result', 'Inspector'];
-  const cells = r => [r.no, dmy(r.date), r.jobNo, r.itemName, q(r.inspected), q(r.passed), r.rework ? q(r.rework) : '', r.rejected ? q(r.rejected) : '', RESULT[r.result]?.[0] || '', r.inspector || ''];
+  const H = ['QC No.', 'Date', 'Job', 'Product', 'Inspected', 'Passed', 'Rework', 'Rejected', 'Result', 'Sent to', 'Inspector'];
+  const cells = r => [r.no, dmy(r.date), r.jobNo, r.itemName, q(r.inspected), q(r.passed), r.rework ? q(r.rework) : '', r.rejected ? q(r.rejected) : '', RESULT[r.result]?.[0] || '', sentText(r.sendTo) || (n(r.passed) > 0 ? 'Not decided' : ''), r.inspector || ''];
   return (
     <>
       <Tools slot={slot}>
         <input className="sb-search" value={qs} onChange={e => setQ(e.target.value)} placeholder="Search QC no., job, product…" aria-label="Search QC" />
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <b>{sel.no}</b> : 'Select a report'}</span>
+          {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || !(n(sel.passed) > 0)} title="Where the passed material is going — store, another party or direct to the client" onClick={() => { setAsk(null); setSendFor(sel); }}><Svg name="swap" size={13} />Send to…</button>}
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printQc(sel, company, user)}><Svg name="file" size={13} />Print</button>
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>}
           {canDel && <button type="button" className="sb-tbtn del" disabled={!sel} onClick={() => setAsk(sel)}><Svg name="x" size={13} />Delete</button>}
           <button type="button" className="sb-tbtn" disabled={!list.length} onClick={() => printReport({ title: 'QC INSPECTION REGISTER', company, user, landscape: true, kv: [['Reports', String(list.length)]],
-            heads: H.map((h, i) => [h, ['8%', '8%', '10%', '26%', '8%', '8%', '7%', '7%', '9%', '9%'][i], i >= 4 && i <= 7 ? 'r' : '']), rows: list.map(r => ({ c: cells(r) })) })}><Svg name="file" size={13} />Print list</button>
-          <button type="button" className="sb-tbtn" disabled={!list.length} onClick={() => excel('QC', [{ name: 'QC', rows: [[...H, 'Sales order', 'Client', 'Remarks'], ...list.map(r => [r.no, r.date, r.jobNo, r.itemName, r.inspected, r.passed, r.rework, r.rejected, RESULT[r.result]?.[0], r.inspector, r.soNumber, r.customerName, r.remarks])], widths: [8, 11, 11, 30, 9, 9, 8, 8, 12, 14, 18, 28, 30] }])}><Svg name="chart" size={13} />Excel</button>
+            heads: H.map((h, i) => [h, ['7%', '7%', '9%', '21%', '7%', '7%', '6%', '6%', '8%', '13%', '9%'][i], i >= 4 && i <= 7 ? 'r' : '']), rows: list.map(r => ({ c: cells(r) })) })}><Svg name="file" size={13} />Print list</button>
+          <button type="button" className="sb-tbtn" disabled={!list.length} onClick={() => excel('QC', [{ name: 'QC', rows: [[...H, 'Sales order', 'Client', 'Remarks'], ...list.map(r => [r.no, r.date, r.jobNo, r.itemName, r.inspected, r.passed, r.rework, r.rejected, RESULT[r.result]?.[0], sentText(r.sendTo), r.inspector, r.soNumber, r.customerName, r.remarks])], widths: [8, 11, 11, 30, 9, 9, 8, 8, 12, 26, 14, 18, 28, 30] }])}><Svg name="chart" size={13} />Excel</button>
         </div>
       </Tools>
       {ask && <Ask busy={busy} text={<><b>Delete {ask.no}</b> ({ask.jobNo} · {ask.itemName})?</>} onNo={() => setAsk(null)}
         onYes={async () => { setBusy(true); await remove(`/api/production/qc/${ask.qcId}`, companyId, () => { setAsk(null); setSelId(null); changed(`Deleted ${ask.no}.`); }, setNote); setBusy(false); }} />}
+      {sendFor && <div style={{ padding: '0 12px 10px' }}><SendTo key={sendFor.qcId} r={sendFor} d={d} companyId={companyId} later="Close" onLater={() => setSendFor(null)} onDone={t => { setSendFor(null); changed(t); }} /></div>}
       <div className="bk-bar">
         <div className="ac-seg">{[['', 'All', d.qc.length], ...Object.entries(RESULT).map(([k, v]) => [k, v[0], d.qc.filter(r => r.result === k).length])].map(([k, l, c]) => <button key={k} type="button" className={res === k ? 'on' : ''} onClick={() => setRes(k)}>{l}<span>{c}</span></button>)}</div>
         <div className="ac-sum"><div>Inspected<b>{q(ins)}</b></div><div>Pass rate<b style={{ color: '#067647' }}>{ins ? `${r2(pas / ins * 100)}%` : '—'}</b></div><div>Rejected<b style={{ color: '#B42318' }}>{q(d.qc.reduce((t, r) => t + n(r.rejected), 0))}</b></div><div>Rework<b style={{ color: '#B54708' }}>{q(d.qc.reduce((t, r) => t + n(r.rework), 0))}</b></div></div>
@@ -487,10 +556,11 @@ function QcList({ d, slot, company, user, companyId, canEdit, canDel, onEdit, ch
       <div className="bk-wrap">
         <table className="bk"><thead><tr>{H.map((h, i) => <th key={h} className={i >= 4 && i <= 7 ? 'r' : ''}>{h}</th>)}</tr></thead>
           <tbody>
-            {!list.length && <tr><td colSpan={10} className="sb-empty">{qs || res ? 'Nothing matches.' : 'No QC report yet — click “New QC report”.'}</td></tr>}
+            {!list.length && <tr><td colSpan={11} className="sb-empty">{qs || res ? 'Nothing matches.' : 'No QC report yet — click “New QC report”.'}</td></tr>}
             {list.map(r => { const c = cells(r), [, bg, fg] = RESULT[r.result] || []; return (
               <tr key={r.qcId} className={`l${selId === r.qcId ? ' sel' : ''}`} onClick={() => setSelId(r.qcId)} onDoubleClick={() => canEdit && onEdit(r)}>
-                {c.map((x, i) => <td key={i} className={i >= 4 && i <= 7 ? 'r' : ''} style={i === 0 || i === 2 ? { fontWeight: 700 } : undefined}>{i === 8 ? <span className="ac-pill" style={{ background: bg, color: fg }}>{x}</span> : x}</td>)}</tr>); })}
+                {c.map((x, i) => <td key={i} className={i >= 4 && i <= 7 ? 'r' : ''} style={i === 0 || i === 2 ? { fontWeight: 700 } : undefined}>{i === 8 ? <span className="ac-pill" style={{ background: bg, color: fg }}>{x}</span>
+                  : i === 9 && x ? (r.sendTo && SEND[r.sendTo.to] ? <span className="ac-pill" style={{ background: SEND[r.sendTo.to][2], color: SEND[r.sendTo.to][3] }} title={[r.sendTo.date && dmy(r.sendTo.date), r.sendTo.remarks].filter(Boolean).join(' — ')}>{x}</span> : <span style={{ color: '#98A2B3', fontStyle: 'italic' }}>{x}</span>) : x}</td>)}</tr>); })}
           </tbody></table>
       </div>
     </>
@@ -508,6 +578,7 @@ function QcForm({ d, companyId, user, edit, saved, cancel, jobParam }) {
   const [params, setParams] = useState(() => ((e0.params || []).length ? e0.params : CHECKS.slice(0, 4).map(name => ({ name, spec: '', actual: '', ok: null }))).map(p => ({ ...p, k: pk++ })));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [after, setAfter] = useState(null);   // { rec, text } — saved; now ask where the passed qty goes
   const set = k => e => { const x = k === 'inspected' || k === 'rework' || k === 'rejected' ? numIn(e.target.value) : e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
   const passed = r3(n(v.inspected) - n(v.rework) - n(v.rejected));
   const outs = job ? jobOut(job) : [];
@@ -525,10 +596,17 @@ function QcForm({ d, companyId, user, edit, saved, cancel, jobParam }) {
       params: params.filter(p => p.name.trim() && (p.spec.trim() || p.actual.trim() || p.ok != null)).map(({ k, ...p }) => ({ ...p, name: p.name.trim() })) };
     try {
       const r = edit ? await axios.put(`/api/production/qc/${edit.qcId}`, payload, { params: { companyId } }) : await axios.post('/api/production/qc', payload, { params: { companyId } });
-      saved(`${edit ? 'Updated' : 'Saved'} ${r.data?.no || ''} — ${payload.itemName}: ${q(passed)} of ${q(payload.inspected)} passed (${RESULT[r.data?.result]?.[0] || ''}).`);
+      const text = `${edit ? 'Updated' : 'Saved'} ${r.data?.no || ''} — ${payload.itemName}: ${q(passed)} of ${q(payload.inspected)} passed (${RESULT[r.data?.result]?.[0] || ''}).`;
+      if (passed > 0 && r.data?.qcId != null) setAfter({ rec: r.data, text }); else saved(text);
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || 'Could not save.' }); } finally { setBusy(false); }
   };
   const jobGroups = [{ group: 'Job sheets', items: okJobs.sort((a, b) => (b.id || 0) - (a.id || 0)).map(j => ({ key: String(j.id), label: jobLabel(j), sub: `${stOf(j.status)[1]} · produced ${q(j.qtyProduced)} / ${q(jobNeed(j))}` })) }];
+  if (after) return (
+    <div className="sf">
+      <div className="sf-msg ok" role="status" style={{ marginTop: 10 }}>{after.text}</div>
+      <SendTo r={after.rec} d={d} companyId={companyId} onLater={() => saved(`${after.text} Where it goes is not decided yet — use “Send to…” in the list.`)} onDone={t => saved(`${after.text} ${t}`)} />
+    </div>
+  );
   return (
     <div className="sf">
       <div className="sf-hero"><span className="ic"><Svg name="check" size={15} /></span><h1>{edit ? `Edit ${edit.no}` : 'New QC report'}</h1><span className="grow" /></div>

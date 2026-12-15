@@ -189,6 +189,32 @@ router.put('/:dcId', (req, res) => {
   res.json(updated);
 });
 
+/* PUT delivered — the client got the material (date, received by, remarks); delivered:false takes the mark off.
+   Only these fields change: the stock entry and the status stay as they are. */
+router.put('/:dcId/delivered', (req, res) => {
+  const { companyId, delivered = true, deliveredOn, receivedBy, remarks, by } = req.body;
+  if (!companyId) return res.status(400).json({ error: 'companyId required' });
+  const file = dcFile(companyId, req.params.dcId);
+  const existing = readJSON(file);
+  if (!existing) return res.status(404).json({ error: 'DC not found' });
+  if (existing.status === 'deleted') return res.status(400).json({ error: 'This DC is deleted.' });
+  const updated = { ...existing, updatedAt: new Date().toISOString() };
+  if (delivered) {
+    Object.assign(updated, { delivered: true, deliveredOn: deliveredOn || new Date().toISOString().slice(0, 10),
+      deliveredReceivedBy: String(receivedBy || '').trim(), deliveredRemarks: String(remarks || '').trim(),
+      deliveredMarkedBy: String(by || '').trim(), deliveredMarkedAt: new Date().toISOString() });
+  } else {
+    ['delivered', 'deliveredOn', 'deliveredReceivedBy', 'deliveredRemarks', 'deliveredMarkedBy', 'deliveredMarkedAt'].forEach(k => { delete updated[k]; });
+  }
+  writeJSON(file, updated);
+  if (existing.linkedSalesOrderId) {
+    addSystemLog(companyId, existing.linkedSalesOrderId, by || 'System',
+      delivered ? `Delivery Challan ${existing.dcNo || existing.dcId} marked delivered${updated.deliveredReceivedBy ? ` — received by ${updated.deliveredReceivedBy}` : ''}`
+        : `Delivery Challan ${existing.dcNo || existing.dcId} — delivered mark removed`);
+  }
+  res.json(updated);
+});
+
 /* PUT link to invoice — changes status to 'invoiced' */
 router.put('/:dcId/link-invoice', (req, res) => {
   const { companyId, invoiceId, invoiceNo } = req.body;

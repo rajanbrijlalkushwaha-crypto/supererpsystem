@@ -158,6 +158,12 @@ router.delete('/issues/:id', wrap((req, res) => {
 }));
 
 /* ── QC inspection ── */
+/* where the passed qty goes after QC: our store, some other party (job work, painting…), or straight to the order's client */
+const SEND_TO = ['store', 'party', 'client'];
+function cleanSendTo(x) {
+  if (!x || !SEND_TO.includes(x.to)) return null;
+  return { to: x.to, name: s(x.name, 200), qty: Math.max(0, n(x.qty)), date: isDate(x.date) ? x.date : today(), remarks: s(x.remarks, 300), by: s(x.by, 100), at: s(x.at, 40) };
+}
 function cleanQc(b) {
   const inspected = Math.max(0, n(b.inspected)), passed = Math.max(0, n(b.passed)), rework = Math.max(0, n(b.rework)), rejected = Math.max(0, n(b.rejected));
   const params = (Array.isArray(b.params) ? b.params : []).map(x => ({ name: s(x.name, 120), spec: s(x.spec, 120), actual: s(x.actual, 120), ok: x.ok === false || x.ok === 'false' ? false : x.ok === true || x.ok === 'true' ? true : null }))
@@ -166,7 +172,7 @@ function cleanQc(b) {
     date: isDate(b.date) ? b.date : today(), jobId: s(b.jobId, 20), jobNo: s(b.jobNo, 40), soNumber: s(b.soNumber, 60), customerName: s(b.customerName, 200),
     itemName: s(b.itemName, 200), uom: s(b.uom, 20), inspected, passed, rework, rejected, params,
     result: rejected === 0 && rework === 0 && passed > 0 ? 'pass' : passed === 0 ? 'fail' : 'partial',
-    inspector: s(b.inspector, 100), remarks: s(b.remarks, 500),
+    inspector: s(b.inspector, 100), remarks: s(b.remarks, 500), sendTo: cleanSendTo(b.sendTo),
   };
 }
 const qcProblem = body => {
@@ -194,6 +200,8 @@ router.put('/qc/:id', wrap((req, res) => {
   if (!old) return res.status(404).json({ error: 'QC report not found' });
   const body = cleanQc({ ...old, ...req.body });
   const prob = qcProblem(body); if (prob) return res.status(400).json({ error: prob });
+  if (body.sendTo && body.sendTo.qty > body.passed + 0.0005) return res.status(400).json({ error: `Only ${body.passed} passed — cannot send ${body.sendTo.qty}.` });
+  if (body.sendTo && JSON.stringify(body.sendTo) !== JSON.stringify(old.sendTo || null)) { body.sendTo.by = who(req); body.sendTo.at = new Date().toISOString(); }
   const upd = { ...old, ...body, updatedBy: who(req), updatedAt: new Date().toISOString() };
   upd.audit = pushAudit(old, req, 'edited', { from: { inspected: old.inspected, passed: old.passed, rework: old.rework, rejected: old.rejected } });
   writeJSON(f, upd);

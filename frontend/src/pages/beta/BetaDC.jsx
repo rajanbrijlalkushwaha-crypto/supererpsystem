@@ -69,7 +69,7 @@ export const DC_CSS = `
 .dc-type label > span { text-align:left; }
 .dc-type b { display:block; font-size:12.5px; color:#101828; } .dc-type small { font-size:11px; color:#667085; }
 .dc-tag { display:inline-block; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; white-space:nowrap; }
-.dc-tag.mf { background:#FFFAEB; color:#B54708; } .dc-tag.ab { background:#EEF4FF; color:#3538CD; }
+.dc-tag.mf { background:#FFFAEB; color:#B54708; } .dc-tag.ab { background:#EEF4FF; color:#3538CD; } .dc-tag.dl { background:#ECFDF3; color:#067647; margin-top:2px; }
 .dc-kpi6 { grid-template-columns:repeat(6, 1fr) !important; }
 .sb-t .warn { color:#B42318; font-weight:700; }
 /* Dispatch Status: thin black lines between columns; headings wrap so they show in full */
@@ -158,7 +158,8 @@ export default function BetaDC() {
   const [vendors, setVendors] = useState([]);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(null);
-  const [createFor, setCreateFor] = useState(null);
+  // ?order=<id> (e.g. from QC "Save & make DC") opens Create DC for that order
+  const [createFor, setCreateFor] = useState(() => { const o = new URLSearchParams(search).get('order'); return o ? { orderId: o, k: 1 } : null; });
   const [note, setNote] = useState(null);
   const [slot, setSlot] = useState(null);
   const [listQ, setListQ] = useState('');
@@ -380,7 +381,8 @@ export default function BetaDC() {
       )}
       {tab === 'list' && <DCList dcs={dcs && [...dcs, ...gaps]} soMap={soMap} companyId={companyId} slot={slot} q={listQ} setQ={setListQ} onPrint={doPrint} onPortal={doPortal} onJson={doJson} onGenerate={doGenerate} onEwb={doEwb} onHelper={() => setHelperBox(true)} busyJob={!!job && !['done', 'failed'].includes(job.status)}
         onEdit={dc => { setNote(null); setEditing(dc); }}
-        onDeleted={dc => { dropDcGrns(companyId, dc.dcId).finally(() => setReload(x => x + 1)); setNote({ text: `Deleted DC ${dc.dcNo || dc.dcId} — it stays at the end of the list (struck through) and its quantities are back to "to send".` }); }} setNote={t => setNote(t ? { text: t } : null)} />}
+        onDeleted={dc => { dropDcGrns(companyId, dc.dcId).finally(() => setReload(x => x + 1)); setNote({ text: `Deleted DC ${dc.dcNo || dc.dcId} — it stays at the end of the list (struck through) and its quantities are back to "to send".` }); }} setNote={t => setNote(t ? { text: t } : null)} me={user}
+        onChanged={text => { setReload(x => x + 1); setNote({ text }); }} />}
       {tab === 'status' && <DispatchStatus rows={rows} loading={loading} bills={bills || []} dcs={liveDcs} slot={slot}
         onDc={r => { setNote(null); setCreateFor({ orderId: r.o.orderId, k: Date.now() }); navigate('/beta/delivery-challan?tab=create'); }}
         onDcs={r => { setListQ(r.o.orderNo || String(r.o.orderId)); navigate('/beta/delivery-challan?tab=list'); }} />}
@@ -980,7 +982,7 @@ function OrderPicker({ rows, onPick, onClose }) {
 const DCOLS = [['', '2.4%', 'c'], ['DC Date', '6.2%'], ['DC No.', '9%'], ['Client', '11.6%'], ['Order No.', '8.6%'], ['Client PO', '10%'], ['Products', '20%'], ['Add-ons / Misc', '9%'],
   ['Qty', '4.4%', 'r'], ['E-Way Bill', '8%'], ['Vehicle', '7%'], ['Type', '7%', 'c'], ['Bill', '6.8%']];
 
-function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote }) {
+function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote, me, onChanged }) {
   const [printMenu, setPrintMenu] = useState(false);
   const [ewMenu, setEwMenu] = useState(false);
   const pdfIn = useRef(null);   // "upload portal e-way bill PDF" picks the file here
@@ -996,8 +998,9 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
   const [ticked, setTicked] = useState([]);   // DCs ticked for one e-way JSON file
   const [selId, setSelId] = useState(null);
   const [askDel, setAskDel] = useState(null);
+  const [askDlv, setAskDlv] = useState(null);   // { dc, on, by, rm } — mark as delivered
   const [busy, setBusy] = useState(false);
-  useClearSel(askDel ? null : selId, setSelId, '.sb-t tbody.og, .sb-tools, .sb-ask');
+  useClearSel(askDel || askDlv ? null : selId, setSelId, '.sb-t tbody.og, .sb-tools, .sb-ask');
   const gone = d => d.status === 'deleted';
   const noOf = d => Number((String(d.dcNo || '').match(/(\d+)$/) || [])[1]) || 0;
   const all = useMemo(() => [...(dcs || [])].sort((a, b) => (gone(a) - gone(b)) || String(b.dcDate || '').localeCompare(String(a.dcDate || '')) || (noOf(b) - noOf(a))), [dcs]);   // deleted ones at the end
@@ -1005,7 +1008,7 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(d => (!fySel.length || fySel.includes(fyOf(d.dcDate) || d._fy))
-      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${d.invoiceNo || ''} ${(d.items || []).map(i => i.description).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${d.invoiceNo || ''} ${d.delivered ? 'delivered' : ''} ${(d.items || []).map(i => i.description).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, q]);
   const sel = list.find(d => String(d.dcId) === selId && !gone(d)) || null;   // a deleted DC cannot be printed / edited / sent again
   const live = list.filter(d => !gone(d));
@@ -1016,6 +1019,15 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
     finally { setBusy(false); }
   };
   const qtyOf = d => (d.items || []).reduce((s, i) => s + n(i.qty), 0);
+  const setDelivered = async (d, delivered, x = {}) => {
+    setBusy(true);
+    try {
+      await axios.put(`/api/delivery-challans/${d.dcId}/delivered`, { companyId, delivered, deliveredOn: x.on, receivedBy: x.by, remarks: x.rm, by: me?.name || me?.username || '' });
+      setAskDlv(null);
+      onChanged(delivered ? `DC ${d.dcNo || d.dcId} marked delivered${x.on ? ` on ${sdate(x.on)}` : ''}.` : `DC ${d.dcNo || d.dcId} — delivered mark removed.`);
+    } catch (e) { setNote(e.response?.data?.error || 'Could not save.'); }
+    finally { setBusy(false); }
+  };
 
   return (
     <>
@@ -1073,10 +1085,23 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
               </span>
             )}
           </span>
+          {sel?.delivered
+            ? <button type="button" className="sb-tbtn" disabled={busy} title={`Delivered on ${sdate(sel.deliveredOn)}${sel.deliveredReceivedBy ? ` — received by ${sel.deliveredReceivedBy}` : ''}. Click to take the mark off.`} onClick={() => setDelivered(sel, false)}><Svg name="x" size={13} />Undo delivered</button>
+            : <button type="button" className="sb-tbtn" disabled={!sel} title="The client has received this material" onClick={() => { setAskDel(null); setAskCancel(null); setAskDlv({ dc: sel, on: new Date().toISOString().slice(0, 10), by: '', rm: '' }); }}><Svg name="check" size={13} />Mark delivered</button>}
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>
           <button type="button" className="sb-tbtn del" disabled={!sel || busyJob} onClick={() => { setAskCancel(null); setAskDel(sel); }}><Svg name="x" size={13} />Delete</button>
         </div>
       </>, slot)}
+      {askDlv && (
+        <div className="sb-ask" role="alertdialog" aria-label="Mark as delivered">
+          <span><b>DC {askDlv.dc.dcNo || askDlv.dc.dcId}</b> delivered to {askDlv.dc.customerName || 'the client'} on
+            <input type="date" className="ew-rm" style={{ width: 130 }} value={askDlv.on} onChange={e => setAskDlv(a => ({ ...a, on: e.target.value }))} aria-label="Delivered on" />
+            <input className="ew-rm" value={askDlv.by} onChange={e => setAskDlv(a => ({ ...a, by: e.target.value.slice(0, 60) }))} placeholder="Received by (optional)" aria-label="Received by" />
+            <input className="ew-rm" value={askDlv.rm} onChange={e => setAskDlv(a => ({ ...a, rm: e.target.value.slice(0, 100) }))} placeholder="Remarks (optional)" aria-label="Remarks" /></span>
+          <button type="button" className="sb-abtn" onClick={() => setAskDlv(null)} disabled={busy}>Back</button>
+          <button type="button" className="sb-abtn" style={{ background: '#067647', color: '#fff', borderColor: '#067647' }} disabled={busy || !askDlv.on} onClick={() => setDelivered(askDlv.dc, true, askDlv)}>{busy ? 'Saving…' : 'Mark delivered'}</button>
+        </div>
+      )}
       {askDel && !ewayActive(askDel) && (
         <div className="sb-ask" role="alertdialog" aria-label="Confirm delete">
           <span><b>Delete DC {askDel.dcNo || askDel.dcId}</b> of order {askDel.orderNo || '—'}?{askDel.ewayBillNo ? ` Its e-way bill ${askDel.ewayBillNo} is already cancelled.` : ''} Its quantities go back to “left to send” and its stock entry is removed. This cannot be undone.</span>
@@ -1126,7 +1151,7 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
                 <tr>
                   <td className="c keep" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Tick ${d.dcNo || d.dcId} for the e-way JSON`} checked={ticked.includes(String(d.dcId))} disabled={gone(d)}
                     onChange={e => setTicked(t => (e.target.checked ? [...t, String(d.dcId)] : t.filter(x => x !== String(d.dcId))))} /></td>
-                  <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}</td><td className="cl">{dash(d.customerName || so.customerName)}</td>
+                  <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}{d.delivered && !gone(d) && <div><span className="dc-tag dl" title={`Delivered on ${sdate(d.deliveredOn)}${d.deliveredReceivedBy ? ` — received by ${d.deliveredReceivedBy}` : ''}${d.deliveredRemarks ? ` — ${d.deliveredRemarks}` : ''}`}>✓ Delivered {sdate(d.deliveredOn)}</span></div>}</td><td className="cl">{dash(d.customerName || so.customerName)}</td>
                   <td className="no">{dash(d.orderNo || so.orderNo)}</td><td>{dash(d.clientOrderNo || so.customerPO)}</td>
                   <td>{(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`).join('; ') || <span className="mut">—</span>}</td>
                   <td>{[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)].join('; ') || <span className="mut">—</span>}</td>
