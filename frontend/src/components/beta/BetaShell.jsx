@@ -13,6 +13,7 @@ import { PRODUCT_NAME } from '../../utils/brand';
 import { Svg } from '../ui/Icon';
 import { printList } from '../../pages/beta/printList';
 import BetaActivity from './BetaActivity';
+import PortalUse from './PortalUse';
 import BetaNotifications from '../../pages/beta/BetaNotifications';
 import { useVendorCodes } from '../../pages/beta/vendorCode';
 import { VOUCHERS, isTransactionPath } from '../VoucherBar';
@@ -469,6 +470,9 @@ export default function BetaShell() {
       <div className="bx-main">
         <header className="bx-top">
           <div className="bx-grow" />
+
+          {/* who has the e-way / GST portal login right now (one login, one place at a time) */}
+          <PortalUse />
 
           {/* the look: Beta (this one) ↔ Classic */}
           <button type="button" className="bx-pl bx-ver" onClick={toggleUiVersion} title="You are on the Beta view — click for the Classic view">

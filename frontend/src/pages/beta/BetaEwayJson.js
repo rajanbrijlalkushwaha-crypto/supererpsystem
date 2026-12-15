@@ -50,8 +50,10 @@ export const ewayDocOf = dc => {
   };
 };
 
-/* one DC → one entry of billLists, plus the list of things that are missing */
-export function ewayBillOf(dc, company) {
+/* one DC → one entry of billLists, plus the list of things that are missing.
+   opts: { hsnOf(itemCode, name) → HSN from the item master, orderOf(dc) → its sales order }.
+   Add-on and misc items go on the e-way bill too (value 0 — price included / free); a DC without value (rate 0) is fine. */
+export function ewayBillOf(dc, company, opts = {}) {
   const co = company || {};
   const doc = ewayDocOf(dc);
   const fromGstin = String(co.gstin || '').toUpperCase();
@@ -65,8 +67,17 @@ export function ewayBillOf(dc, company) {
   const [toAddr1, toAddr2] = twoLines(dc.shippingAddress || dc.billingAddress);
   const intra = fromState && toState && fromState === toState;
   const items = (dc.items || []).filter(it => n(it.qty) > 0);
+  const order = (opts.orderOf && opts.orderOf(dc)) || null;
+  const hsnClean = v => String(v || '').replace(/\D/g, '');
+  const mainHsn = hsnClean((items.find(it => hsnClean(it.hsnCode)) || {}).hsnCode) || hsnClean(((order?.items || []).find(it => hsnClean(it.hsnCode)) || {}).hsnCode);
+  const mainGst = n((items.find(it => it.gst != null && it.gst !== '') || {}).gst) || n(((order?.items || [])[0] || {}).gstPercent ?? ((order?.items || [])[0] || {}).gst);
+  // add-ons (price included in the product) and misc items (free) — on the e-way bill with value 0
+  const extras = [
+    ...(dc.addons || []).filter(a => n(a.qty) > 0).map(a => ({ name: a.description, code: a.itemCode, qty: a.qty, unit: a.unit, desc: 'Add-on, price included' })),
+    ...(dc.miscItems || []).filter(m => n(m.qty) > 0).map(m => ({ name: m.itemName, code: m.itemCode, qty: m.qty, unit: m.unit, desc: `Free${m.reason ? ` - ${m.reason}` : ''}` })),
+  ];
   let cgst = 0, sgst = 0, igst = 0, taxable = 0;
-  const itemList = items.map((it, i) => {
+  const goodsList = items.map((it, i) => {
     const t = r2(n(it.qty) * n(it.rate)), g = n(it.gst);
     taxable += t;
     if (intra) { cgst += t * g / 200; sgst += t * g / 200; } else igst += t * g / 100;
@@ -76,6 +87,12 @@ export function ewayBillOf(dc, company) {
       sgstRate: intra ? g / 2 : 0, cgstRate: intra ? g / 2 : 0, igstRate: intra ? 0 : g, cessRate: 0, cessNonAdvol: 0,
     };
   });
+  const itemList = [...goodsList, ...extras.map((x, j) => ({
+    itemNo: goodsList.length + j + 1, productName: clip(x.name, 100), productDesc: clip(x.desc, 100),
+    hsnCode: hsnClean(opts.hsnOf && opts.hsnOf(x.code, x.name)) || mainHsn,
+    quantity: n(x.qty), qtyUnit: clip(x.unit || 'NOS', 3).toUpperCase() || 'NOS', taxableAmount: 0,
+    sgstRate: intra ? mainGst / 2 : 0, cgstRate: intra ? mainGst / 2 : 0, igstRate: intra ? 0 : mainGst, cessRate: 0, cessNonAdvol: 0,
+  }))];
   const billToShipTo = String(dc.shippingAddress || '').trim() && String(dc.shippingAddress).trim() !== String(dc.billingAddress || '').trim();
   const dispatchElsewhere = !!String(dc.dispatchFrom || '').trim() || actualFrom !== fromState;
   const transType = billToShipTo && dispatchElsewhere ? 4 : billToShipTo ? 2 : dispatchElsewhere ? 3 : 1;
@@ -105,13 +122,13 @@ export function ewayBillOf(dc, company) {
   if (!bill.vehicleNo && !bill.transporterId) miss.push('vehicle no. (or transporter ID)');
   if (!itemList.length) miss.push('products');
   if (itemList.some(it => !it.hsnCode)) miss.push('HSN code of every product');
-  if (bill.totInvValue <= 0) miss.push('value (rate) of the products');
+  // value 0 is allowed: a DC without value / only add-on or free items still gets its e-way bill
   return { bill, miss };
 }
 
 /* several DCs → the file; returns the problems per DC instead when any is missing something */
-export function ewayJsonOf(dcs, company) {
-  const out = dcs.map(dc => ({ dc, ...ewayBillOf(dc, company) }));
+export function ewayJsonOf(dcs, company, opts = {}) {
+  const out = dcs.map(dc => ({ dc, ...ewayBillOf(dc, company, opts) }));
   const bad = out.filter(x => x.miss.length);
   return { json: { version: '1.0.0621', billLists: out.map(x => x.bill) }, bad };
 }

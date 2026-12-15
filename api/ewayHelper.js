@@ -82,7 +82,22 @@ const needHelper = (req, res, next) => {
   h.lastSeen = now(); req.helper = h; next();
 };
 const online = h => h.lastSeen && Date.now() - new Date(h.lastSeen).getTime() < 45000;
-const publicJob = ({ creds, json, captchaAnswer, ...j }) => j;
+/* One portal login can be open in one place at a time: per company only one job uses the e-way portal login (generate /
+   cancel / check) and one the GST portal login (gstret). The others wait in the queue; everyone sees who has it. */
+const PORTAL_OF = j => (j.kind === 'gstret' ? 'gst' : ['generate', 'cancel', 'check'].includes(j.kind || 'generate') ? 'eway' : '');
+const LOCK_MS = 10 * 60 * 1000;   // a job not heard of for 10 minutes no longer holds the login
+const holding = x => !['done', 'failed', 'queued'].includes(x.status) && Date.now() - new Date(x.updatedAt).getTime() < LOCK_MS;
+const holderOf = (cid, portal, exceptId) => jobs.find(x => x.id !== exceptId && x.companyId === cid && PORTAL_OF(x) === portal && holding(x)) || null;
+const PORTAL_NAME = { eway: 'e-way bill portal', gst: 'GST portal' };
+const wakeAll = () => [...waiting.values()].forEach(w => w());
+/* a queued job waiting for the login: say who has it */
+const withWait = j => {
+  if (j.status !== 'queued' || !PORTAL_OF(j)) return j;
+  const h = holderOf(j.companyId, PORTAL_OF(j), j.id);
+  return h ? { ...j, waitingFor: { userName: h.userName, kind: h.kind || 'generate', since: h.pickedAt || h.updatedAt },
+    message: `Waiting — the ${PORTAL_NAME[PORTAL_OF(j)]} login is in use by ${h.userName || 'another user'}. Starts by itself when it is free.` } : j;
+};
+const publicJob = ({ creds, json, captchaAnswer, ...j }) => withWait(j);
 
 /* ── one-click setup ──
    GET /setup?erp=<the address the browser uses> → a Windows .cmd with that address and a fresh pairing code inside.
@@ -234,7 +249,19 @@ router.post('/jobs', needUser, (req, res) => {
   };
   jobs.unshift(job); saveJobs();
   wake(mine);
-  res.json(publicJob(job));
+  res.json(publicJob(job));   // waiting behind another user's job: the answer says whose
+});
+/* who is using the portal logins of this company right now (shown to every user) */
+router.get('/portal-use', needUser, (req, res) => {
+  const cid = req.erpUser.companyId;
+  const out = ['eway', 'gst'].map(p => {
+    const h = holderOf(cid, p, null);
+    if (!h) return null;
+    const queued = jobs.filter(x => x.companyId === cid && x.status === 'queued' && PORTAL_OF(x) === p && Date.now() - new Date(x.createdAt).getTime() < 30 * 60 * 1000);
+    return { portal: p, name: PORTAL_NAME[p], userId: h.userId, userName: h.userName || '', mine: String(h.userId) === String(req.erpUser.id), kind: h.kind || 'generate',
+      docs: (h.docs || []).map(d => d.dcNo || d.docNo).filter(Boolean).slice(0, 20), ewbNo: h.ewbNo || '', since: h.pickedAt || h.updatedAt, status: h.status, waiting: queued.map(x => x.userName || '') };
+  }).filter(Boolean);
+  res.json(out);
 });
 router.get('/jobs/:id', needUser, (req, res) => {
   const j = jobs.find(x => x.id === req.params.id && x.userId === req.erpUser.id && (!x.companyId || x.companyId === req.erpUser.companyId));
@@ -243,15 +270,17 @@ router.get('/jobs/:id', needUser, (req, res) => {
 });
 router.post('/jobs/:id/cancel', needUser, (req, res) => {
   const j = jobs.find(x => x.id === req.params.id && x.userId === req.erpUser.id && (!x.companyId || x.companyId === req.erpUser.companyId));
-  if (j && !['done', 'failed'].includes(j.status)) { j.status = 'failed'; j.message = 'Cancelled.'; j.updatedAt = now(); saveJobs(); }
+  if (j && !['done', 'failed'].includes(j.status)) { j.status = 'failed'; j.message = 'Cancelled.'; j.updatedAt = now(); saveJobs(); wakeAll(); }
   res.json({ ok: true });
 });
 
 /* ── helper side ── */
 const takeJob = h => {
   if (SERVER_MODE && !h.server) return null;   // the server does the work; PC helpers stay idle
-  const j = jobs.slice().reverse().find(x => (h.server || x.userId === h.userId) && x.status === 'queued' && Date.now() - new Date(x.createdAt).getTime() < 30 * 60 * 1000);
+  const j = jobs.slice().reverse().find(x => (h.server || x.userId === h.userId) && x.status === 'queued' && Date.now() - new Date(x.createdAt).getTime() < 30 * 60 * 1000
+    && !(PORTAL_OF(x) && holderOf(x.companyId, PORTAL_OF(x), x.id)));
   if (!j) return null;
+  j.pickedAt = now();
   const gst = j.kind === 'gst';
   if (j.kind === 'gstret') {
     const lg = passwords.findLoginBy(j.companyId, isGstLogin);
@@ -374,6 +403,7 @@ router.post('/helper/jobs/:id/result', needHelper, (req, res) => {
   const j = jobs.find(x => x.id === req.params.id && x.helperId === req.helper.id);
   if (!j) return res.status(404).json({ error: 'Not found' });
   delete j.captchaImg; delete j.captchaAnswer; delete j.ask;   // the captcha picture is not kept once the job ends
+  setImmediate(wakeAll);   // the portal login is free again: the next job in the queue starts
   if (j.kind === 'gstret') {
     const r = (Array.isArray(req.body?.results) ? req.body.results : []).slice(0, 60).map(x => ({ period: String(x.period || ''), kind: String(x.kind || ''), status: String(x.status || ''), message: String(x.message || '').slice(0, 300) }));
     // the GST dashboard's ledger balance (cash / credit ledger…), kept for the company

@@ -4,7 +4,7 @@
 import axios from 'axios';
 import { ewayOfDc, withEwayPage } from './BetaEwayPrint';
 import { addonOwner, askAddons } from './addonLink';
-import { previewFrame, previewPdf, withTeal, prodText, signHtml, finalPdf, partyMeta, jurLine } from './printKit';
+import { previewFrame, previewPdf, withTeal, prodText, signHtml, finalPdf, partyMeta, jurLine, logoData } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const AMT = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,13 +16,7 @@ const d = v => { const x = v ? new Date(v) : null; return x && !isNaN(x) ? `${St
 const tidy = t => String(t || '').replace(/\r?\n/g, ', ').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
 const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-export async function logoOf(co) {
-  if (!co?.logoFileName) return '';
-  try {
-    const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
-    return await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
-  } catch { return ''; }
-}
+export const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
 export function printHtml(html, id, collect, meta) {
   document.getElementById(id)?.remove();
   const fr = document.createElement('iframe');

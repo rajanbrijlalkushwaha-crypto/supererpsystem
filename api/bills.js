@@ -278,26 +278,53 @@ router.post('/', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// GET /api/bills/:billId/pdf-details — read the bill's attached invoice PDF again (QR codes, e-way /
-// transport details) for printing older bills. Nothing is saved.
+/* The bill's attached invoice PDF read again (QR codes, e-way / transport details) for printing older bills.
+   Read once, then kept next to the PDF in .pdf-details.cache (not .json, so the index skips it) until the PDF changes.
+   null = the bill is not there. */
+async function pdfDetailsOf(companyId, type, billId) {
+  const file = path.join(billDir(companyId, type), billId, `${billId}.json`);
+  if (!fs.existsSync(file)) return null;
+  const bill = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  const att = (bill.attachments || []).find(a => /\.pdf$/i.test(a.fileName || ''));
+  const pdfFile = att && findBillDoc(companyId, type, billId, att.fileName);
+  if (!pdfFile || !fs.existsSync(pdfFile)) return {};
+  const st = fs.statSync(pdfFile), key = `${path.basename(pdfFile)}|${st.size}|${st.mtimeMs}`;
+  const cacheFile = path.join(path.dirname(pdfFile), '.pdf-details.cache');
+  try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf-8')); if (c && c.key === key && c.data) return c.data; } catch { /* not read yet */ }
+  const buf = fs.readFileSync(pdfFile);
+  const pdfParse = require('pdf-parse');
+  const _warn = console.warn; console.warn = () => {};
+  let text = '';
+  try { ({ text } = await pdfParse(buf, { verbosity: -1 })); } catch { text = ''; } finally { console.warn = _warn; }
+  const data = { ...(text ? parseInvoiceExtra(text) : {}), ...(await extractQrs(buf)) };
+  try { fs.writeFileSync(cacheFile, JSON.stringify({ key, data })); } catch { /* answered without keeping it */ }
+  return data;
+}
+
+// GET /api/bills/:billId/pdf-details — see pdfDetailsOf. Nothing in the bill is changed.
 router.get('/:billId/pdf-details', async (req, res) => {
   try {
-    const type = req.query.type || 'sales';
-    const bDir = path.join(billDir(cid(req), type), req.params.billId);
-    const file = path.join(bDir, `${req.params.billId}.json`);
-    if (!fs.existsSync(file)) return res.status(404).json({ error: 'Not found' });
-    const bill = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    const att = (bill.attachments || []).find(a => /\.pdf$/i.test(a.fileName || ''));
-    const pdfFile = att && findBillDoc(cid(req), type, req.params.billId, att.fileName);
-    if (!pdfFile || !fs.existsSync(pdfFile)) return res.json({});
-    const buf = fs.readFileSync(pdfFile);
-    const pdfParse = require('pdf-parse');
-    const _warn = console.warn; console.warn = () => {};
-    let text = '';
-    try { ({ text } = await pdfParse(buf, { verbosity: -1 })); } catch { text = ''; } finally { console.warn = _warn; }
-    res.json({ ...(text ? parseInvoiceExtra(text) : {}), ...(await extractQrs(buf)) });
+    const data = await pdfDetailsOf(cid(req), req.query.type || 'sales', req.params.billId);
+    if (!data) return res.status(404).json({ error: 'Not found' });
+    res.json(data);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+/* a while after the server starts, the sales bills' PDFs are read one by one in the background, so even the first
+   print of a bill is quick. A bill already read is skipped in a moment. */
+setTimeout(async () => {
+  const comps = path.join(ROOT, 'Database', 'Companies');
+  let cids = [];
+  try { cids = fs.readdirSync(comps).filter(x => /^C\d+$/.test(x)); } catch { return; }
+  for (const c of cids) {
+    let ids = [];
+    try { ids = fs.readdirSync(billDir(c, 'sales'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch { continue; }
+    for (const id of ids) {
+      try { await pdfDetailsOf(c, 'sales', id); } catch { /* next bill */ }   // eslint-disable-line no-await-in-loop
+      await new Promise(r => setTimeout(r, 250));   // eslint-disable-line no-await-in-loop
+    }
+  }
+}, 90 * 1000).unref();
 
 // GET single bill
 router.get('/:billId', (req, res) => {

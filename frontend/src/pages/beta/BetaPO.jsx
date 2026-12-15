@@ -16,6 +16,10 @@ import POForm, { PO_OFF, poQtyOf, mfgOf, onSoLine, soItemName, soLines, soShowOr
 import { printPO } from './BetaPOPrint';
 import { printOrderPending } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
+import { useEditing, sinceText } from '../../utils/editLock';
+const EDT_CSS = `.po-edt { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:1px 7px; border-radius:9px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:10.5px; font-weight:700; white-space:nowrap; }
+.po-edw { display:flex; align-items:flex-start; gap:8px; margin:0 0 10px; padding:9px 12px; border-radius:8px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:12.5px; }
+.po-edw b { color:#93370D; }`;
 
 const TABS = [
   { key: 'create',   label: 'Create PO' },
@@ -228,6 +232,7 @@ function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApp
   const [fySel, setFySel] = useState(() => (kind === 'list' ? [fyOf(new Date())] : []));   // current FY by default on the PO list
   const [q, setQ] = useState('');
   const [selId, setSelId] = useState(null);
+  const editingNow = useEditing('po');   // { poId: [{ userName, since, mine }] } — POs open for editing right now
   const [ask, setAsk] = useState(null);   // { kind: 'delete' | 'reject' | 'approve' | 'cancel', p }
   const [busy, setBusy] = useState(false);
   useClearSel(ask ? null : selId, setSelId, '.sb-t tbody.og, .sb-tools, .sb-ask');
@@ -340,7 +345,8 @@ function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApp
                             <td rowSpan={span}>{dash(so?.customerName)}</td>
                             <td rowSpan={span} className="cl">{dash(p.vendorName)}<VCode c={vendorCode(p)} /></td>
                             <td rowSpan={span} className="nw">{fdate(p.poDate)}</td>
-                            <td rowSpan={span} className="bno">{p.poNo || p.poNumber || p.orderId}</td>
+                            <td rowSpan={span} className="bno">{p.poNo || p.poNumber || p.orderId}
+                              {(() => { const o = (editingNow[id] || []).filter(x => !x.mine); return o.length ? <><style>{EDT_CSS}</style><div className="po-edt" title={`Open for editing by ${o.map(x => `${x.userName} since ${sinceText(x.since)}`).join(', ')}`}>✎ {o.map(x => x.userName).join(', ')}</div></> : null; })()}</td>
                           </>}
                           {pl ? <>
                             <td>{pl.itemName || pl.description}</td>

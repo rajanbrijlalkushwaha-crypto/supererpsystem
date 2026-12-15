@@ -218,11 +218,12 @@ export default function BetaSales() {
      the progress bar. The e-way bill prints as its own page after the invoice / DC — once in a PDF. */
   const runPrint = async b => {
     const ds = dcsOfBill(b, dcs), billNo = b.billNo || b.billId, dcNos = ds.map(d => d.dcNo || d.dcId).join(', ');
-    const args = { b, order: soMap[String(b.orderId)], company: selectedCompany, user };
+    const args = { b, order: soMap[String(b.orderId)], company: selectedCompany, user, dcs };
     const co = selectedCompany || {};
     const dcEwb = ds.find(d => String(d.ewayBillNo || '').trim());
     const ewbNo = String(b.ewayBillNo || '').trim() || dcEwb?.ewayBillNo;
-    let billEwb = null;   // read after the choice: the bill's PDF adds the QR, places, GSTINs and transport
+    let billEwb = null;   // the bill's PDF adds the QR, places, GSTINs and transport — read while the choice is made
+    billFull(b, co).catch(() => {});
     const what = ds.length || ewbNo ? await printChoose({
       title: `Print — ${billNo}`, text: ds.length ? `Bill ${billNo} has delivery challan ${dcNos}. What do you want to print?` : `What do you want to print for bill ${billNo}?`,
       options: [

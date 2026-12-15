@@ -43,6 +43,9 @@ app.use('/api', (req, res, next) => {
 app.use(compression({ level: 4, threshold: 1024 }));
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
+/* lists the browser already has: it asks again with the ETag and gets a tiny 304 when nothing changed, instead of the
+   whole list again (always checked with the server — never shown stale). A route can still set its own Cache-Control. */
+app.use('/api', (req, res, next) => { if (req.method === 'GET') res.setHeader('Cache-Control', 'private, no-cache'); next(); });
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 /* server update in progress (server-update.cmd makes the file .updating and removes it when the new ERP is up):
    everyone sees the "updating" page and the screens get a short answer, instead of a broken or closed site.
@@ -100,6 +103,7 @@ app.use('/api/manufacturing',     require('./api/manufacturing'));
 app.use('/api/stock',             require('./api/stock'));
 app.use('/api/projects',          require('./api/projects'));
 app.use('/api/bills',             require('./api/bills'));
+app.use('/api/edit-lock',         require('./api/editLock'));
 app.use('/api/proforma-invoices', require('./api/proformaInvoices'));
 app.use('/api/delivery-challans', require('./api/deliveryChallans'));
 app.use('/api/grn',               require('./api/grn'));
@@ -306,6 +310,8 @@ const io = new Server(httpServer, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
 });
 
+require('./api/editLock').setIo(io);   // "being edited by" changes reach every screen at once
+
 // userId (string) -> Set<socketId>
 const onlineUsers = new Map();
 
@@ -389,6 +395,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    try { require('./api/editLock').dropSocket(socket.id); } catch { /* none open */ }   // its "editing" marks end at once
     if (socket.userId) {
       const sids = onlineUsers.get(socket.userId);
       if (sids) {

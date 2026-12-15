@@ -10,6 +10,7 @@ import { CF_CSS, TEAL } from './BetaClients';
 import { STATES } from './BetaGstFetch';
 import { fyOf } from './BetaSales';
 import { TermsRows, standardTerms, cleanTerms } from './BetaTerms';
+import { useEditLock, sinceText } from '../../utils/editLock';
 import { vendorCode } from './vendorCode';
 import { addonOwner } from './addonLink';
 
@@ -240,6 +241,7 @@ const PO_CSS = `
 
 export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], editPo, presetOrderId, presetItems, presetNo, onSaved, onClose }) {
   const isEdit = !!editPo;
+  const editors = useEditLock(isEdit ? 'po' : null, isEdit ? editPo.orderId : null);   // others with this PO open for editing
   /* PO for: a sales order (as before) or Stock — raw material for the godown, items from the Raw Material master */
   const [forStock, setForStock] = useState(() => editPo?.poType === 'Stock');
   const [rms, setRms] = useState([]);
@@ -638,6 +640,11 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
         </div>
 
         {msg && <div className={`cf-msg ${msg.ok ? 'ok' : 'err'}`} role="status">{msg.text}</div>}
+        {editors.length > 0 && <div className="po-edw" role="alert"><style>{`.po-edt { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:1px 7px; border-radius:9px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:10.5px; font-weight:700; white-space:nowrap; }
+.po-edw { display:flex; align-items:flex-start; gap:8px; margin:0 0 10px; padding:9px 12px; border-radius:8px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:12.5px; }
+.po-edw b { color:#93370D; }`}</style><Svg name="user" size={15} />
+          <span><b>{editors.map(x => x.userName || 'Another user').join(', ')}</b> {editors.length === 1 ? 'has' : 'have'} this PO open for editing too (since {sinceText(editors[0].since)}).
+            Talk to them before saving — the last one to save replaces the other's changes.</span></div>}
 
         {/* vendor | PO details — same height */}
         <div className="cf-2 po-top">

@@ -4,7 +4,7 @@ import axios from 'axios';
 import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
-import { previewFrame, prodText, partyMeta, jurLine } from './printKit';
+import { previewFrame, prodText, partyMeta, jurLine, logoData } from './printKit';
 import { ewayOfBill, withEwayPage } from './BetaEwayPrint';
 import { addonOwner, askAddons } from './addonLink';
 
@@ -18,13 +18,7 @@ const d = v => { const x = v ? new Date(v) : null; return x && !isNaN(x) ? `${St
 const tidy = t => String(t || '').replace(/\r?\n/g, ', ').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
 const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-async function logoOf(co) {
-  if (!co?.logoFileName) return '';
-  try {
-    const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
-    return await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
-  } catch { return ''; }
-}
+const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
 
 /* the signature boxes stand as tall as their row (the bank details beside them are often taller), so
    "Customer's Seal & Signature" / "for <company>" stay at the top and "Authorised Signatory" at the bottom */
@@ -57,12 +51,23 @@ function printHtml(html, id, collect, meta) {
 
 /* the bill with what its attached PDF adds: older bills have no QR saved — read them (and the e-way / transport
    details) from the PDF; nothing is saved */
+/* the PDF's details, read once per bill (a print asks for them more than once; the server keeps them too) */
+const pdfInfo = new Map();
+const pdfDetails = (bill, co) => {
+  const k = `${co.companyId}|${bill.billId}|${bill.updatedAt || ''}|${(bill.attachments || []).map(a => a.fileName).join(',')}`;
+  if (!pdfInfo.has(k)) {
+    const p = axios.get(`/api/bills/${bill.billId}/pdf-details`, { params: { companyId: co.companyId, type: 'sales' } }).then(r => r.data || {});
+    p.catch(() => pdfInfo.delete(k));
+    pdfInfo.set(k, p);
+  }
+  return pdfInfo.get(k);
+};
 export async function billFull(bill, co = {}) {
   const b = { ...bill };
   const hasPdf = (bill.attachments || []).some(a => /\.pdf$/i.test(a.fileName || ''));
   if (hasPdf && (!b.einvoiceQr || (b.ewayBillNo && !b.ewayQr) || !b.ewayFromName)) {
     try {
-      const e = (await axios.get(`/api/bills/${bill.billId}/pdf-details`, { params: { companyId: co.companyId, type: 'sales' } })).data || {};
+      const e = (await pdfDetails(bill, co)) || {};
       Object.keys(e).forEach(k => { if ((b[k] == null || b[k] === '') && e[k] && typeof e[k] === 'string') b[k] = e[k]; });
     } catch { /* print without them */ }
   }
@@ -70,24 +75,27 @@ export async function billFull(bill, co = {}) {
 }
 
 /* ewayPage: the e-way bill (when the bill has one) as a separate page after the invoice — false when it is printed elsewhere */
-export async function printSalesBill({ b: bill, order, company, user, collect, ewayPage = true, addons: aoGiven }) {
+export async function printSalesBill({ b: bill, order, company, user, collect, ewayPage = true, addons: aoGiven, dcs: dcsGiven }) {
   const co = company || {}, o = order || {};
   const showAo = await askAddons((bill.addons || []).filter(a => n(a.qty) > 0).length, 'tax invoice', { given: aoGiven, collect });
   if (showAo === null) return undefined;   // cancelled
-  const b = await billFull(bill, co);
-  const logo = await logoOf(co);
+  const [b, logo] = await Promise.all([billFull(bill, co), logoOf(co)]);   // at the same time
   /* e-way bill no. on the invoice: the bill's own, else the e-way bill(s) of the DC(s) made against this bill */
   let ewb = { no: b.ewayBillNo || '', date: b.ewayGenDate || '', vehicle: b.vehicleNo || '' };
-  if (!ewb.no && b.billId) {
+  let dcl = [];   // the DCs made against this bill (Delivery Note)
+  if (b.billId) {
     try {
-      const r = await axios.get('/api/delivery-challans', { params: { companyId: co.companyId || b.companyId } });
-      const ds = (Array.isArray(r.data) ? r.data : []).filter(x => x && String(x.linkedBillId || '') === String(b.billId) && x.ewayBillNo && x.status !== 'deleted');
-      if (ds.length) ewb = { no: ds.map(x => x.ewayBillNo).join(', '), date: ds.length === 1 ? ds[0].ewayGenDate || '' : '', vehicle: ewb.vehicle || [...new Set(ds.map(x => x.vehicleNo).filter(Boolean))].join(', ') };
+      // the DC list the page already has; read from the server only when not given
+      const all = Array.isArray(dcsGiven) && dcsGiven.length ? dcsGiven : (await axios.get('/api/delivery-challans', { params: { companyId: co.companyId || b.companyId } })).data;
+      dcl = (Array.isArray(all) ? all : []).filter(x => x && String(x.linkedBillId || '') === String(b.billId) && x.status !== 'deleted');
     } catch { /* printed without it */ }
+  }
+  if (!ewb.no) {
+    const ds = dcl.filter(x => x.ewayBillNo);
+    if (ds.length) ewb = { no: ds.map(x => x.ewayBillNo).join(', '), date: ds.length === 1 ? ds[0].ewayGenDate || '' : '', vehicle: ewb.vehicle || [...new Set(ds.map(x => x.vehicleNo).filter(Boolean))].join(', ') };
   }
   const intra = b.gstType === 'intrastate' || (!b.gstType && n(b.totalCGST) > 0);
   const items = b.items || [];
-  const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const billAddr = tidy([b.billToAddress, b.billToCity, [b.billToState, b.billToPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   // a bill whose bill-to / ship-to was set on the bill form (addrSet) prints those; older bills: the e-way "To" first
   const own = !!b.addrSet;
@@ -96,168 +104,141 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const shipAddr = tidy(own ? shipJoined : (b.ewayShipTo || shipJoined));
   const shipGstin = own ? (b.shipToGstin || '') : (b.ewayToGstin || b.shipToGstin || '');
   const shipState = own ? (b.shipToState || '') : (b.ewayToState || b.shipToState || '');
-  const qtyTot = items.filter(li => li.unit !== 'LOT' || li.itemIdx != null).reduce((s, li) => s + n(li.qty), 0);
   const roundOff = Math.round(n(b.grandTotal)) - n(b.grandTotal);
   const payable = n(b.grandTotal) + roundOff;
-  const kv = (k, v) => (v ? `<tr><td>${k}</td><td>:</td><td><b>${v}</b></td></tr>` : '');
-  const taxCols = intra ? '<th>CGST</th><th>SGST</th>' : '<th>IGST</th>';
-  const cols = intra ? 11 : 10;
-
-  const mainHsn = String((items.find(li => !(li.unit === 'LOT' && li.itemIdx == null) && String(li.hsnCode || '').trim()) || {}).hsnCode || '').trim();
+  /* Tally-style layout (the format the accounts team is used to) */
+  const code = g => (/^\d{2}/.test(String(g || '')) ? String(g).slice(0, 2) : '');
+  const stLine = (st, g) => (st ? `State Name : ${esc(st)}${code(g) ? `, Code : ${code(g)}` : ''}` : '');
+  const lines = t => tidy(t).split(/,\s*/).filter(Boolean);
+  const party = (title, name, addr, gstin, st) => `<div class="pt"><div class="cap">${title}</div><div class="pn">${esc(name || '')}</div>
+      ${lines(addr).map(x => `<div>${esc(x)}</div>`).join('')}
+      ${gstin ? `<table class="kv"><tr><td>GSTIN/UIN</td><td>: ${esc(gstin)}</td></tr>${st ? `<tr><td>State Name</td><td>: ${esc(st)}${code(gstin) ? `, Code : ${code(gstin)}` : ''}</td></tr>` : ''}</table>` : (st ? `<div>${stLine(st, '')}</div>` : '')}</div>`;
+  const cell = (k, v, extra = '') => `<td${extra}><div class="k">${k}</div><div class="v">${v || '&nbsp;'}</div></td>`;
+  const dcNos = dcl.map(x => x.dcNo || x.dcId).filter(Boolean).join(', ');
+  const dcDate = dcl.length === 1 ? d(dcl[0].dcDate || dcl[0].date || '') : '';
+  const road = /road|^1$/i.test(String(b.ewayMode || '')) || (!b.ewayMode && ewb.vehicle);
+  const through = [road ? 'BY ROAD' : String(b.ewayMode || '').toUpperCase(), b.transporterName].filter(Boolean).join(' — ');
+  const ct = o.commercialTerms && typeof o.commercialTerms === 'object' ? o.commercialTerms : {};
+  const refNo = o.quotationRef ? `${esc(o.quotationRef)}${o.quotationDate ? ` dt. ${d(o.quotationDate)}` : ''}` : (o.customerPO ? `${esc(o.customerPO)}${o.poDate ? ` dt. ${d(o.poDate)}` : ''}` : '');
+  const goods = items.filter(li => !(li.unit === 'LOT' && li.itemIdx == null));
+  const charges = items.filter(li => li.unit === 'LOT' && li.itemIdx == null);
+  const goodsTaxable = goods.reduce((t, li) => t + n(li.taxable), 0);
+  const mainHsn = String((goods.find(li => String(li.hsnCode || '').trim()) || {}).hsnCode || '').trim();
   // add-on items right under the product they go with (older bills: the link is read from the order); the rest after all lines
-  const ads = (showAo ? b.addons || [] : []).filter(a => n(a.qty) > 0).map(a => {
-    let fi = a.forItemIdx != null && a.forItemIdx !== '' ? Number(a.forItemIdx) : -1;
-    if (a.forItemIdx == null && a.addonIdx != null && (o.addons || [])[Number(a.addonIdx)]) fi = addonOwner(o.addons[Number(a.addonIdx)], o.items || []);
-    return { a, fi: fi >= 0 && items.some(li => li.itemIdx != null && Number(li.itemIdx) === fi) ? fi : -1 };
+  const ads = (showAo ? b.addons || [] : []).filter(x => n(x.qty) > 0).map(x => {
+    let fi = x.forItemIdx != null && x.forItemIdx !== '' ? Number(x.forItemIdx) : -1;
+    if (x.forItemIdx == null && x.addonIdx != null && (o.addons || [])[Number(x.addonIdx)]) fi = addonOwner(o.addons[Number(x.addonIdx)], o.items || []);
+    return { a: x, fi: fi >= 0 && items.some(li => li.itemIdx != null && Number(li.itemIdx) === fi) ? fi : -1 };
   });
-  const aoRow = (a, no, sub) => `<tr class="it${sub ? ' sub' : ''}">
+  const aoRow = (x, no, sub) => `<tr class="it">
       <td class="c">${no}</td>
-      <td>${sub ? '↳ ' : ''}<b>${esc(a.description)}</b> <span class="mut">(add-on${sub ? '' : ' with the order'} — price included)</span>${a.remarks ? `<div class="mut">${esc(a.remarks)}</div>` : ''}</td>
-      <td class="c"></td><td class="r">${QTY.format(n(a.qty))}</td><td class="c">${esc(a.unit || '')}</td>
-      <td class="r">—</td><td class="r">—</td><td class="c"></td>${intra ? '<td class="r"></td><td class="r"></td>' : '<td class="r"></td>'}<td class="r">—</td></tr>`;
+      <td class="${sub ? 'sb' : ''}"><b>${sub ? '↳ ' : ''}${esc(x.description)}</b><div class="ds">Add-on — price included${x.remarks ? ` · ${esc(x.remarks)}` : ''}</div></td>
+      <td></td><td class="r"><b>${QTY.format(n(x.qty))} ${esc(x.unit || '')}</b></td><td></td><td></td><td></td><td></td></tr>`;
   let sl = 0;
-  const rows = items.map((li, i) => {
-    const g = n(li.gstAmt ?? (n(li.cgst) + n(li.sgst) + n(li.igst)));
-    const charge = li.unit === 'LOT' && li.itemIdx == null;
+  const goodRows = goods.map((li, i) => {
     sl += 1;
-    const nx = items[i + 1], lastOfLine = li.itemIdx != null && !(nx && nx.itemIdx != null && Number(nx.itemIdx) === Number(li.itemIdx));
+    const nx = goods[i + 1], lastOfLine = li.itemIdx != null && !(nx && nx.itemIdx != null && Number(nx.itemIdx) === Number(li.itemIdx));
     const mine = lastOfLine ? ads.filter(x => x.fi === Number(li.itemIdx)) : [];
     const no = sl;
+    const [head, ...rest] = String(li.description || '').split(/\r?\n/);
     return `<tr class="it">
       <td class="c">${no}</td>
-      <td><b>${esc(li.description)}</b>${li.chargePct ? ` <span class="mut">(${QTY.format(li.chargePct)}% of taxable)</span>` : ''}</td>
-      <td class="c">${esc(String(li.hsnCode || '').trim() || (charge ? mainHsn : ''))}</td>
-      <td class="r">${charge ? '' : QTY.format(n(li.qty))}</td><td class="c">${charge ? '' : esc(li.unit || '')}</td>
-      <td class="r">${charge ? '' : amt(li.rate)}</td><td class="r">${amt(li.taxable)}</td><td class="c">${QTY.format(n(li.gstPct))}%</td>
-      ${intra ? `<td class="r">${amt(li.cgst ?? g / 2)}</td><td class="r">${amt(li.sgst ?? g / 2)}</td>` : `<td class="r">${amt(li.igst ?? g)}</td>`}
-      <td class="r">${amt(n(li.taxable) + g)}</td></tr>${mine.map((x, j) => aoRow(x.a, `${no}.${j + 1}`, true)).join('')}`;
+      <td><b>${esc(head)}</b>${rest.length ? `<div class="ds">${rest.map(esc).join('<br>')}</div>` : ''}</td>
+      <td class="c">${esc(String(li.hsnCode || '').trim())}</td>
+      <td class="r"><b>${QTY.format(n(li.qty))} ${esc(li.unit || '')}</b></td>
+      <td class="r">${amt(li.rate)}</td><td class="c">${esc(li.unit || '')}</td><td></td>
+      <td class="r"><b>${amt(li.taxable)}</b></td></tr>${mine.map((x, j) => aoRow(x.a, `${no}.${j + 1}`, true)).join('')}`;
   }).join('') + ads.filter(x => x.fi < 0).map(x => { sl += 1; return aoRow(x.a, sl, false); }).join('');
+  const taxLine = (label, v, hsn = '') => `<tr class="it tx"><td></td><td class="r"><b><i>${label}</i></b></td><td class="c">${esc(hsn)}</td><td></td><td class="r"></td><td></td><td></td><td class="r"><b>${amt(v)}</b></td></tr>`;
+  const chargeRows = charges.map(li => taxLine(`${esc(li.description)}${li.chargePct ? ` (${QTY.format(li.chargePct)}%)` : ''}`, li.taxable, String(li.hsnCode || '').trim() || mainHsn)).join('');
+  const taxRows = (intra ? taxLine('CGST', b.totalCGST) + taxLine('SGST', b.totalSGST) : taxLine('IGST', b.totalIGST))
+    + (Math.abs(roundOff) >= 0.005 ? taxLine('Round Off', roundOff) : '');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(b.billToName || b.partyName)}<title>Tax Invoice ${esc(b.billNo || b.billId)}</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-body { font-family:Arial, Helvetica, sans-serif; font-size:8.6pt; color:#000; background:#fff; line-height:1.35; }
+body { font-family:Arial, Helvetica, sans-serif; font-size:8.4pt; color:#000; background:#fff; line-height:1.3; }
 table { width:100%; border-collapse:collapse; font-size:inherit; }
-.doc { padding:0 1px 1px; }   /* keeps the outer border lines (half outside the table) inside the page */
-.doc > table { margin-top:-1px; } .doc > table:first-child { margin-top:0; }
-.doc > table > tbody > tr > td, .doc > table > thead > tr > th { border:1px solid #000; padding:4px 6px; vertical-align:top; }
+.doc { padding:0 1px 1px; }
 .c { text-align:center; } .r { text-align:right; white-space:nowrap; }
-.lbl { font-size:7.2pt; color:#333; text-transform:uppercase; letter-spacing:.4px; margin-bottom:2px; }
-.pn { font-size:10pt; font-weight:bold; margin-bottom:1px; }
-.mut { color:#333; font-size:7.8pt; }
-.kv td { border:0 !important; padding:1px 4px 1px 0 !important; vertical-align:top; }
-.kv td:first-child { width:96px; color:#333; white-space:nowrap; } .kv td:nth-child(2) { width:8px; }
-.co { display:flex; gap:10px; align-items:center; }
-.co img { width:56px; height:56px; object-fit:contain; flex-shrink:0; }
-.co .nm { font-size:13pt; font-weight:bold; }
-.ttl { text-align:center; font-size:13pt; font-weight:bold; letter-spacing:3px; padding:2px 0; }
-.irn { margin-top:3px; } .irn b { font-family:Consolas, monospace; font-size:7.8pt; word-break:break-all; }
-.qr { text-align:center; vertical-align:middle !important; font-size:7pt; }
-.qr img { width:27mm; height:27mm; image-rendering:pixelated; display:block; margin:0 auto 2px; }
-.sec { font-weight:bold; font-size:8.4pt; background:#F5F5F5; padding:3px 6px !important; }
-.kv.ew td:first-child { width:84px; }
-.hd th { background:#F5F5F5; font-weight:bold; font-size:7.8pt; text-align:center; padding:4px 3px !important; }
-tr.it td { border-top:0 !important; border-bottom:0 !important; }
-tr.sub td:nth-child(2) { padding-left:18px; }
-tr.fill td { height:10mm; border-top:0 !important; }
-tr.tot td { font-weight:bold; background:#F2F2F2; }
-.sum td { border:0 !important; padding:2px 0 !important; } .sum td:last-child { text-align:right; white-space:nowrap; }
-.sum tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !important; padding-top:4px !important; }
-.sig { height:22mm; text-align:right; vertical-align:top !important; }
-.sig.cust { text-align:left; } .sig.cust span { font-size:7.6pt; color:#333; }
-.foot { display:flex; flex-direction:column; align-items:center; gap:1px; padding:4px 0 0; font-size:8pt; }
-.foot span { font-size:7.6pt; color:#333; }
+.top { display:flex; align-items:flex-start; margin-bottom:4px; }
+.top .l { flex:1; } .top .ttl { text-align:center; font-size:12pt; font-weight:bold; margin:2px 0 8px; }
+.top .q { width:31mm; text-align:center; font-size:8pt; font-weight:bold; }
+.top .q img { width:31mm; height:31mm; image-rendering:pixelated; display:block; margin-top:2px; }
+.irn td { padding:0 4px 1px 0; vertical-align:top; } .irn td:first-child { width:52px; } .irn b { word-break:break-all; }
+.box > tbody > tr > td { border:1px solid #000; vertical-align:top; padding:0; }
+.pt { padding:3px 5px 4px; } .pt + .pt { border-top:1px solid #000; }
+.cap { font-size:7.8pt; } .pn { font-weight:bold; font-size:9pt; }
+.co .pn { font-size:10pt; } .co img { width:42px; height:42px; object-fit:contain; float:right; margin-left:6px; }
+.kv td { padding:0 4px 0 0; } .kv td:first-child { width:62px; white-space:nowrap; }
+.rt td { border-left:1px solid #000; border-bottom:1px solid #000; padding:2px 5px 3px; vertical-align:top; width:50%; }
+.rt tr > td:first-child { border-left:0; } .rt tr:last-child td { border-bottom:0; }
+.rt .k { font-size:7.6pt; } .rt .v { font-weight:bold; min-height:11px; word-break:break-word; }
+.rt .en { display:flex; justify-content:space-between; } .rt .en span { font-size:7.6pt; }
+.it-t { margin-top:-1px; }
+.it-t th { border:1px solid #000; font-weight:normal; font-size:8pt; padding:3px 3px; text-align:center; vertical-align:middle; }
+.it-t td { border-left:1px solid #000; border-right:1px solid #000; padding:2px 5px; vertical-align:top; }
+tr.it td { border-top:0; border-bottom:0; } .ds { font-style:italic; font-size:7.8pt; padding-left:10px; } td.sb { padding-left:16px !important; }
+tr.st td { border-top:0; border-bottom:0; } tr.st td:last-child { border-top:1px solid #000; }
+tr.fill td { height:8mm; border-top:0; border-bottom:0; }
+tr.tot td { border:1px solid #000; padding:3px 5px; font-weight:bold; } tr.tot td.gt { font-size:10pt; }
+.wd { display:flex; justify-content:space-between; border:1px solid #000; border-top:0; padding:3px 5px; }
+.wd b { display:block; font-size:8.8pt; }
+.bt > tbody > tr > td { border:1px solid #000; vertical-align:top; padding:3px 5px; }
+.bk td { padding:0 4px 0 0; } .bk td:first-child { width:96px; white-space:nowrap; }
+.sg { display:flex; flex-direction:column; justify-content:space-between; min-height:20mm; text-align:right; margin-top:4px; border-top:1px solid #000; padding-top:3px; }
+.dc u { text-decoration:underline; }
+.foot { text-align:center; padding:5px 0 0; font-size:8pt; line-height:1.6; }
 .pby { display:flex; justify-content:space-between; font-size:7pt; color:#555; margin-top:3px; }
 @media print { @page { margin:8mm; size:A4 portrait; } tr { break-inside:avoid; } }
 </style></head><body>
 <div class="doc">
-<table>
-  <colgroup><col>${b.einvoiceQr ? '<col style="width:33mm">' : ''}</colgroup>
-  <tbody><tr>
-    <td style="vertical-align:middle"><div class="ttl">TAX INVOICE</div>
-      ${b.irnNo || b.acknNo ? `<table class="kv irn">
-        ${kv('IRN', esc(b.irnNo || ''))}${kv('Ack No.', esc(b.acknNo || ''))}${kv('Ack Date', d(b.acknDate))}
-      </table>` : ''}</td>
-    ${b.einvoiceQr ? `<td class="qr"><img src="${b.einvoiceQr}" alt=""><div>e-Invoice QR</div></td>` : ''}
-  </tr></tbody>
-</table>
-<table>
-  <colgroup><col style="width:52%"><col></colgroup>
-  <tbody><tr>
-    <td><div class="co">${logo ? `<img src="${logo}" alt="">` : ''}<div>
-      <div class="nm">${esc(co.companyName || co.name || '')}</div>
-      ${coAddr ? `<div>${esc(coAddr)}</div>` : ''}
-      <div>${[co.gstin && `GSTIN: <b>${esc(co.gstin)}</b>`, co.state && `State: ${esc(co.state)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
-      <div>${[co.phone && `Ph: ${esc(co.phone)}`, co.email && `Email: ${esc(co.email)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>
-    </div></div></td>
-    <td><table class="kv">
-      ${kv('Invoice No.', esc(b.billNo || b.billId))}
-      ${kv('Invoice Date', d(b.billDate))}
-      ${kv('Sales Order', esc(b.orderNo || ''))}
-      ${kv("Buyer's Order No.", esc(o.customerPO || '') + (o.poDate ? ` <span class="mut">dt. ${d(o.poDate)}</span>` : ''))}
-      ${kv('Payment Terms', esc(o.paymentTerms || ''))}
-      ${kv('E-Way Bill No.', ewb.no ? `<b>${esc(ewb.no)}</b>${ewb.date ? ` <span class="mut">dt. ${esc(ewb.date)}</span>` : ''}` : '')}
-      ${ewb.vehicle ? kv('Vehicle No.', esc(ewb.vehicle)) : ''}
-    </table></td>
-  </tr></tbody>
-</table>
-<table>
-  <colgroup><col style="width:50%"><col></colgroup>
-  <tbody><tr>
-    <td><div class="lbl">Buyer (Bill to)</div>
-      <div class="pn">${esc(b.billToName || b.partyName || '')}</div>
-      ${billAddr ? `<div>${esc(billAddr)}</div>` : ''}
-      <div>${[b.partyGstin && `GSTIN: <b>${esc(b.partyGstin)}</b>`, b.partyState && `State: ${esc(b.partyState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div></td>
-    <td><div class="lbl">Consignee (Ship to)</div>
-      <div class="pn">${esc(shipName || '')}</div>
-      ${shipAddr ? `<div>${esc(shipAddr)}</div>` : ''}
-      ${b.siteName && !String(shipAddr || '').includes(b.siteName) ? `<div>Site: <b>${esc(b.siteName)}</b></div>` : ''}
-      ${(own || b.siteId) && (b.shipToContact || b.shipToMobile) ? `<div>Contact: ${esc([b.shipToContact, b.shipToMobile].filter(Boolean).join(', '))}</div>` : ''}
-      ${(shipGstin || shipState) ? `<div>${[shipGstin && `GSTIN: <b>${esc(shipGstin)}</b>`, shipState && `State: ${esc(shipState)}`].filter(Boolean).join(' &nbsp;|&nbsp; ')}</div>` : ''}</td>
-  </tr>
-  ${b.dispatchFrom ? `<tr><td colspan="2"><span class="lbl">Dispatch From:</span> ${esc(tidy(b.dispatchFrom))}</td></tr>` : ''}
-  </tbody>
-</table>
-<table>
-  <colgroup><col style="width:24px"><col><col style="width:58px"><col style="width:44px"><col style="width:34px"><col style="width:72px"><col style="width:78px"><col style="width:36px">${intra ? '<col style="width:64px"><col style="width:64px">' : '<col style="width:70px">'}<col style="width:82px"></colgroup>
-  <thead><tr class="hd"><th>Sl</th><th>Description of Goods / Services</th><th>HSN/SAC</th><th>Qty</th><th>Unit</th><th>Rate</th><th>Taxable</th><th>GST</th>${taxCols}<th>Amount (₹)</th></tr></thead>
+<div class="top">
+  <div class="l"><div class="ttl">Tax Invoice</div>
+    ${b.irnNo || b.acknNo ? `<table class="irn"><tr><td>IRN</td><td>: <b>${esc(b.irnNo || '')}</b></td></tr><tr><td>Ack No.</td><td>: <b>${esc(b.acknNo || '')}</b></td></tr><tr><td>Ack Date</td><td>: <b>${d(b.acknDate)}</b></td></tr></table>` : ''}</div>
+  ${b.einvoiceQr ? `<div class="q">e-Invoice<img src="${b.einvoiceQr}" alt=""></div>` : ''}
+</div>
+<table class="box"><colgroup><col style="width:50%"><col></colgroup><tbody><tr>
+  <td>
+    <div class="pt co">${logo ? `<img src="${logo}" alt="">` : ''}<div class="pn">${esc(String(co.companyName || co.name || '').toUpperCase())}</div>
+      ${lines([co.address, co.city, co.pincode].filter(Boolean).join(', ')).map(x => `<div>${esc(x)}</div>`).join('')}
+      ${co.gstin ? `<div>GSTIN/UIN: ${esc(co.gstin)}</div>` : ''}${co.state ? `<div>${stLine(co.state, co.gstin)}</div>` : ''}
+      ${co.email ? `<div>E-Mail : ${esc(co.email)}</div>` : ''}</div>
+    ${party('Consignee (Ship to)', shipName, shipAddr, shipGstin, shipState)}
+    ${party('Buyer (Bill to)', b.billToName || b.partyName, billAddr, b.partyGstin, b.partyState)}
+  </td>
+  <td><table class="rt"><tbody>
+    <tr><td><div class="en"><span>Invoice No.</span><span>e-Way Bill No.</span></div><div class="en"><b>${esc(b.billNo || b.billId)}</b><b>${esc(ewb.no || '')}</b></div></td>${cell('Dated', d(b.billDate))}</tr>
+    <tr>${cell('Delivery Note', esc(dcNos))}${cell('Mode/Terms of Payment', esc(o.paymentTerms || ''))}</tr>
+    <tr>${cell('Reference No. &amp; Date.', refNo)}${cell('Other References', esc(b.orderNo || ''))}</tr>
+    <tr>${cell('Buyer’s Order No.', esc(o.customerPO || ''))}${cell('Dated', o.poDate ? d(o.poDate) : '')}</tr>
+    <tr>${cell('Dispatch Doc No.', esc(dcNos))}${cell('Delivery Note Date', dcDate)}</tr>
+    <tr>${cell('Dispatched through', esc(through))}${cell('Destination', esc(String(own ? b.shipToCity || '' : b.shipToCity || b.billToCity || '').toUpperCase()))}</tr>
+    <tr>${cell('Bill of Lading/LR-RR No.', esc(b.lrNo || ''))}${cell('Motor Vehicle No.', esc(ewb.vehicle || ''))}</tr>
+    <tr><td colspan="2" style="height:16mm"><div class="k">Terms of Delivery</div><div class="v">${[ct.delivery, ct.freight && `Freight: ${ct.freight}`].filter(Boolean).map(esc).join('<br>')}</div></td></tr>
+  </tbody></table></td>
+</tr></tbody></table>
+<table class="it-t"><colgroup><col style="width:22px"><col><col style="width:62px"><col style="width:70px"><col style="width:68px"><col style="width:30px"><col style="width:38px"><col style="width:90px"></colgroup>
+  <thead><tr><th>Sl<br>No.</th><th>Description of<br>Goods and Services</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Disc. %</th><th>Amount</th></tr></thead>
   <tbody>
-    ${rows}
-    <tr class="fill" id="fillrow">${'<td></td>'.repeat(cols)}</tr>
-    <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="r">${QTY.format(qtyTot)}</td><td></td><td></td><td class="r">${amt(b.subTotal)}</td><td></td>
-      ${intra ? `<td class="r">${amt(b.totalCGST)}</td><td class="r">${amt(b.totalSGST)}</td>` : `<td class="r">${amt(b.totalIGST)}</td>`}<td class="r">${amt(b.grandTotal)}</td></tr>
-  </tbody>
-</table>
-<table>
-  <colgroup><col style="width:60%"><col></colgroup>
-  <tbody><tr>
-    <td><div class="lbl">Amount chargeable (in words)</div><b>${esc(inWords(payable))}</b></td>
-    <td><table class="sum">
-      <tr><td>Taxable value</td><td>${amt(b.subTotal)}</td></tr>
-      ${intra ? `<tr><td>CGST</td><td>${amt(b.totalCGST)}</td></tr><tr><td>SGST</td><td>${amt(b.totalSGST)}</td></tr>` : `<tr><td>IGST</td><td>${amt(b.totalIGST)}</td></tr>`}
-      ${Math.abs(roundOff) >= 0.005 ? `<tr><td>Round off</td><td>${roundOff > 0 ? '+' : '−'} ${amt(Math.abs(roundOff))}</td></tr>` : ''}
-      <tr class="gt"><td>Invoice Total</td><td>₹ ${amt(payable)}</td></tr>
-    </table></td>
-  </tr></tbody>
-</table>
-<table>
-  <colgroup><col style="width:46%"><col style="width:27%"><col></colgroup>
-  <tbody><tr>
-    <td>${co.bankName || co.bankAccount ? `<div class="lbl">Company's bank details</div>
-      <table class="kv">${kv('Bank', esc(co.bankName || ''))}${kv('A/c No.', esc(co.bankAccount || ''))}${kv('Branch &amp; IFSC', esc([co.bankBranch, co.bankIfsc].filter(Boolean).join(' & ')))}</table>` : ''}
-      ${co.pan ? `<div style="margin-top:3px">Company's PAN: <b>${esc(co.pan)}</b></div>` : ''}
-      <div class="lbl" style="margin-top:5px">Declaration</div>
-      <div class="mut">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div></td>
-    <td class="sig cust"><div style="min-height:22mm; display:flex; flex-direction:column; justify-content:space-between;"><b>Customer's Seal &amp; Signature</b><span></span></div></td>
-    <td class="sig"><div style="min-height:22mm; display:flex; flex-direction:column; justify-content:space-between;"><b>for ${esc(co.companyName || co.name || '')}</b><span>Authorised Signatory</span></div></td>
-  </tr></tbody>
-</table>
-<div class="foot">${jurLine(co) ? `<b>${esc(jurLine(co))}</b>` : ''}<span>This is a Computer Generated Invoice</span></div>
+    ${goodRows}
+    <tr class="st"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="r">${amt(goodsTaxable)}</td></tr>
+    ${chargeRows}${taxRows}
+    <tr class="fill" id="fillrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="r">${QTY.format(goods.reduce((t, li) => t + n(li.qty), 0))}</td><td></td><td></td><td></td><td class="r gt">₹ ${amt(payable)}</td></tr>
+  </tbody></table>
+<div class="wd"><div>Amount Chargeable (in words)<b>INR ${esc(String(inWords(payable)).replace(/^(INR|Rupees)\s*/i, ''))}</b></div><i>E. &amp; O.E</i></div>
+<table class="bt"><colgroup><col style="width:50%"><col></colgroup><tbody><tr>
+  <td class="dc">${co.pan ? `<div>Company’s PAN : <b>${esc(co.pan)}</b></div>` : ''}<div style="margin-top:${co.pan ? 6 : 26}px"><u>Declaration</u></div>
+    <div>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div></td>
+  <td>${co.bankName || co.bankAccount ? `<div>Company’s Bank Details</div><table class="bk"><tr><td>Bank Name</td><td>: <b>${esc(co.bankName || '')}</b></td></tr><tr><td>A/c No.</td><td>: <b>${esc(co.bankAccount || '')}</b></td></tr><tr><td>Branch &amp; IFS Code</td><td>: <b>${esc([co.bankBranch, co.bankIfsc].filter(Boolean).join(' & '))}</b></td></tr></table>` : ''}
+    <div class="sg"><b>for ${esc(String(co.companyName || co.name || '').toUpperCase())}</b><span>Authorised Signatory</span></div></td>
+</tr></tbody></table>
+<div class="foot">${jurLine(co) ? `${esc(jurLine(co))}<br>` : ''}This is a Computer Generated Invoice</div>
 </div>
 <div class="pby"><span>${brandLine(user)}</span><span>Printed: ${esc(now())}</span></div>
 </body></html>`;
-  // e-mail and e-signatures
-  const goods = items.filter(li => !(li.unit === 'LOT' && li.itemIdx == null));
+  // e-mail and e-signatures (goods: the products, from above)
   const poRef = [o.customerPO, o.poDate && `dt. ${d(o.poDate)}`].filter(Boolean).join(' ');
   const meta = {
     sign: bill.billId ? { type: 'salesBill', id: bill.billId, perm: 'salesBill' } : null,

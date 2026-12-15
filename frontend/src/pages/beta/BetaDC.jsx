@@ -148,6 +148,9 @@ export default function BetaDC() {
   const [bills, setBills] = useState(null);
   const [dcs, setDcs] = useState(null);
   const [rets, setRets] = useState([]);
+  /* item master: HSN of add-on / misc items on the e-way bill */
+  const [itemMaster, setItemMaster] = useState([]);
+  useEffect(() => { if (companyId) axios.get('/api/items', { params: { companyId } }).then(r => setItemMaster(Array.isArray(r.data) ? r.data : [])).catch(() => setItemMaster([])); }, [companyId]);
   const [cns, setCns] = useState([]);   // credit notes — goods returned free that qty to be billed again   // client Return Notes — what came back is free to send again
   const [lastNo, setLastNo] = useState(0);      // last DC no. ever given — the numbers missing below it were deleted
   const [pos, setPos] = useState([]);           // purchase orders — a product can go straight from the vendor to the client
@@ -233,7 +236,8 @@ export default function BetaDC() {
     const b = billOfDc(dc, bills), dcNo = dc.dcNo || dc.dcId, billNo = b && (b.billNo || b.billId);
     const co = selectedCompany || {};
     const ewbNo = String(dc.ewayBillNo || '').trim() || String(b?.ewayBillNo || '').trim();
-    let billEwb = null;   // read after the choice: the bill's PDF adds the QR, places, GSTINs and transport
+    let billEwb = null;   // the bill's PDF adds the QR, places, GSTINs and transport — read while the choice is made
+    if (b) billFull(b, co).catch(() => {});
     const what = b || ewbNo ? await printChoose({
       title: `Print — ${dcNo}`, text: b ? `DC ${dcNo} has tax invoice ${billNo}. What do you want to print?` : `What do you want to print for DC ${dcNo}?`,
       options: [
@@ -312,7 +316,8 @@ export default function BetaDC() {
     }
   };
   const doJson = list => {
-    const { json, bad } = ewayJsonOf(list, selectedCompany);
+    const hsnOf = (code, name) => { const nm = String(name || '').trim().toLowerCase(); const m = itemMaster.find(x => (code && String(x.itemCode) === String(code)) || (nm && String(x.itemName || '').trim().toLowerCase() === nm)); return m ? m.hsnCode || '' : ''; };
+    const { json, bad } = ewayJsonOf(list, selectedCompany, { hsnOf, orderOf: dc => soMap[String(dc.orderId)] });
     if (bad.length) { setNote({ text: `E-way JSON not made — fill these first: ${bad.map(x => `${x.dc.dcNo || x.dc.dcId}: ${x.miss.join(', ')}`).join(' · ')}`, err: true }); return false; }
     const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
     if (list.__viaHelper) return json;

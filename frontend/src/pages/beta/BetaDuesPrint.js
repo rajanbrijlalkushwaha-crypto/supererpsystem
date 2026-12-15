@@ -7,7 +7,7 @@ import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
 import { fillPage, fitPage, fillBody } from './BetaDCPrint';
 import { loadGrns, billItemsFor, billCounts, poStatusOf } from './BetaPurchaseLib';
-import { previewFrame, partyMeta } from './printKit';
+import { previewFrame, partyMeta, logoData } from './printKit';
 import { vendorCode } from './vendorCode';
 
 const n = v => parseFloat(v) || 0;
@@ -25,13 +25,7 @@ const PAY = { paid: 'Cleared', part: 'Part Paid', unpaid: 'Unpaid' };
 export const cnCounts = cn => cn && !['cancelled', 'deleted', 'rejected'].includes(String(cn.status || '').toLowerCase());
 export const cnOrderOf = (cn, billOrder) => String(cn.orderId || billOrder[String(cn.linkedBillId || '')] || '');
 
-async function logoOf(co) {
-  if (!co?.logoFileName) return '';
-  try {
-    const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
-    return await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
-  } catch { return ''; }
-}
+const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
 
 /* fillMm: for a one-page advice, the printable page height — the blank row grows so it fills the A4 page */
 function printHtml(html, id, fillMm) {

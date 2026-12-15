@@ -2,12 +2,11 @@
  *   printReceiptAdvice — one receipt (all orders it covers) as a Receipt Advice for the client, A4 portrait
  *   printReceiptList   — the receipt list as shown (search applied), A4 landscape
  * Thin black lines, no black fills. */
-import axios from 'axios';
 import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
 import { fillBody } from './BetaDCPrint';
 import { STATUS, orderNoOf, bankLabel } from './BetaReceipt';
-import { previewFrame, partyMeta } from './printKit';
+import { previewFrame, partyMeta, logoData } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const AMT = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -17,13 +16,7 @@ const d = v => { const x = v ? new Date(v) : null; return x && !isNaN(x) ? `${St
 const tidy = t => String(t || '').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
 const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-async function logoOf(co) {
-  if (!co?.logoFileName) return '';
-  try {
-    const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
-    return await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
-  } catch { return ''; }
-}
+const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
 
 /* fillMm: for a one-page advice, the printable page height — the blank row grows so it fills the A4 page */
 function printHtml(html, id, fillMm) {

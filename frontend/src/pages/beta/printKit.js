@@ -13,12 +13,22 @@ const sheetCss = landscape => `@media screen {
   body { width:${landscape ? '297mm' : '210mm'}; min-height:${landscape ? '210mm' : '297mm'}; margin:14px auto !important; padding:8mm !important; background:#fff; box-shadow:0 2px 10px rgba(0,0,0,.25); }
 }`;
 
-export async function logoData(co) {
-  if (!co?.logoFileName) return '';
-  try {
-    const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
-    return await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => res(''); rd.readAsDataURL(b); });
-  } catch { return ''; }
+/* the company logo as a data URL — fetched once per logo file and kept for the session (every print used to fetch it) */
+const LOGOS = new Map();
+export function logoData(co) {
+  if (!co?.logoFileName) return Promise.resolve('');
+  const k = `${co.companyId}|${co.logoFileName}`;
+  if (!LOGOS.has(k)) {
+    LOGOS.set(k, (async () => {
+      try {
+        const b = (await axios.get(`/api/companies/logo/${encodeURIComponent(co.logoFileName)}`, { params: { companyId: co.companyId }, responseType: 'blob' })).data;
+        const u = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => res(''); rd.readAsDataURL(b); });
+        if (!u) LOGOS.delete(k);
+        return u;
+      } catch { LOGOS.delete(k); return ''; }
+    })());
+  }
+  return LOGOS.get(k);
 }
 
 /* ── preview: Save PDF / Print / Close ── */
