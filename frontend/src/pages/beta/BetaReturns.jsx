@@ -492,14 +492,13 @@ function ReturnForm({ pageKind, companyId, company, me, orders, pos, dcs, grns, 
       const cnReason = /damag/i.test(head.reason) ? 'Damaged Goods Returned' : /quality|reject/i.test(head.reason) ? 'Quality Rejection' : 'Goods Returned by Customer';
       try {
         const r = await axios.post('/api/accounts/credit-notes', {
-          companyId, date: head.date, clientName: rn.customerName, party: rn.customerName, noteType: 'goods-return', reason: cnReason, status: 'approved',
+          companyId, date: head.date, clientName: rn.customerName, party: rn.customerName, noteType: 'goods-return', reason: cnReason, status: 'pending',   // goes for approval like every credit note
           narration: `Material returned on Return Note ${rn.returnNo}${head.reason ? ` — ${head.reason === 'Other' ? head.reasonText : head.reason}` : ''}.`,
           billRef: b ? (b.billNo || String(b.billId)) : '', linkedBillId: b ? b.billId : '',
           orderId: rn.orderId, orderNo: rn.orderNo, returnId: String(rn.returnId), returnNo: rn.returnNo,
-          approvedBy: me?.name || me?.username || '', approvedAt: new Date().toISOString(),
           items: (rn.items || []).map(i => ({ itemIdx: i.itemIdx, productName: i.itemName, qty: String(i.qty), unit: i.unit || 'NOS', rate: String(i.rate || 0), gstPercent: String(i.gst || 0) })),
         }, { params: { companyId } });
-        extra += ` Credit Note ${r.data?.cnNo || ''} made with it.`;
+        extra += ` Credit Note ${r.data?.cnNo || ''} made with it — sent for approval.`;
       } catch (e) {
         setBusy(false);
         return setMsg({ k: 'err', t: `Return Note ${rn.returnNo} is saved, but the credit note could not be made: ${e.response?.data?.error || e.message}. Make it from Account → Credit Note (choose "Against a Return Note").` });

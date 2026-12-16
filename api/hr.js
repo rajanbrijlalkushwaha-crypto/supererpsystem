@@ -26,7 +26,9 @@ const need = (req, res) => { const cid = cidOf(req); if (!cid) { res.status(400)
 
 /* fields kept on each record (anything else in the body is ignored) */
 const CAND_FIELDS = ['name', 'mobile', 'email', 'position', 'department', 'experience', 'currentCtc', 'expectedCtc', 'noticePeriod', 'location',
-  'qualification', 'skills', 'source', 'referredBy', 'status', 'interviewDate', 'interviewer', 'rating', 'remarks', 'appliedOn'];
+  'qualification', 'skills', 'source', 'referredBy', 'status', 'interviewDate', 'interviewer', 'rating', 'remarks', 'appliedOn',
+  // interview form: address, previous employer, proposed joining, and what was approved; when the signed form came in
+  'address', 'previousEmployer', 'proposedJoining', 'approvedPosition', 'approvedSalary', 'approvedJoining', 'formSignedOn'];
 const EMP_FIELDS = ['empCode', 'name', 'fatherName', 'dob', 'gender', 'maritalStatus', 'bloodGroup', 'mobile', 'altMobile', 'email', 'currentAddress', 'permanentAddress',
   'emergencyName', 'emergencyMobile', 'department', 'designation', 'joiningDate', 'employmentType', 'reportingTo', 'workLocation', 'status', 'leavingDate', 'leavingReason',
   'pan', 'aadhaar', 'uan', 'pfNo', 'esicNo', 'bankName', 'bankAccount', 'ifsc', 'accountHolder', 'qualification', 'experience', 'remarks', 'candidateId',

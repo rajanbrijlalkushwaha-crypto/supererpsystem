@@ -93,7 +93,7 @@ const MODULES = [
     reader: co => readFlat(path.join(coBase(co), 'Expenses')),
     getFile: (co, rec) => path.join(coBase(co), 'Expenses', `${rec.expenseId}.json`),
     idField: 'expenseId', refField: 'expenseId', partyField: 'party', amtField: 'amount', dateField: 'date',
-    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
+    pendingStatuses: ['pending', 'pending_approval'],   // a draft is not sent for approval yet (older order expenses: pending_approval)
     approvedStatus: 'approved',
   },
   {

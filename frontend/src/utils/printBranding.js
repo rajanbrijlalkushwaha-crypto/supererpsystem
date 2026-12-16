@@ -9,5 +9,5 @@ export const brandLine = (user) => {
   const who = user ? (user.name || user.username || '') : '';
   const uid = user?.username || user?.id || '';
   const whoPart = who ? `User: ${who}${uid && uid !== who ? ` (${uid})` : ''}` : '';
-  return `Printed by Super ERP System — Epsilon Group${whoPart ? ' &nbsp;|&nbsp; ' + whoPart : ''}`;
+  return `Printed by Super ERP System${whoPart ? ' &nbsp;|&nbsp; ' + whoPart : ''}`;
 };

@@ -55,6 +55,7 @@ import BetaExpense from '../../pages/beta/BetaExpense';
 import BetaAccLedger from '../../pages/beta/BetaAccLedger';
 import BetaHREmployees from '../../pages/beta/BetaHREmployees';
 import BetaHRAssets from '../../pages/beta/BetaHRAssets';
+import BetaHRInterview from '../../pages/beta/BetaHRInterview';
 import BetaHRAttendance from '../../pages/beta/BetaHRAttendance';
 import BetaHRPayroll from '../../pages/beta/BetaHRPayroll';
 import BetaHRPolicy from '../../pages/beta/BetaHRPolicy';
@@ -88,7 +89,7 @@ const SHORTCUTS = {
   '/beta/account/expense': 'EXP', '/beta/account/ledger': 'ALG', '/beta/account/expense?tab=create': 'EXPC',
   '/beta/books/ledger': 'LED', '/beta/books/chart': 'COA', '/beta/books/trial': 'TB', '/beta/books/pl': 'PL', '/beta/books/bs': 'BS', '/beta/books/cash': 'CB',
   '/beta/books/gst': 'GST', '/beta/books/gst-portal': 'GSTP', '/beta/books/tds': 'TDS', '/beta/books/ageing': 'AGE', '/beta/books/assets': 'FA',
-  '/beta/hr/employees': 'EMP', '/beta/hr/assets': 'HRA', '/beta/hr/attendance': 'ATT', '/beta/hr/payroll': 'PR', '/beta/hr/policy': 'HRP',
+  '/beta/hr/interview': 'INTV', '/beta/hr/employees': 'EMP', '/beta/hr/assets': 'HRA', '/beta/hr/attendance': 'ATT', '/beta/hr/payroll': 'PR', '/beta/hr/policy': 'HRP',
   '/beta/insurance/policies': 'INS', '/beta/insurance/claims': 'CLM', '/beta/passwords': 'PWD',
   '/beta/whatsapp': 'WA', '/beta/office': 'OFC', '/beta/office/word': 'WORD', '/beta/office/excel': 'XLS', '/beta/office/letterheads': 'LHD',
   '/beta/admin/approvals': 'APR', '/beta/admin/company': 'CO', '/beta/admin/users': 'USR',
@@ -145,7 +146,7 @@ const SIDE_NAV = [
     ] },
   { key: 'hr', label: 'HR', icon: 'users', perm: 'hr',
     sub: [
-      { label: 'Employees', path: '/beta/hr/employees' }, { label: 'Company Assets', path: '/beta/hr/assets' },
+      { label: 'Interview', path: '/beta/hr/interview' }, { label: 'Employees', path: '/beta/hr/employees' }, { label: 'Company Assets', path: '/beta/hr/assets' },
       { label: 'Attendance', path: '/beta/hr/attendance' }, { label: 'Payroll', path: '/beta/hr/payroll' }, { label: 'HR Policy', path: '/beta/hr/policy' },
     ] },
   { key: 'ins', label: 'Insurance', icon: 'shield', perm: 'insurance',
@@ -586,6 +587,7 @@ export default function BetaShell() {
           {pathname.startsWith('/beta/books/gst-portal') && <BetaGstPortal key={`gsp-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/books/gst') && !pathname.startsWith('/beta/books/gst-portal') && <BetaGstReturns key={`gst-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/books/assets') && <BetaFixedAssets key={`fa-${selectedCompany?.companyId || 'none'}`} />}
+          {pathname.startsWith('/beta/hr/interview') && <BetaHRInterview key={`hi-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/hr/employees') && <BetaHREmployees key={`he-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/hr/assets') && <BetaHRAssets key={`ha-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/hr/attendance') && <BetaHRAttendance key={`hat-${selectedCompany?.companyId || 'none'}`} />}

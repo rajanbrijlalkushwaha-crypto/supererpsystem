@@ -27,7 +27,7 @@ const KINDS = {
   office: { label: 'Office', note: 'Admin, rent, utilities, travel — no order link',
     cats: ['Rent', 'Utilities', 'Internet / Telephone', 'Office Supplies', 'Travel & Conveyance', 'Printing & Stationery', 'Meals & Entertainment', 'Salaries & Wages', 'Insurance', 'Maintenance & Repairs', 'Advertisement', 'Professional Fees', 'Miscellaneous'] },
   manufacturing: { label: 'Manufacturing', note: 'Production costs — vendor required, order optional',
-    cats: ['Raw Material Handling', 'Labour', 'Machine Maintenance', 'Fuel & Power', 'Quality Control', 'Tooling & Consumables', 'Transport', 'Subcontracting', 'Factory Overheads', 'Testing', 'Miscellaneous'] },
+    cats: ['Raw Material Handling', 'Labour', 'Machine Maintenance', 'Fuel & Power', 'Quality Control', 'Tooling & Consumables', 'Transport', 'Subcontracting', 'Factory Overheads', 'Testing', 'Material — direct purchase', 'Miscellaneous'] },
   order: { label: 'Order', note: 'Against a sales order — goes for approval',
     cats: ['Site Visit', 'Installation', 'Labour', 'Transport & Freight', 'Packaging', 'Testing & Commissioning', 'Documentation', 'Tools & Consumables', 'Freight & Courier', 'Sub-Contractor', 'Miscellaneous'] },
 };
@@ -237,7 +237,7 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
     // the bill copy and supporting documents go with the expense (and print with its voucher)
     if (!files.length && !atts.length && !window.confirm('No bill copy or supporting document is attached.\n\nAttach them with “+ Attach file” — they print with the expense voucher.\n\nSave without documents?')) return setMsg({ k: 'err', t: 'Attach the bill copy / supporting documents below, then save.' });
     setBusy(true);
-    const status = v.kind === 'order' ? 'pending_approval' : 'approved';   // as on the classic page (an edited order expense goes for approval again)
+    const status = 'pending';   // every expense — new or edited — goes for approval (Approvals page); only approved ones count in the books
     const payload = {
       companyId, expenseType: v.kind, expenseCategory: v.category, category: v.category, date: v.date, description: v.description.trim(), amount: v.amount,
       taxRate: v.rcm ? '0' : v.gst, grandTotal: total,
@@ -260,7 +260,7 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
       const r = edit ? await axios.put(`/api/accounts/expenses/${edit.expenseId}`, payload, { params: { companyId } }) : await axios.post('/api/accounts/expenses', payload, { params: { companyId } });
       const id = edit ? edit.expenseId : r.data.expenseId;
       const up = await uploadAttach('expense', id, files, companyId);
-      onSaved(`Expense EXP-${id} ${edit ? 'updated' : status === 'pending_approval' ? 'saved — sent for approval' : 'saved'}.${up}`);
+      onSaved(`Expense EXP-${id} ${edit ? 'updated — sent for approval again' : 'saved — sent for approval'}.${up}`);
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || 'Could not save the expense.' }); }
     finally { setBusy(false); }
   };
@@ -328,7 +328,7 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
       <div className="sf-bar">
         <div className="info">{K.label} expense · {v.rcm ? <>₹ {amt(base)} (no GST from supplier) = <b>₹ {amt(total)}</b> · RCM {v.rcmRate}% ₹ {amt(rcmTax)}</> : <>₹ {amt(base)} + GST ₹ {amt(gstAmt)} = <b>₹ {amt(total)}</b></>}{v.kind === 'order' ? ' · goes for approval' : ''}</div>
         <button type="button" className="sf-b ghost" onClick={onCancel} disabled={busy}>Cancel</button>
-        <button type="button" className="sf-b pri" onClick={save} disabled={busy}>{busy ? 'Saving…' : edit ? 'Update' : 'Save'}</button>
+        <button type="button" className="sf-b pri" onClick={save} disabled={busy}>{busy ? 'Saving…' : edit ? 'Update & send for approval' : 'Save & send for approval'}</button>
       </div>
     </div>
   );

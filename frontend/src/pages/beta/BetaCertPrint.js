@@ -121,7 +121,7 @@ ${legalNoteHtml()}`, true), 'dep-list-frame');
 export async function printOrderPending({ orders, company, user, filter, stats = [] }) {
   const co = company || {}, logo = await logoOf(co);
   const NC = 12;
-  const val = l => (l && !l.factory ? Number(l.total) || 0 : 0);
+  const val = l => (l && !l.factory && !l.direct ? Number(l.total) || 0 : 0);
   let grand = 0;
   const body = orders.map((o, oi) => {
     const sub = o.items.reduce((t, x) => t + x.lines.reduce((u, l) => u + val(l), 0), 0);
@@ -138,6 +138,7 @@ export async function printOrderPending({ orders, company, user, filter, stats =
           ? `<td rowspan="${lines.length}" class="pr${x.addon ? ' ad' : ''}">${x.addon ? '<span class="arr">↳</span>' : ''}${esc(x.name)}${x.addon ? ' <span class="ao">ADD-ON</span>' : ''}</td>
              <td rowspan="${lines.length}" class="c nw">${esc(x.qty)} <span class="sm">${esc(x.unit)}</span></td><td rowspan="${lines.length}" class="c nw">${badge}</td>` : '';
         const right = !l ? `<td class="wr"><span class="hint">Not on any PO yet</span></td><td class="wr"></td><td class="wr"></td><td class="wr"></td><td class="wr"></td><td class="wr"></td><td class="wr"></td><td class="wr"></td>`
+          : l.direct ? `<td colspan="3" class="fac"><b>Direct purchase</b> · ${esc(l.seller)} <span class="sm">${esc(l.note)}</span></td><td class="c">${esc(l.qty)}</td><td colspan="4" class="fac sm">Bought without a PO / bill</td>`
           : l.factory ? `<td colspan="3" class="fac"><b>Our factory</b> · ${esc(l.jobs)} <span class="sm">${esc(l.note)}</span></td><td class="c">${esc(l.qty)}</td><td colspan="4" class="fac sm">Made in-house — no PO needed</td>`
             : `<td>${esc(l.vendor)}${l.code ? `<div class="sm">Code ${esc(l.code)}</div>` : ''}</td><td class="nw"><b>${esc(l.poNo)}</b></td><td class="c nw">${esc(l.poDate)}</td><td class="c">${esc(l.qty)}</td>
                <td class="r">${inr(l.rate)}</td><td class="r">${inr(l.taxable)}</td><td class="r">${inr(l.gst)}</td><td class="r"><b>${inr(l.total)}</b></td>`;
@@ -181,7 +182,7 @@ ${header(co, logo, 'ORDER PENDING', [['Showing', esc(filter || 'All orders')], [
 <thead><tr><th>Product</th><th>SO Qty</th><th>Status</th><th>Vendor</th><th>PO No.</th><th>PO Date</th><th>Qty</th><th>Rate ₹</th><th>Taxable ₹</th><th>GST ₹</th><th>PO Value ₹</th><th>Remarks</th></tr></thead>
 <tbody>${body || `<tr><td colspan="${NC}" class="c">Nothing to show.</td></tr>`}
 <tr class="tot"><td colspan="${NC - 1}" class="r">TOTAL PO VALUE — ${orders.length} order${orders.length === 1 ? '' : 's'} shown</td><td class="r">${inr(grand)}</td><td></td></tr></tbody></table>
-<div class="foot"><span>${brandLine(user).replace(/\s*—\s*Epsilon Group/i, '')}</span><span>Due = SO qty not yet on a vendor PO or made in our factory · blank cells are for writing by hand</span></div>`, true), 'order-pending');
+<div class="foot"><span>${brandLine(user)}</span><span>Due = SO qty not yet on a vendor PO, made in our factory or bought directly · blank cells are for writing by hand</span></div>`, true), 'order-pending');
 }
 
 /* ───────── Dues — clients (Sales → Dues) and vendors (Purchase → Dues): the same layout as the other lists ─────────

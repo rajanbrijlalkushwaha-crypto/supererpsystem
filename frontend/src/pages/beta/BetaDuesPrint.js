@@ -147,6 +147,25 @@ tr.pend td { background:#FFF7E6; }
 @media print { @page { margin:9mm; size:A4 portrait; } tr { break-inside:avoid; } }
 `;
 
+/* Order Advice only: bigger, black text, firmer lines, and the summary strip — easy to read on paper and on a phone */
+const OA_CSS = `
+body { font-size:9.2pt; line-height:1.3; }
+.doc > table > tbody > tr > td, .doc > table > thead > tr > th, .doc > table > thead > tr > td { border:0.9pt solid #000; padding:3px 6px; }
+.lbl { color:#000; font-weight:bold; font-size:7.6pt; }
+.kv td:first-child { color:#000; width:92px; }
+.co .nm { font-size:14pt; }
+.ttl { font-size:15pt; } .ttl small { font-size:8pt; }
+.sec td { background:#E2E2E2; font-size:8.6pt; color:#000; padding:3px 6px !important; }
+.hd th { background:#F0F0F0; font-size:8.6pt; color:#000; }
+tr.st td { background:#F7F7F7; }
+tr.pend td { background:#FFF4DC; }
+.sum td { text-align:center; vertical-align:middle !important; padding:4px 4px !important; }
+.sum small { display:block; font-size:7.6pt; font-weight:bold; text-transform:uppercase; letter-spacing:.5px; margin-bottom:2px; }
+.sum b { font-size:12.5pt; } .sum td.bd { background:#EDEDED; } .sum td.bd b { font-size:14pt; }
+tr.due td { font-size:12.5pt; background:#E8E8E8; }
+.pby { color:#000; font-size:7.4pt; }
+`;
+
 /* ── Order Advice: what the order is worth, what came in, what is still due ── */
 export async function printOrderAdvice({ r, receipts, company, user, banks }) {
   const co = company || {}, o = r.o;
@@ -207,7 +226,7 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
     <td>${esc(p.referenceNo || p.reference || '')}</td><td>${esc(bankName(p.bankId))}</td><td class="r">${amt(p.amount)}</td></tr>`).join('');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(o.customerName || o.party)}<title>Order Advice ${esc(o.orderNo || o.orderId)}</title>
-<style>${ADV_CSS}</style></head><body>
+<style>${ADV_CSS}${OA_CSS}</style></head><body>
 <div class="doc">
 <table>
   <colgroup><col style="width:60%"><col></colgroup>
@@ -221,8 +240,8 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
       <td class="ttl">ORDER ADVICE<small>Statement of order value, payments received and balance due</small></td></tr>
     <tr><td><table class="kv">
       <tr><td>Advice Date</td><td>:</td><td><b>${d(new Date())}</b></td></tr>
-      <tr><td>Order No.</td><td>:</td><td><b>${esc(o.orderNo || o.orderId)}</b> &nbsp; dt. ${d(o.orderDate)}</td></tr>
-      <tr><td>Client PO No.</td><td>:</td><td><b>${esc(o.customerPO || '—')}</b>${o.poDate ? ` &nbsp; dt. ${d(o.poDate)}` : ''}</td></tr>
+      <tr><td>Order No.</td><td>:</td><td><b>${esc(o.orderNo || o.orderId)}</b> &nbsp;<span style="white-space:nowrap">dt. ${d(o.orderDate)}</span></td></tr>
+      <tr><td>Client PO No.</td><td>:</td><td><b>${esc(o.customerPO || '—')}</b>${o.poDate ? ` &nbsp;<span style="white-space:nowrap">dt. ${d(o.poDate)}</span>` : ''}</td></tr>
     </table></td></tr>
   </tbody>
 </table>
@@ -240,6 +259,15 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
         <tr><td>Due Date</td><td>:</td><td>${d(o.dueDate || o.deliveryDate) || '—'}</td></tr>
         <tr><td>Status</td><td>:</td><td><b>${PAY[r.pay]}</b></td></tr>
       </table></td>
+  </tr></tbody>
+</table>
+<table class="sum">
+  <tbody><tr>
+    <td><small>Order Value</small><b>₹ ${amt(r.value)}</b></td>
+    <td><small>Billed</small><b>₹ ${amt(billed)}</b></td>
+    ${credit > 0.005 ? `<td><small>Credit Notes</small><b>₹ ${amt(credit)}</b></td>` : ''}
+    <td><small>Received</small><b>₹ ${amt(r.received)}</b></td>
+    <td class="bd"><small>${r.dues >= 0 ? 'Balance Due' : 'Excess Received'}</small><b>₹ ${amt(Math.abs(r.dues))}</b></td>
   </tr></tbody>
 </table>
 <table>
@@ -273,11 +301,11 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
   </thead>
   <tbody>
     ${billRows || '<tr class="pr"><td colspan="8" class="c">No sales bill made yet</td></tr>'}
-    <tr class="st"><td colspan="5" class="r">Total Billed</td><td class="r">${amt(billTot('subTotal'))}</td><td class="r">${amt(billTot('totalGST'))}</td><td class="r">${amt(billed)}</td></tr>
+    ${bills.length ? '' : '<!--'}<tr class="st"><td colspan="5" class="r">Total Billed</td><td class="r">${amt(billTot('subTotal'))}</td><td class="r">${amt(billTot('totalGST'))}</td><td class="r">${amt(billed)}</td></tr>${bills.length ? '' : '-->'}
     ${toBill > 0.5 ? `<tr class="st pend"><td colspan="7" class="r">Balance to be billed <span style="font-weight:normal">(order value ${amt(r.value)})</span></td><td class="r">${amt(toBill)}</td></tr>` : (bills.length ? '<tr class="st pend"><td colspan="8" class="c">Fully billed</td></tr>' : '')}
   </tbody>
 </table>
-<table class="pay">
+${cns.length ? '' : '<!--'}<table class="pay">
   <colgroup><col style="width:26px"><col style="width:120px"><col style="width:74px"><col><col style="width:84px"><col style="width:74px"><col style="width:84px"></colgroup>
   <thead>
     <tr class="sec"><td colspan="7">Credit notes</td></tr>
@@ -287,7 +315,7 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
     ${cnRows || '<tr class="pr"><td colspan="7" class="c">No credit note</td></tr>'}
     ${cns.length ? `<tr class="st"><td colspan="4" class="r">Total Credit</td><td class="r">${amt(cnTot('subTotal'))}</td><td class="r">${amt(cnTot('totalGST'))}</td><td class="r">${amt(credited)}</td></tr>` : ''}
   </tbody>
-</table>
+</table>${cns.length ? '' : '-->'}
 <table>
   <colgroup><col style="width:26px"><col style="width:74px"><col style="width:84px"><col style="width:90px"><col><col style="width:110px"><col style="width:84px"></colgroup>
   <thead>
@@ -306,7 +334,7 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
     <tr><td class="r">Order Value</td><td class="r">${amt(r.value)}</td></tr>
     ${credit > 0.005 ? `<tr><td class="r">Less: Credit Notes</td><td class="r">− ${amt(credit)}</td></tr>` : ''}
     <tr><td class="r">Less: Payments Received</td><td class="r">− ${amt(r.received)}</td></tr>
-    <tr><td class="r">Billed so far ${amt(billed)}${credit > 0.005 ? ` − credit ${amt(credit)}` : ''} − received ${amt(r.received)} &nbsp;→&nbsp; ${billDue >= 0 ? 'Due against bills issued' : 'Advance over bills issued'}</td><td class="r"><b>${amt(Math.abs(billDue))}</b></td></tr>
+    ${bills.length ? `<tr><td class="r">${billDue >= 0 ? 'Of this, due against the bills issued' : 'Received in advance of the bills issued'} <span style="font-weight:normal">(billed ${amt(billed)}${credit > 0.005 ? ` − credit ${amt(credit)}` : ''} − received ${amt(r.received)})</span></td><td class="r"><b>${amt(Math.abs(billDue))}</b></td></tr>` : ''}
     <tr class="due"><td class="r">${r.dues >= 0 ? 'BALANCE DUE' : 'EXCESS RECEIVED'}</td><td class="r">₹ ${amt(Math.abs(r.dues))}</td></tr>
     <tr><td colspan="2"><span class="lbl">Amount in words:</span> <b>${esc(inWords(Math.abs(r.dues)))}</b></td></tr>
   </tbody>

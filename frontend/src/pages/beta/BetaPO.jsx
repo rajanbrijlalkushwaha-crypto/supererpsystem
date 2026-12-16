@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { can } from '../../utils/permissions';
 import { CSS as SALES_CSS, BIG, fyOf, FyFilter, fyCounts, useClearSel } from './BetaSales';
 import { n, num, money, fdate, dash } from './BetaSalesBill';
-import POForm, { PO_OFF, poQtyOf, mfgOf, onSoLine, soItemName, soLines, soShowOrder } from './BetaPOForm';
+import POForm, { PO_OFF, poQtyOf, mfgOf, directOf, DIRECT_CAT, onSoLine, soItemName, soLines, soShowOrder } from './BetaPOForm';
 import { printPO } from './BetaPOPrint';
 import { printOrderPending } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
@@ -61,6 +61,7 @@ const PO_LIST_CSS = `
 .sb-t.op .blank { background:#FFFBF5 !important; }
 .sb-t.op .dueq { display:block; margin-top:2px; font-size:10.5px; font-weight:700; color:#B42318; }
 .sb-t.op td.mfv { background:#F4F3FF !important; color:#5925DC; } .sb-t.op td.mfv small { display:block; font-size:10.5px; font-weight:500; color:#6941C6; }
+.sb-t.op td.dbv { background:#FEF6EE !important; color:#B93815; } .sb-t.op td.dbv small { display:block; font-size:10.5px; font-weight:500; color:#C4320A; }
 .sb-t.op .okq { display:block; margin-top:2px; font-size:10.5px; font-weight:700; color:#067647; }
 .sb-t.op tbody.og.pick td { background:#E8F3F4; }
 .sb-t.op tr.chosen td.pr { font-weight:700; color:#03444f; }
@@ -115,6 +116,8 @@ export default function BetaPO() {
   const [orders, setOrders] = useState(null);
   const [vendors, setVendors] = useState(null);
   const [jobs, setJobs] = useState([]);   // job sheets: qty made in our factory is not bought
+  const [buys, setBuys] = useState([]);   // direct purchases (no PO / bill) — expenses with directBuy
+  const [direct, setDirect] = useState(null);   // { o, i } — the "Bought directly" pop-up
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(null);
   const [createFor, setCreateFor] = useState(null);   // { orderId, k }  or  { no, k } for a missing PO number
@@ -129,6 +132,7 @@ export default function BetaPO() {
     axios.get('/api/sales-orders', p).then(r => setOrders(Array.isArray(r.data) ? r.data : [])).catch(() => setOrders([]));
     axios.get('/api/vendors', p).then(r => setVendors(Array.isArray(r.data) ? r.data : [])).catch(() => setVendors([]));
     axios.get('/api/manufacturing/job-sheets', p).then(r => setJobs(Array.isArray(r.data) ? r.data : [])).catch(() => setJobs([]));
+    axios.get('/api/accounts/expenses', p).then(r => setBuys(Array.isArray(r.data) ? r.data.filter(e => e && e.directBuy) : [])).catch(() => setBuys([]));
   }, [companyId, reload]);
 
   const soMap = useMemo(() => { const m = {}; (orders || []).forEach(o => { m[String(o.orderId)] = o; }); return m; }, [orders]);
@@ -145,12 +149,13 @@ export default function BetaPO() {
   const orderRows = useMemo(() => (orders || []).filter(o => !SKIP_SO.includes(o.status)).map(o => {
     const done = poQtyOf(o, pos, null);
     const mf = mfgOf(o, jobs);
+    const dr = directOf(o, buys);
     const mine = posByOrder[String(o.orderId)] || [];
     const sl = soLines(o);   // each product, then its add-ons
-    const items = soShowOrder(o).map(i => { const it = sl[i]; return { it, i, done: done[i], mfg: mf.qty[i], jobs: mf.jobs[i], due: Math.max(0, n(it.qty) - done[i] - mf.qty[i]),
+    const items = soShowOrder(o).map(i => { const it = sl[i]; return { it, i, done: done[i], mfg: mf.qty[i], jobs: mf.jobs[i], direct: dr.qty[i], buys: dr.list[i], due: Math.max(0, n(it.qty) - done[i] - mf.qty[i] - dr.qty[i]),
       lines: mine.flatMap(p => (p.items || []).filter(pl => onSoLine(pl, it, i)).map(pl => ({ p, pl }))) }; }).filter(x => soItemName(x.it));
     return { o, items, due: items.reduce((a, x) => a + x.due, 0) };
-  }).sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, pos, posByOrder, jobs]);
+  }).sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, pos, posByOrder, jobs, buys]);
   const pendingOrders = useMemo(() => orderRows.filter(r => r.due > 0), [orderRows]);
   const gapsUnder = useMemo(() => poGaps(pos), [pos]);
 
@@ -186,10 +191,10 @@ export default function BetaPO() {
         <div className="sb-body" style={{ display: 'flex', flexDirection: 'column' }}>
           {loading ? <div className="sb-empty">Loading vendors, orders and POs…</div>
             : editing
-              ? <POForm key={`edit-${editing.orderId}`} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos} jobs={jobs} editPo={editing}
+              ? <POForm key={`edit-${editing.orderId}`} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos} jobs={jobs} buys={buys} editPo={editing}
                 onClose={() => { setEditing(null); navigate('/beta/po?tab=list'); }}
                 onSaved={(p, text) => { setEditing(null); setReload(x => x + 1); setNote(text); navigate('/beta/po?tab=list'); }} />
-              : <POForm key={createFor ? `for-${createFor.orderId}-${createFor.k}` : `new-${formKey}`} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos} jobs={jobs}
+              : <POForm key={createFor ? `for-${createFor.orderId}-${createFor.k}` : `new-${formKey}`} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos} jobs={jobs} buys={buys}
                 presetOrderId={createFor?.orderId} presetItems={createFor?.items} presetNo={createFor?.no}
                 onClose={() => { setCreateFor(null); setFormKey(k => k + 1); }}
                 onSaved={(p, text) => { setCreateFor(null); setFormKey(k => k + 1); setReload(x => x + 1); setNote(text); }} />}
@@ -212,8 +217,107 @@ export default function BetaPO() {
       )}
       {tab === 'orders' && (
         <OrderPending rows={orderRows} loading={loading} slot={slot} company={selectedCompany} user={user}
+          onDirect={(o, i) => setDirect({ o, i })}
           onPo={(o, items) => { setNote(null); setCreateFor({ orderId: o.orderId, items, k: Date.now() }); navigate('/beta/po?tab=create'); }} />
       )}
+      {direct && <DirectBuy o={direct.o} i={direct.i} row={orderRows.find(r => String(r.o.orderId) === String(direct.o.orderId))} companyId={companyId}
+        onClose={() => setDirect(null)} onSaved={t => { setDirect(null); setReload(x => x + 1); setNote(t); }} />}
+    </div>
+  );
+}
+
+/* ── Bought directly (no PO / bill): material taken from an unregistered seller and paid — saved as a
+   "direct purchase" expense of the order (goes for approval); paid in cash → a cash payment to the seller too.
+   Its qty is no longer due for a PO. ── */
+const DB_CSS = `
+.db-bg { position:fixed; inset:0; background:rgba(16,24,40,.45); display:flex; align-items:center; justify-content:center; z-index:1000; }
+.db { width:560px; max-width:94vw; max-height:92vh; overflow:auto; background:#fff; border-radius:8px; box-shadow:0 20px 50px rgba(0,0,0,.25); font-size:12.5px; }
+.db h2 { margin:0; padding:12px 16px; font-size:15px; color:#03444f; border-bottom:1px solid #E4E7EC; }
+.db .bd { padding:12px 16px; display:grid; grid-template-columns:130px 1fr; gap:8px 10px; align-items:center; }
+.db .bd label { font-weight:600; color:#344054; } .db .bd label i { color:#D92D20; font-style:normal; }
+.db .bd input, .db .bd select, .db .bd textarea { height:30px; border:1px solid #B9D0D3; border-radius:4px; padding:0 8px; font:inherit; width:100%; box-sizing:border-box; }
+.db .bd textarea { height:52px; padding:6px 8px; resize:vertical; }
+.db .row2 { display:flex; gap:8px; } .db .row2 > * { flex:1; }
+.db .info { grid-column:1 / -1; padding:8px 10px; border-radius:6px; background:#F4FAFB; border:1px solid #CFE3E6; color:#344054; line-height:1.5; }
+.db .tot { font-weight:700; color:#101828; }
+.db .err { grid-column:1 / -1; color:#B42318; font-weight:600; }
+.db .ft { display:flex; justify-content:flex-end; gap:8px; padding:10px 16px; border-top:1px solid #E4E7EC; }
+.db .ft button { height:32px; padding:0 14px; border-radius:4px; border:1px solid #B9D0D3; background:#fff; font:inherit; font-weight:600; cursor:pointer; }
+.db .ft button.pri { background:#03444f; color:#fff; border-color:#03444f; }
+`;
+function DirectBuy({ o, i, row, companyId, onClose, onSaved }) {
+  const x = row ? row.items.find(y => y.i === i) : null;
+  const it = x ? x.it : soLines(o)[i] || {};
+  const name = soItemName(it);
+  const [v, setV] = useState(() => ({ date: new Date().toISOString().slice(0, 10), seller: '', mobile: '', place: '', qty: x && x.due > 0 ? String(x.due) : '', rate: '', paid: 'cash', notes: '' }));
+  const [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = k => e => { const val = e.target.value; setV(p => ({ ...p, [k]: val })); setErr(''); };
+  const total = Math.round(n(v.qty) * n(v.rate) * 100) / 100;
+  const save = async () => {
+    if (!v.seller.trim()) return setErr('Enter the seller’s name.');
+    if (!(n(v.qty) > 0)) return setErr('Enter the qty bought.');
+    if (x && n(v.qty) > x.due + 0.0001 && !window.confirm(`Only ${num(x.due)} of ${name} is still due — save ${num(n(v.qty))} anyway?`)) return;
+    if (!(n(v.rate) > 0)) return setErr('Enter the rate.');
+    setBusy(true);
+    const unit = it.unit || 'NOS';
+    const desc = `${name} — ${num(n(v.qty))} ${unit} @ ₹ ${money(n(v.rate))} · bought directly, no PO / bill (unregistered seller)`;
+    try {
+      const r = await axios.post('/api/accounts/expenses', {
+        companyId, expenseType: 'manufacturing', expenseCategory: DIRECT_CAT, category: DIRECT_CAT, date: v.date, description: desc,
+        amount: String(total), taxRate: '0', grandTotal: total, rcm: false, invoiceNo: '', notes: v.notes.trim(), status: 'pending',
+        vendor: '', vendorId: '', vendorName: v.seller.trim(), partyKind: 'other', partyGstin: '', partyAddress: v.place.trim(), partyPhone: v.mobile.trim(),
+        soId: String(o.orderId), orderNo: String(o.orderNo || ''), clientName: o.customerName || o.party || '', ledgerId: '', ledgerName: '',
+        paidBy: v.paid === 'cash' ? 'Cash' : '',
+        directBuy: { soLine: i, itemName: name, itemCode: it.itemCode || '', qty: n(v.qty), unit, rate: n(v.rate) },
+      }, { params: { companyId } });
+      const id = r.data?.expenseId;
+      let up = '';
+      if (files.length && id) {
+        try { const fd = new FormData(); files.forEach(f => fd.append('files', f)); await axios.post(`/api/accounts/expenses/${id}/upload`, fd, { params: { companyId } }); up = ` ${files.length} file(s) attached.`; }
+        catch { up = ' The files could not be attached — attach them on the expense.'; }
+      }
+      let pay = '';
+      if (v.paid === 'cash' && id) {
+        try {
+          const p = await axios.post('/api/accounts/payments', { companyId, date: v.date, paymentMode: 'Cash', bankId: '', referenceNo: '', notes: `Cash paid for ${desc}`,
+            amount: total.toFixed(2), type: 'payment', status: 'pending', entityType: 'ledger', entityId: '', entityName: v.seller.trim(), party: v.seller.trim(),
+            orderId: id, orderType: '', linkedExpenses: [{ expenseId: id, expNo: `EXP-${id}`, amount: total }], purpose: desc }, { params: { companyId } });
+          pay = ` Cash payment ${p.data?.paymentId || ''} made with it.`;
+        } catch { pay = ' The cash payment could not be saved — enter it in Account → Payment against this expense.'; }
+      }
+      onSaved(`${name} of ${o.orderNo || o.orderId}: ${num(n(v.qty))} bought directly from ${v.seller.trim()} — expense EXP-${id} sent for approval.${pay}${up}`);
+    } catch (e) { setErr(e.response?.data?.error || 'Could not save.'); setBusy(false); }
+  };
+  return (
+    <div className="db-bg" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <style>{DB_CSS}</style>
+      <div className="db" role="dialog" aria-modal="true" aria-label="Bought directly" onKeyDown={e => { if (e.key === 'Escape' && !busy) onClose(); }}>
+        <h2>Bought directly — no PO / bill</h2>
+        <div className="bd">
+          <div className="info">Order <b>{o.orderNo || o.orderId}</b> · {o.customerName || o.party || ''}<br /><b>{name}</b> — order {num(n(it.qty))} {it.unit || ''}{x ? <>, still due <b>{num(x.due)}</b></> : null}</div>
+          <label>Date <i>*</i></label><input type="date" value={v.date} onChange={set('date')} disabled={busy} />
+          <label>Seller name <i>*</i></label><input value={v.seller} onChange={set('seller')} disabled={busy} placeholder="Person / shop (unregistered — no GSTIN)" autoFocus />
+          <label>Mobile</label><input value={v.mobile} onChange={set('mobile')} disabled={busy} inputMode="tel" />
+          <label>Place / address</label><input value={v.place} onChange={set('place')} disabled={busy} placeholder="Village / town" />
+          <label>Qty <i>*</i></label><div className="row2"><input value={v.qty} onChange={set('qty')} disabled={busy} inputMode="decimal" /><input value={it.unit || 'NOS'} readOnly tabIndex={-1} /></div>
+          <label>Rate (₹) <i>*</i></label><input value={v.rate} onChange={set('rate')} disabled={busy} inputMode="decimal" />
+          <label>Amount</label><span className="tot">₹ {money(total)} <span style={{ fontWeight: 500, color: '#667085' }}>(no GST)</span></span>
+          <label>Paid</label><select value={v.paid} onChange={set('paid')} disabled={busy}>
+            <option value="cash">Paid in cash — make the cash payment too</option>
+            <option value="later">UPI / bank / not paid yet — I will enter it in Payment</option>
+          </select>
+          <label>Notes</label><textarea value={v.notes} onChange={set('notes')} disabled={busy} placeholder="e.g. delivered at site by tractor" />
+          <label>Photo / slip</label><input type="file" multiple onChange={e => setFiles([...(e.target.files || [])])} disabled={busy} style={{ height: 'auto', padding: 4 }} />
+          <div className="info">Saved as an expense of this order (<i>{DIRECT_CAT}</i>) and sent for approval. Print its voucher from Account → Expense and get the seller’s signature on it — that is the bill for this purchase. This qty is no longer due for a PO.</div>
+          {err && <div className="err">{err}</div>}
+        </div>
+        <div className="ft">
+          <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="pri" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save & send for approval'}</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -376,12 +480,14 @@ function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApp
   );
 }
 
+/* how a product with nothing due is covered: on PO / our factory / bought directly */
+const coverText = x => '✓ ' + [x.lines.length && 'on PO', x.mfg > 0 && 'factory', x.direct > 0 && 'direct buy'].filter(Boolean).join(' + ');
 /* ── Order Pending: each order's products — SO qty, the POs made for it (vendor, PO no., qty, rate, value),
    blank where no PO is made yet. Tick products of one order → Create PO. ── */
 const OCOLS = [['', '2.6%'], ['Order ID', '8.4%'], ['Client', '11.5%'], ['Product', '15.5%'], ['SO Qty', '5%', 'c'], ['Vendor', '11%'], ['PO No.', '9.4%'], ['PO Date', '6.6%'],
   ['Qty', '4.4%', 'c'], ['Rate', '6%', 'r'], ['Taxable', '6.8%', 'r'], ['GST', '5.8%', 'r'], ['PO Value', '7%', 'r']];
 
-function OrderPending({ rows, loading, slot, onPo, company, user }) {
+function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
   const [fySel, setFySel] = useState(() => [fyOf(new Date())]);
   const [q, setQ] = useState('');
   const [onlyDue, setOnlyDue] = useState(false);   // only orders that still have qty without a PO (all are shown by default)
@@ -407,10 +513,11 @@ function OrderPending({ rows, loading, slot, onPo, company, user }) {
       no: String(r.o.orderNo || r.o.orderId), date: fdate(r.o.orderDate), client: r.o.customerName || r.o.party || '—',
       items: r.items.map(x => ({
         name: soItemName(x.it), addon: !!x.it.addon, qty: num(n(x.it.qty)), unit: x.it.unit || '', due: x.due,
-        status: x.due > 0 ? `Due ${num(x.due)}` : x.mfg > 0 && x.mfg >= n(x.it.qty) ? '✓ Factory' : x.mfg > 0 ? '✓ PO + factory' : '✓ On PO',
+        status: x.due > 0 ? `Due ${num(x.due)}` : coverText(x),
         lines: [
           ...x.lines.map(l => { const v = lineVal(l.pl); return { vendor: l.p.vendorName || '—', code: vendorCode(l.p), poNo: l.p.poNo || l.p.poNumber || String(l.p.orderId), poDate: fdate(l.p.poDate), qty: num(n(l.pl.qty)), rate: n(l.pl.rate), taxable: v.taxable, gst: v.gst, total: v.total }; }),
           ...(x.mfg > 0 ? [{ factory: true, jobs: x.jobs.map(j => j.jobNo).join(', '), note: `Job sheet${x.jobs.length === 1 && x.jobs[0].status ? ` · ${x.jobs[0].status}` : ''}`, qty: num(x.mfg) }] : []),
+          ...(x.buys || []).map(e => ({ direct: true, seller: e.vendorName || '—', note: `EXP-${e.expenseId} · ${fdate(e.date)} · ₹ ${money(e.grandTotal || e.amount)}`, qty: num(n(e.directBuy.qty)) })),
         ],
       })),
     }));
@@ -431,6 +538,7 @@ function OrderPending({ rows, loading, slot, onPo, company, user }) {
         <div className="sb-tools">
           <span className="sb-picked">{picked ? <>Selected: <b>{picked.o.orderNo}</b> · {pick.items.length} product(s)</> : 'Tick products, or double-click an order'}</span>
           <button type="button" className="sb-tbtn" disabled={loading || !shown.length} onClick={doPrint}><Svg name="file" size={13} />Print</button>
+          <button type="button" className="sb-tbtn" disabled={!picked || pick.items.length !== 1} title="Tick one product bought without a PO (e.g. from an unregistered seller, paid in cash)" onClick={() => onDirect(picked.o, pick.items[0])}><Svg name="wallet" size={13} />Bought directly (no PO)</button>
           <button type="button" className="sb-tbtn" disabled={!picked} onClick={() => onPo(picked.o, pick.items)}><Svg name="cart" size={13} />Create PO</button>
         </div>
       </>, slot)}
@@ -447,7 +555,7 @@ function OrderPending({ rows, loading, slot, onPo, company, user }) {
               : shown.map(r => {
                 const id = String(r.o.orderId);
                 const mine = pick && String(pick.orderId) === id;
-                const subOf = x => [...x.lines, ...(x.mfg > 0 ? [{ factory: true, jobs: x.jobs, qty: x.mfg }] : [])];
+                const subOf = x => [...x.lines, ...(x.mfg > 0 ? [{ factory: true, jobs: x.jobs, qty: x.mfg }] : []), ...(x.buys || []).map(e => ({ direct: true, e }))];
                 const span = r.items.reduce((s2, x) => s2 + Math.max(1, subOf(x).length), 0) || 1;
                 let first = true;
                 return (
@@ -470,9 +578,18 @@ function OrderPending({ rows, loading, slot, onPo, company, user }) {
                             {li === 0 && <>
                               <td rowSpan={sub.length} className="pr">{soItemName(x.it)}{x.it.addon ? <span className="po-ao">Add-on</span> : null}</td>
                               <td rowSpan={sub.length} className="c">{num(n(x.it.qty))} {x.it.unit || ''}
-                                {x.due > 0 ? <span className="dueq">Due {num(x.due)}</span> : <span className="okq">{x.mfg > 0 && x.mfg >= n(x.it.qty) ? '✓ made in factory' : x.mfg > 0 ? '✓ PO + factory' : '✓ on PO'}</span>}</td>
+                                {x.due > 0 ? <span className="dueq">Due {num(x.due)}</span> : <span className="okq">{coverText(x)}</span>}</td>
                             </>}
-                            {l && l.factory ? <>
+                            {l && l.direct ? <>
+                              <td className="cl dbv">{l.e.vendorName || '—'}<small>Direct purchase · no PO / bill</small></td>
+                              <td className="bno dbv">EXP-{l.e.expenseId}<small>{String(l.e.status || '').replace('_', ' ')}</small></td>
+                              <td className="nw">{fdate(l.e.date)}</td>
+                              <td className="c">{num(n(l.e.directBuy.qty))}</td>
+                              <td className="r">{money(l.e.directBuy.rate)}</td>
+                              <td className="r">{money(l.e.amount)}</td>
+                              <td className="r">0.00</td>
+                              <td className="r"><b>{money(l.e.grandTotal || l.e.amount)}</b></td>
+                            </> : l && l.factory ? <>
                               <td className="cl mfv">Our factory <small>made in-house</small></td>
                               <td className="bno mfv" colSpan={2}>{l.jobs.map(j => j.jobNo).join(', ')}<small>Job sheet{l.jobs.length > 1 ? 's' : ''}{l.jobs.length === 1 && l.jobs[0].status ? ` · ${l.jobs[0].status}` : ''}</small></td>
                               <td className="c">{num(l.qty)}</td>

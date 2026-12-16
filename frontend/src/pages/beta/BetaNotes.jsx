@@ -241,8 +241,8 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
     const payload = { ...link, companyId, date: v.date, [K.party]: v.party.trim(), party: v.party.trim(), billRef: v.billRef, noteType: v.noteType, reason: v.reason, narration: v.narration.trim(), status, items,
       linkedBillId: bill ? bill.billId : (v.billId || ''), subTotal: sub, totalGST: gst, grandTotal: total };
     try {
-      if (edit) { await axios.put(`/api/accounts/${K.api}/${edit[K.id]}`, payload, { params: { companyId } }); onSaved(`Updated ${K.title.toLowerCase()} ${edit[K.no]}.`); }
-      else { const r = await axios.post(`/api/accounts/${K.api}`, payload, { params: { companyId } }); onSaved(`Saved ${K.title.toLowerCase()} ${r.data?.[K.no] || ''}${status === 'approved' ? ' (approved)' : ' as draft'}.`); }
+      if (edit) { await axios.put(`/api/accounts/${K.api}/${edit[K.id]}`, payload, { params: { companyId } }); onSaved(`Updated ${K.title.toLowerCase()} ${edit[K.no]}${status === 'pending' ? ' — sent for approval' : ' as draft'}.`); }
+      else { const r = await axios.post(`/api/accounts/${K.api}`, payload, { params: { companyId } }); onSaved(`Saved ${K.title.toLowerCase()} ${r.data?.[K.no] || ''}${status === 'pending' ? ' — sent for approval' : ' as draft'}.`); }
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || `Could not save the ${K.title.toLowerCase()}.` }); }
     finally { setBusy(false); }
   };
@@ -313,7 +313,7 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
         <div className="info">Taxable ₹ {amt(sub)} · GST ₹ {amt(gst)} · <b>Total ₹ {amt(total)}</b>{bill ? ` · bill ₹ ${amt(bill.grandTotal)}` : ''}</div>
         <button type="button" className="sf-b ghost" onClick={onCancel} disabled={busy}>Cancel</button>
         <button type="button" className="sf-b ghost" onClick={() => save('draft')} disabled={busy}>{edit ? 'Update draft' : 'Save draft'}</button>
-        <button type="button" className="sf-b pri" onClick={() => save('approved')} disabled={busy}>{busy ? 'Saving…' : 'Save & approve'}</button>
+        <button type="button" className="sf-b pri" onClick={() => save('pending')} disabled={busy}>{busy ? 'Saving…' : 'Send for approval'}</button>
       </div>
     </div>
   );

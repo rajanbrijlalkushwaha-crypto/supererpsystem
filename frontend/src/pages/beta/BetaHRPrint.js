@@ -490,3 +490,86 @@ export async function printIdCards({ emps, company, user }) {
     `<div class="idhint">Front and back of each card side by side — print on card paper (or print, laminate), cut along the dotted lines and fold / stick back to back.</div>
 ${pages.join('<div class="pb"></div>')}`));
 }
+
+/* ───────── Candidate application & interview form (blank, or filled from a candidate) ─────────
+   Page 1: candidate details, position, interview assessment (office use). Page 2: terms of the initial engagement
+   (15 working days training & evaluation, six-month probation …), the candidate's declaration and the company's approval. */
+const INT_CSS = `
+.rate th, .rate td { text-align:center !important; } .rate td.k { text-align:left !important; }
+.rate i { display:inline-block; width:11px; height:11px; border:1px solid #000; }
+.res { display:flex; gap:22px; font-size:8.6pt; font-weight:bold; } .res i { display:inline-block; width:11px; height:11px; border:1px solid #000; margin-right:6px; vertical-align:-1px; }
+.cl { font-size:8.5pt; line-height:1.5; text-align:justify; } .cl b.h { display:block; font-size:8.7pt; margin:0 0 1px; }
+.cl p { margin:0 0 6px; } .cl p:last-child { margin-bottom:0; }
+.sg2 > tbody > tr > td { height:30mm; vertical-align:top !important; }
+.sg2 .box { height:100%; display:flex; flex-direction:column; justify-content:space-between; }
+.sg2 .row3 { display:flex; align-items:flex-end; gap:6px; } .sg2 .row3 b { flex:1 1 0; text-align:center; }`;
+
+export async function printInterviewForm({ cand, company, user }) {
+  const co = company || {}, c = cand || {};
+  const coName = esc(co.companyName || co.name);
+  const filled = !!c.name;
+  const rs = v => (Number(v) ? `₹ ${inr(v)}` : '₹');
+  const title = filled ? `Interview Form ${c.name}` : 'Interview Form (blank)';
+  const ratingRows = ['Communication', 'Technical knowledge / skills', 'Relevant experience', 'Attitude &amp; willingness to learn', 'Responsibility &amp; discipline', 'Overall suitability']
+    .map(k => `<tr><td class="k">${k}</td><td><i></i></td><td><i></i></td><td><i></i></td><td><i></i></td><td></td></tr>`).join('');
+  const clause = (n, h, body) => `<tr><td class="cl"><b class="h">${n}. ${h}</b>${body}</td></tr>`;
+  printPage(page(title, CSS + FORM_CSS + INT_CSS, `<div class="doc">
+${await head(co, 'CANDIDATE APPLICATION & INTERVIEW FORM', 'TO BE FILLED IN BY THE CANDIDATE IN CAPITAL LETTERS', [['Form No.', c.id ? `CAN-${c.id}` : ' '], ['Date', dmy(c.interviewDate || c.appliedOn) || ' '], ['Proposed joining', dmy(c.proposedJoining) || ' ']])}
+<table class="fm"><colgroup><col style="width:20%"><col style="width:30%"><col style="width:16%"><col><col style="width:34mm"></colgroup><tbody>
+  <tr><td class="sec" colspan="5">1. Candidate details</td></tr>
+  <tr><td class="k">Full name</td><td class="v" colspan="3">${fv(c.name)}</td><td rowspan="5" style="vertical-align:middle !important"><div class="photo">Paste recent<br>passport-size<br>photograph</div></td></tr>
+  <tr><td class="k">Mobile</td><td class="v">${fv(c.mobile)}</td><td class="k">E-mail</td><td class="v">${fv(c.email)}</td></tr>
+  <tr class="tall"><td class="k">Address</td><td class="v" colspan="3">${nl(c.address || '')}</td></tr>
+  <tr><td class="k">Qualification</td><td class="v">${fv(c.qualification)}</td><td class="k">Experience</td><td class="v">${fv(c.experience)}</td></tr>
+  <tr><td class="k">Previous employer</td><td class="v">${fv(c.previousEmployer)}</td><td class="k">Last salary</td><td class="v">${Number(c.currentCtc) ? `₹ ${inr(c.currentCtc)}` : '₹'}</td></tr>
+</tbody></table>
+<table class="fm"><colgroup><col style="width:20%"><col style="width:30%"><col style="width:20%"><col></colgroup><tbody>
+  <tr><td class="sec" colspan="4">2. Position</td></tr>
+  ${rowKV([['Position applied for', fv(c.position)], ['Department', fv(c.department)]])}
+  ${rowKV([['Proposed remuneration', `${rs(c.expectedCtc)} <span style="font-weight:normal">per month</span>`], ['Notice period', fv(c.noticePeriod)]])}
+  ${rowKV([['Key skills', fv(c.skills), 3]])}
+  ${rowKV([['Source / referred by', [fv(c.source), fv(c.referredBy)].filter(Boolean).join(' / '), 3]])}
+</tbody></table>
+<table class="grid"><colgroup><col style="width:28px"><col style="width:26%"><col style="width:18%"><col style="width:11%"><col style="width:11%"><col style="width:12%"><col></colgroup>
+  <thead><tr><td class="sec" colspan="7">3. Previous employment (latest first)</td></tr><tr><th>Sl</th><th>Company</th><th>Designation</th><th>From</th><th>To</th><th>Last salary</th><th>Reason for leaving</th></tr></thead>
+  <tbody>${c.previousEmployer ? `<tr><td class="c">1</td><td><b>${esc(c.previousEmployer)}</b></td><td></td><td></td><td></td><td>${Number(c.currentCtc) ? `<b>₹ ${inr(c.currentCtc)}</b>` : ''}</td><td></td></tr>${blankRows(2, 7)}` : blankRows(3, 7)}</tbody></table>
+<table class="grid rate"><colgroup><col style="width:34%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col></colgroup>
+  <thead><tr><td class="sec" colspan="6">4. Interview assessment (for office use)</td></tr><tr><th style="text-align:left">Parameter</th><th>Excellent</th><th>Good</th><th>Average</th><th>Poor</th><th>Remarks</th></tr></thead>
+  <tbody>${ratingRows}</tbody></table>
+<table><tbody>
+  <tr><td class="sec">Interviewer's remarks</td></tr>
+  <tr><td style="height:16mm">${c.remarks ? nl(c.remarks) : ''}</td></tr>
+  <tr><td><div class="res"><span>Result:</span><span><i></i>Selected</span><span><i></i>On hold</span><span><i></i>Rejected</span><span style="margin-left:auto; font-weight:normal">Interviewed by: ${c.interviewer ? `<b>${esc(c.interviewer)}</b>` : '______________________'} &nbsp; Signature: ______________</span></div></td></tr>
+</tbody></table>
+<div class="pby"><span>${brandLine(user)}</span><span>Page 1 of 2 · continued overleaf</span></div>
+</div>
+<div class="pb"></div>
+<div class="doc">
+<table><tbody><tr><td class="ttl">TERMS OF INITIAL ENGAGEMENT<small>${filled ? `CANDIDATE: ${esc(String(c.name).toUpperCase())}` : 'TO BE READ AND SIGNED BY THE CANDIDATE'}</small></td></tr></tbody></table>
+<table><tbody>
+${clause(1, 'Initial 15 working days — training &amp; evaluation', `<p>I understand that my first <b>15 working days</b> will be an initial training and mutual evaluation period. ${coName} will invest time and resources in introducing me to its products, systems, processes and responsibilities. I am expected to attend regularly, learn sincerely and show my ability and willingness to take responsibility.</p>
+  <p>If I decide not to continue during this period, I will communicate my decision properly and complete the required handover. <b>Any remuneration legally payable for work / services rendered will be dealt with as per applicable law and the agreed terms.</b></p>`)}
+${clause(2, 'Six-month probation / evaluation', `<p>On successful completion of the initial period, I will continue under a <b>six-month probation / evaluation period</b>, during which my performance, attendance, conduct, learning ability, responsibility and teamwork will be assessed.</p>
+  <p>Confirmation / regular employment, where applicable, will be subject to satisfactory performance and <b>formal written confirmation by the Company</b>.</p>`)}
+${clause(3, 'Benefits &amp; perks', `<p>Any additional incentives, benefits, allowances or discretionary perks will be governed by the Company's applicable policies and eligibility conditions. Statutory rights, wherever applicable, will remain unaffected.</p>`)}
+${clause(4, 'Professional commitment', `<p>I agree to be sincere, punctual, responsible and respectful towards colleagues, customers, vendors and the Company. If I face any difficulty, I will communicate it properly rather than discontinue without notice.</p>`)}
+${clause(5, 'Company property &amp; handover', `<p>All Company assets, documents, SIM cards, equipment, data, drawings, keys or other materials given to me shall be returned on exit. I will also complete a proper handover of my work and responsibilities.</p>`)}
+${clause(6, 'Work culture', `<p>${coName} believes in a <b>fair, respectful, non-discriminatory and positive working environment</b>, where sincere and hardworking people are encouraged to learn, contribute and grow.</p>`)}
+<tr><td class="sec">Candidate declaration</td></tr>
+<tr><td class="cl"><p>I confirm that the information given by me is true and complete. I have read and understood the above terms and voluntarily agree to the initial training / evaluation and the probation that follows.</p>
+  <p>I understand that <b>continuation of my engagement and formal confirmation are subject to mutual suitability, performance and Company requirements</b>, in accordance with applicable law.</p></td></tr>
+</tbody></table>
+<table class="sg2"><colgroup><col style="width:46%"><col></colgroup><tbody><tr>
+  <td><div class="box"><b>Candidate</b>
+    <div style="font-size:8.4pt; line-height:2">Name: ${filled ? `<b>${esc(c.name)}</b>` : '_______________________________'}<br>Place: ____________________ &nbsp; Date: ______________</div>
+    <b>Signature of the candidate</b></div></td>
+  <td><div class="box"><b style="text-align:right">For ${coName}</b>
+    <table class="kv" style="font-size:8.4pt; line-height:2"><tr><td>Approved position</td><td>:</td><td>${c.approvedPosition ? `<b>${esc(c.approvedPosition)}</b>` : '______________________'}</td></tr>
+      <tr><td>Approved remuneration</td><td>:</td><td>${Number(c.approvedSalary) ? `<b>₹ ${inr(c.approvedSalary)}</b> per month` : '₹ ________________ per month'}</td></tr>
+      <tr><td>Joining date</td><td>:</td><td>${c.approvedJoining ? `<b>${dmy(c.approvedJoining)}</b>` : '______________________'}</td></tr></table>
+    <div class="row3"><b>Interviewed By</b><b>HR</b><b>Authorised Signatory</b></div></div></td>
+</tr></tbody></table>
+${jur(co)}
+</div>
+<div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`));
+}

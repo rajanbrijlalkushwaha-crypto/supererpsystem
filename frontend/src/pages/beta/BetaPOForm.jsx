@@ -101,6 +101,17 @@ export function poQtyOf(order, pos, skipId) {
   return soLines(order).map((it, idx) => mine.reduce((s, p) => s + (p.items || []).filter(pl => onSoLine(pl, it, idx)).reduce((a, pl) => a + n(pl.qty), 0), 0));
 }
 
+/* per order line: qty bought directly without a PO or bill (e.g. from an unregistered seller, paid in cash) —
+   saved as a "direct purchase" expense of the order with directBuy { soLine, qty, … }. Such qty is not due for a PO. */
+export const DIRECT_CAT = 'Material — direct purchase';
+const DIRECT_OFF = ['rejected', 'cancelled', 'deleted'];
+export function directOf(order, buys) {
+  const lines = soLines(order); const qty = lines.map(() => 0), list = lines.map(() => []);
+  (buys || []).filter(e => e && e.directBuy && String(e.soId) === String(order.orderId) && !DIRECT_OFF.includes(String(e.status || '').toLowerCase()))
+    .forEach(e => { const i = Number(e.directBuy.soLine); if (!Number.isInteger(i) || !lines[i]) return; qty[i] += n(e.directBuy.qty); list[i].push(e); });
+  return { qty, list };
+}
+
 /* per order line: qty our own factory makes — the job sheets of this order (not cancelled / rejected), matched by
    item code or name; order lines with the same product are filled one after the other.
    → { qty: [per line], jobs: [per line: [{ jobNo, status, qty }]] }. Such qty is not bought — it is not due for a PO. */
@@ -247,7 +258,7 @@ const PO_CSS = `
 @media (max-width: 1100px) { .po-sum { grid-template-columns:1fr; } .po-sum > .cf-card + .cf-card { border-left:none; } }
 `;
 
-export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], editPo, presetOrderId, presetItems, presetNo, onSaved, onClose }) {
+export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], buys = [], editPo, presetOrderId, presetItems, presetNo, onSaved, onClose }) {
   const isEdit = !!editPo;
   const editors = useEditLock(isEdit ? 'po' : null, isEdit ? editPo.orderId : null);   // others with this PO open for editing
   /* PO for: a sales order (as before) or Stock — raw material for the godown, items from the Raw Material master */
@@ -420,11 +431,13 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
     setV(o => ({ ...o, deliveryAddr: addr, deliverySiteId: siteId, deliverySiteName: siteName }));
     setErrs(o => ({ ...o, deliveryAddr: undefined })); setMsg(null);
   };
+  /* per order line: qty not to be bought on a PO — made in our factory (job sheets) or bought directly */
+  const notPo = o => { const d = directOf(o, buys).qty; return mfgOf(o, jobs).qty.map((x, i) => x + d[i]); };
   /* items pop-up: order qty, already on other POs, due, and the qty for this PO */
   /* only: item positions chosen in Order Pending — those are ticked, the rest shown unticked */
   const openImport = (o, only) => {
     const done = poQtyOf(o, pos, editPo?.orderId);
-    const mf = mfgOf(o, jobs);
+    const mf = { qty: notPo(o) };
     setImp({ order: o, done, mfg: mf.qty, rows: soLines(o).map((it, i) => {
       const due = Math.max(0, n(it.qty) - done[i] - mf.qty[i]);
       return { on: only ? only.includes(i) : due > 0, qty: due > 0 ? String(due) : '0' };
@@ -533,7 +546,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
     // an order line: no more on POs than the order qty less other POs and what our factory makes (job sheets)
     const so = !forStock && v.orderId ? (orders || []).find(o => String(o.orderId) === String(v.orderId)) : null;
     if (so) {
-      const done = poQtyOf(so, pos, editPo?.orderId); const mf = mfgOf(so, jobs).qty; const sl = soLines(so);
+      const done = poQtyOf(so, pos, editPo?.orderId); const mf = notPo(so); const sl = soLines(so);
       const mine = {};
       lines.forEach((l, i) => { if (Number.isInteger(l.soLine) && l.itemName.trim()) (mine[l.soLine] = mine[l.soLine] || []).push([i, n(l.qty)]); });
       Object.entries(mine).forEach(([si, arr]) => {
@@ -541,7 +554,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
         const left = Math.max(0, n(it.qty) - done[+si] - mf[+si]);
         const tot = arr.reduce((a, [, q]) => a + q, 0);
         if (tot > left + 0.0001) {
-          const why = mf[+si] ? `${mf[+si]} made in our factory (job sheet)` : '';
+          const why = mf[+si] ? `${mf[+si]} made in our factory / bought directly` : '';
           arr.forEach(([i]) => { e[`l${i}qty`] = `Max ${left}`; });
           e.over = `${soItemName(it)}: only ${left} left for a PO (order ${n(it.qty)}${done[+si] ? `, ${done[+si]} on other POs` : ''}${why ? `, ${why}` : ''}).`;
         }
@@ -629,7 +642,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   return (
     <div className="cf">
       <style>{CF_CSS + PO_CSS}</style>
-      {pickOpen && <OrderPicker orders={ordersOk} pos={pos} jobs={jobs} skipId={editPo?.orderId} onPick={pickOrder} onClose={() => setPickOpen(false)} />}
+      {pickOpen && <OrderPicker orders={ordersOk} pos={pos} jobs={jobs} buys={buys} skipId={editPo?.orderId} onPick={pickOrder} onClose={() => setPickOpen(false)} />}
       {vPick && <VendorPicker vendors={vendorsOk} pos={pos} onPick={pickVendor} onClose={() => setVPick(false)} />}
       {imp && (
         <div className="po-pkb" onMouseDown={e => { if (e.target === e.currentTarget) setImp(null); }}>
@@ -639,7 +652,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
             <div className="po-pkl">
               <table className="po-it">
                 <thead><tr><th style={{ width: 34 }}><input type="checkbox" aria-label="All items" checked={imp.rows.every(r => r.on)} onChange={e => { const on = e.target.checked; setImp(x => ({ ...x, rows: x.rows.map(r => ({ ...r, on })) })); }} /></th>
-                  <th>Item</th><th style={{ width: 80 }}>Unit</th><th style={{ width: 92 }}>Order Qty</th><th style={{ width: 100 }}>Already on PO</th><th style={{ width: 110 }}>Our factory</th><th style={{ width: 84 }}>Due</th><th style={{ width: 110 }}>This PO Qty</th></tr></thead>
+                  <th>Item</th><th style={{ width: 80 }}>Unit</th><th style={{ width: 92 }}>Order Qty</th><th style={{ width: 100 }}>Already on PO</th><th style={{ width: 110 }}>Factory / direct</th><th style={{ width: 84 }}>Due</th><th style={{ width: 110 }}>This PO Qty</th></tr></thead>
                 <tbody>
                   {(() => { const sl = soLines(imp.order); const pno = {}; sl.forEach((x, j) => { if (!x.addon) pno[j] = Object.keys(pno).length + 1; }); return soShowOrder(imp.order).map(i => {
                     const it = sl[i];
@@ -653,7 +666,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                         <td className="c">{it.unit || 'NOS'}</td>
                         <td className="c">{n(it.qty)}</td>
                         <td className={`c${imp.done[i] ? ' warn' : ' mut'}`}>{imp.done[i] || 0}</td>
-                        <td className={`c${mq ? ' warn' : ' mut'}`} title={mq ? 'Made in our factory (job sheet) — not bought' : ''}>{mq ? `${mq} · Job sheet` : 0}</td>
+                        <td className={`c${mq ? ' warn' : ' mut'}`} title={mq ? 'Made in our factory (job sheet) or bought directly without a PO' : ''}>{mq || 0}</td>
                         <td className={`c${due > 0 ? ' due' : ' ok'}`}>{due > 0 ? due : '✓'}</td>
                         <td><input value={r.qty} inputMode="decimal" disabled={!r.on} className={over ? 'bad' : ''} aria-label={`This PO qty of ${soItemName(it)}`}
                           onChange={e => { const q = e.target.value; setImp(x => ({ ...x, rows: x.rows.map((y, j) => (j === i ? { ...y, qty: q } : y)) })); }} />
@@ -976,18 +989,18 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
 }
 
 /* ── order search pop-up: Order / File No., date, client, client PO, products, qty, POs made ── */
-function OrderPicker({ orders, pos, jobs, skipId, onPick, onClose }) {
+function OrderPicker({ orders, pos, jobs, buys, skipId, onPick, onClose }) {
   const [q, setQ] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(true);   // orders that still have qty without a PO
   const [hi, setHi] = useState(0);
   const rows = useMemo(() => orders.map(o => {
     const done = poQtyOf(o, pos, skipId);
-    const mf = mfgOf(o, jobs).qty;
+    const dq = directOf(o, buys).qty, mf = mfgOf(o, jobs).qty.map((x, i) => x + dq[i]);
     const qty = soLines(o).reduce((s, it) => s + n(it.qty), 0);
     const due = soLines(o).reduce((s, it, i) => s + Math.max(0, n(it.qty) - done[i] - mf[i]), 0);
     const poCount = (pos || []).filter(p => String(p.linkedSalesOrderId) === String(o.orderId) && !PO_OFF.includes(p.status) && String(p.orderId) !== String(skipId)).length;
     return { o, qty, due, poCount };
-  }), [orders, pos, skipId]);
+  }), [orders, pos, skipId, jobs, buys]);
   const shown = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter(r => (!onlyOpen || r.due > 0)

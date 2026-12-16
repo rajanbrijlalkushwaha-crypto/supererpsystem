@@ -183,7 +183,7 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
       const r = edit ? await axios.put(`/api/accounts/journals/${edit.journalId}`, payload, { params: { companyId } }) : await axios.post('/api/accounts/journals', payload, { params: { companyId } });
       const id = edit ? edit.journalId : r.data.journalId;
       const up = await uploadAttach('journal', id, files, companyId);
-      onSaved(`Journal #${id} ${edit ? 'updated' : status === 'posted' ? 'posted' : 'saved as draft'}.${up}`);
+      onSaved(`Journal #${id} ${edit ? 'updated' : status === 'pending' ? 'sent for approval' : 'saved as draft'}.${up}`);
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || 'Could not save the journal.' }); }
     finally { setBusy(false); }
   };
@@ -221,8 +221,8 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
       <div className="sf-bar">
         <div className="info">{typeLabel(v.type)} journal · Dr ₹ {amt(dr)} · Cr ₹ {amt(cr)}</div>
         <button type="button" className="sf-b ghost" onClick={onCancel} disabled={busy}>Cancel</button>
-        <button type="button" className="sf-b ghost" onClick={() => save(edit ? (e0.status || 'draft') : 'draft')} disabled={busy}>{edit ? 'Update' : 'Save draft'}</button>
-        <button type="button" className="sf-b pri" onClick={() => save('posted')} disabled={busy || !balanced}>{busy ? 'Saving…' : 'Post journal'}</button>
+        <button type="button" className="sf-b ghost" onClick={() => save('draft')} disabled={busy}>{edit ? 'Update as draft' : 'Save draft'}</button>
+        <button type="button" className="sf-b pri" onClick={() => save('pending')} disabled={busy || !balanced}>{busy ? 'Saving…' : 'Send for approval'}</button>
       </div>
     </div>
   );
