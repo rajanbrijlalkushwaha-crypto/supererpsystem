@@ -13,14 +13,13 @@ import { CSS as SALES_CSS, useClearSel } from './BetaSales';
 import { PX_CSS } from './BetaPurchaseParts';
 import { printDepList, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, today, words, hit } from './BetaAccKit';
-import { hrCan, DEPARTMENTS, viewHrFile, toForm } from './BetaHRKit';
+import { hrCan, viewHrFile, toForm } from './BetaHRKit';
 import { printInterviewForm } from './BetaHRPrint';
 import { EMP_PM_CSS } from './BetaHREmployees';
 
 export const CAND_STATUS = ['New', 'Interview', 'Selected', 'On hold', 'Rejected', 'Joined'];
 const PILL = { New: ['#EFF8FF', '#175CD3'], Shortlisted: ['#F4F3FF', '#5925DC'], Interview: ['#FFFAEB', '#B54708'], Selected: ['#ECFDF3', '#067647'],
   'On hold': ['#F2F4F7', '#475467'], Rejected: ['#FEF3F2', '#B42318'], Joined: ['#ECFDF3', '#05603A'] };
-const SOURCES = ['Walk-in', 'Reference', 'Naukri / job portal', 'Indeed', 'LinkedIn', 'Newspaper', 'Consultant', 'Campus', 'Other'];
 
 export default function BetaHRInterview() {
   const navigate = useNavigate();
@@ -188,21 +187,14 @@ function CandForm({ companyId, edit, company, user, onSaved, onCancel }) {
             <tr><th>Experience</th><td>{inp('experience', { placeholder: 'e.g. 3 years' })}</td></tr>
             <tr><th>Previous employer</th><td>{inp('previousEmployer')}</td></tr>
             <tr><th>Last salary ₹ / month</th><td><input className="num" inputMode="decimal" value={v.currentCtc} onChange={setNum('currentCtc')} disabled={busy} /></td></tr>
-            <tr><th>Key skills</th><td>{inp('skills', { placeholder: 'AutoCAD, Tally, welding, site supervision…' })}</td></tr>
-            <tr><th>Source</th><td><select value={v.source} onChange={set('source')} disabled={busy}><option value="">—</option>{[...new Set([...SOURCES, v.source].filter(Boolean))].map(s => <option key={s}>{s}</option>)}</select></td></tr>
-            {v.source === 'Reference' && <tr><th>Referred by</th><td>{inp('referredBy')}</td></tr>}
           </tbody></table></div>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>Position &amp; interview</b></div>
           <table className="sf-kv"><tbody>
             <tr><th>Position applied for <i>*</i></th><td>{inp('position', { placeholder: 'e.g. Site Engineer' })}</td></tr>
-            <tr><th>Department</th><td><select value={v.department} onChange={set('department')} disabled={busy}><option value="">—</option>{[...new Set([...DEPARTMENTS, v.department].filter(Boolean))].map(d => <option key={d}>{d}</option>)}</select></td></tr>
             <tr><th>Proposed remuneration ₹ / month</th><td><input className="num" inputMode="decimal" value={v.expectedCtc} onChange={setNum('expectedCtc')} disabled={busy} /></td></tr>
-            <tr><th>Notice period</th><td>{inp('noticePeriod', { placeholder: 'e.g. Immediate, 15 days' })}</td></tr>
-            <tr><th>Interview date</th><td><input type="date" value={v.interviewDate} onChange={set('interviewDate')} disabled={busy} /></td></tr>
-            <tr><th>Proposed joining</th><td><input type="date" value={v.proposedJoining} onChange={set('proposedJoining')} disabled={busy} /></td></tr>
+            <tr><th>Date</th><td><input type="date" value={v.interviewDate} onChange={set('interviewDate')} disabled={busy} /></td></tr>
+            <tr><th>Proposed joining date</th><td><input type="date" value={v.proposedJoining} onChange={set('proposedJoining')} disabled={busy} /></td></tr>
             <tr><th>Interviewed by</th><td>{inp('interviewer')}</td></tr>
-            <tr><th>Rating</th><td><select value={v.rating} onChange={set('rating')} disabled={busy}><option value="">—</option>{['Excellent', 'Good', 'Average', 'Poor'].map(r => <option key={r}>{r}</option>)}</select></td></tr>
-            <tr><th>Remarks</th><td><textarea rows={2} value={v.remarks} onChange={set('remarks')} disabled={busy} placeholder="Interviewer's remarks" /></td></tr>
             <tr><th>Result / status</th><td><select value={v.status} onChange={set('status')} disabled={busy}>{[...new Set([...CAND_STATUS, v.status].filter(Boolean))].map(s => <option key={s}>{s}</option>)}</select></td></tr>
             {decided && <>
               <tr><th>Approved position</th><td>{inp('approvedPosition', { placeholder: v.position })}</td></tr>
