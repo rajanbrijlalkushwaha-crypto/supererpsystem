@@ -81,6 +81,7 @@ router.post('/login', (req, res) => {
 
   const token     = crypto.randomBytes(32).toString('hex');
   const expiresAt = Date.now() + 8 * 60 * 60 * 1000; // 8 hours
+  SESSIONS.signOutOthers(user.id, cid, null);   // one login per user ID — the older ones end here
   SESSIONS.set(token, { userId: user.id, companyId: cid, username: user.username, name: user.name, role: user.role, expiresAt });
   setLoginCookie(res, token);
 
@@ -116,6 +117,7 @@ router.post('/switch-company', needLogin, (req, res) => {
   // a new login for that company; the old one ends
   const old = tokenFromHeader(req);
   const token = crypto.randomBytes(32).toString('hex');
+  SESSIONS.signOutOthers(target.id, to, null);
   SESSIONS.set(token, { userId: target.id, companyId: to, username: target.username, name: target.name, role: target.role, expiresAt: Date.now() + 8 * 60 * 60 * 1000 });
   SESSIONS.delete(old);
   setLoginCookie(res, token);

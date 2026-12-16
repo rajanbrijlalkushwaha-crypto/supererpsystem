@@ -53,6 +53,10 @@ export const ewayDocOf = dc => {
 /* one DC → one entry of billLists, plus the list of things that are missing.
    opts: { hsnOf(itemCode, name) → HSN from the item master, orderOf(dc) → its sales order }.
    Add-on and misc items go on the e-way bill too (value 0 — price included / free); a DC without value (rate 0) is fine. */
+/* the portal wants at least a 6-digit HSN (a supplier with turnover above ₹5 crore — 4 digits are refused and the
+   whole e-way bill fails: "atleast 6 digit HSN is mandatory") */
+const HSN_MIN = 6;
+const shortHsn = list => list.filter(it => it.hsnCode && it.hsnCode.length < HSN_MIN).map(it => `${it.productName} (${it.hsnCode})`);
 export function ewayBillOf(dc, company, opts = {}) {
   const co = company || {};
   const doc = ewayDocOf(dc);
@@ -69,7 +73,9 @@ export function ewayBillOf(dc, company, opts = {}) {
   const items = (dc.items || []).filter(it => n(it.qty) > 0);
   const order = (opts.orderOf && opts.orderOf(dc)) || null;
   const hsnClean = v => String(v || '').replace(/\D/g, '');
-  const mainHsn = hsnClean((items.find(it => hsnClean(it.hsnCode)) || {}).hsnCode) || hsnClean(((order?.items || []).find(it => hsnClean(it.hsnCode)) || {}).hsnCode);
+  // the main product's HSN: a full one (6+ digits) from the DC or the order first, else any
+  const allHsn = [...items, ...(order?.items || [])].map(it => hsnClean(it.hsnCode)).filter(Boolean);
+  const mainHsn = allHsn.find(h => h.length >= HSN_MIN) || allHsn[0] || '';
   const mainGst = n((items.find(it => it.gst != null && it.gst !== '') || {}).gst) || n(((order?.items || [])[0] || {}).gstPercent ?? ((order?.items || [])[0] || {}).gst);
   // add-ons (price included in the product) and misc items (free) — on the e-way bill with value 0
   const extras = [
@@ -82,14 +88,15 @@ export function ewayBillOf(dc, company, opts = {}) {
     taxable += t;
     if (intra) { cgst += t * g / 200; sgst += t * g / 200; } else igst += t * g / 100;
     return {
-      itemNo: i + 1, productName: clip(it.description || it.itemName, 100), productDesc: '', hsnCode: String(it.hsnCode || '').replace(/\D/g, ''),
+      itemNo: i + 1, productName: clip(it.description || it.itemName, 100), productDesc: '',
+      hsnCode: [hsnClean(it.hsnCode), hsnClean(((order?.items || [])[Number(it.itemIdx)] || {}).hsnCode), hsnClean(opts.hsnOf && opts.hsnOf(it.itemCode, it.description || it.itemName))].find(h => h.length >= HSN_MIN) || hsnClean(it.hsnCode),
       quantity: n(it.qty), qtyUnit: clip(it.unit || 'NOS', 3).toUpperCase() || 'NOS', taxableAmount: t,
       sgstRate: intra ? g / 2 : 0, cgstRate: intra ? g / 2 : 0, igstRate: intra ? 0 : g, cessRate: 0, cessNonAdvol: 0,
     };
   });
   const itemList = [...goodsList, ...extras.map((x, j) => ({
     itemNo: goodsList.length + j + 1, productName: clip(x.name, 100), productDesc: clip(x.desc, 100),
-    hsnCode: hsnClean(opts.hsnOf && opts.hsnOf(x.code, x.name)) || mainHsn,
+    hsnCode: [hsnClean(opts.hsnOf && opts.hsnOf(x.code, x.name)), mainHsn].find(h => h.length >= HSN_MIN) || hsnClean(opts.hsnOf && opts.hsnOf(x.code, x.name)) || mainHsn,
     quantity: n(x.qty), qtyUnit: clip(x.unit || 'NOS', 3).toUpperCase() || 'NOS', taxableAmount: 0,
     sgstRate: intra ? mainGst / 2 : 0, cgstRate: intra ? mainGst / 2 : 0, igstRate: intra ? 0 : mainGst, cessRate: 0, cessNonAdvol: 0,
   }))];
@@ -122,6 +129,7 @@ export function ewayBillOf(dc, company, opts = {}) {
   if (!bill.vehicleNo && !bill.transporterId) miss.push('vehicle no. (or transporter ID)');
   if (!itemList.length) miss.push('products');
   if (itemList.some(it => !it.hsnCode)) miss.push('HSN code of every product');
+  if (shortHsn(itemList).length) miss.push(`a ${HSN_MIN}-digit HSN for ${shortHsn(itemList).join(', ')} — correct it in Stock Items / the order`);
   // value 0 is allowed: a DC without value / only add-on or free items still gets its e-way bill
   return { bill, miss };
 }
@@ -186,6 +194,7 @@ export function ewayBillOfReturn(r, company) {
   if (!bill.vehicleNo && !bill.transporterId) miss.push('vehicle no. (or transporter ID)');
   if (!itemList.length) miss.push('products');
   if (itemList.some(it => !it.hsnCode)) miss.push('HSN code of every product');
+  if (shortHsn(itemList).length) miss.push(`a ${HSN_MIN}-digit HSN for ${shortHsn(itemList).join(', ')} — correct it on the bill / in Stock Items`);
   if (bill.totInvValue <= 0) miss.push('value (rate) of the products');
   return { bill, miss };
 }

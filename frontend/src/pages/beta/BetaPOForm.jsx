@@ -6,7 +6,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Svg } from '../../components/ui/Icon';
-import { CF_CSS, TEAL } from './BetaClients';
+import { CF_CSS, TEAL, NO_GSTIN } from './BetaClients';
+import { sitesOf, siteAddr } from './deliverySites';
 import { STATES } from './BetaGstFetch';
 import { fyOf } from './BetaSales';
 import { TermsRows, standardTerms, cleanTerms } from './BetaTerms';
@@ -62,6 +63,10 @@ const shipFromOf = v => {
 /* the client's site address only — never the client's name (the vendor is not told who the client is) */
 const siteOf = o => (o ? [o.shipToAddress || o.deliveryAddr || o.shippingAddr, o.shipToCity, o.shipToState, o.shipToPincode].filter(Boolean).join(', ') : '');
 const officeOf = c => (c ? [c.companyName, c.address, c.city, c.state, c.pincode].filter(Boolean).join(', ') : '');
+/* a vendor's address as a Deliver To (its dispatch / godown address, else its main one) */
+const vendorAddrOf = x => { const d = shipFromOf(x); return [x.vendorName, d.address, d.city, d.state, d.pincode].filter(Boolean).join(', '); };
+/* a seller with no GSTIN (unregistered / consumer) charges no GST */
+const noGstVendor = x => !!x && (NO_GSTIN.includes(x.gstType) || String(x.gstRegistered) === 'false' || !String(x.gstin || x.gst || '').trim());
 const orderLabel = o => `${o.orderNo || o.orderId} · ${o.customerName || o.party || ''}`;
 
 export const key = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -190,6 +195,9 @@ const PO_CSS = `
 .po-qk { display:flex; gap:6px; margin-top:5px; flex-wrap:wrap; }
 .po-qk button { height:24px; padding:0 9px; border:1px solid #B9D0D3; border-radius:2px; background:#fff; color:${TEAL}; cursor:pointer; font-size:11.5px; font-weight:600; font-family:inherit; }
 .po-qk button:hover:not(:disabled) { background:${TEAL}; color:#fff; border-color:${TEAL}; }
+.po-qk select { height:26px; max-width:260px; border:1px solid #B9D0D3; border-radius:3px; padding:0 6px; font:inherit; font-size:11.5px; background:#fff; color:#03444f; font-weight:600; }
+.po-site { align-self:center; font-size:11.5px; color:#475467; }
+.po-unreg { display:flex; align-items:center; gap:6px; margin-top:5px; font-size:11.5px; color:#475467; font-weight:600; cursor:pointer; }
 .po-qk button:disabled { opacity:.45; cursor:default; }
 .po-tw { overflow-x:auto; }
 .po-t { width:100%; border-collapse:collapse; min-width:1200px; font-size:12px; }
@@ -244,6 +252,8 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   const editors = useEditLock(isEdit ? 'po' : null, isEdit ? editPo.orderId : null);   // others with this PO open for editing
   /* PO for: a sales order (as before) or Stock — raw material for the godown, items from the Raw Material master */
   const [forStock, setForStock] = useState(() => editPo?.poType === 'Stock');
+  const [general, setGeneral] = useState(() => editPo?.poType === 'General');   // without a sales order — any item (office, tools, consumables…)
+  const [unreg, setUnreg] = useState(() => String(editPo?.vendorUnregistered) === 'true');   // unregistered seller: no GST
   const [rms, setRms] = useState([]);
   useEffect(() => {
     if (!companyId) return;
@@ -267,7 +277,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
         quotationRef: p.quotationRef || '', paymentTerms: p.paymentTerms || '', paymentMode: p.paymentMode || '', dispatchMode: p.dispatchMode || 'Road', freightTerms: p.freightTerms || '',
         shipFromAddress: p.shipFromAddress || '', shipFromCity: p.shipFromCity || '', shipFromState: p.shipFromState || '', shipFromPincode: String(p.shipFromPincode || ''),
         shipFromVendorId: p.shipFromVendorId ? String(p.shipFromVendorId) : '', shipFromVendorName: p.shipFromVendorName || '',
-        deliveryAddr: p.deliveryAddr || p.deliveryAddress || '',
+        deliveryAddr: p.deliveryAddr || p.deliveryAddress || '', deliverySiteId: p.deliverySiteId || '', deliverySiteName: p.deliverySiteName || '',
         freightCharges: n(p.freightCharges) ? String(p.freightCharges) : '', packingCharges: n(p.packingCharges) ? String(p.packingCharges) : '',
         termsConditions: p.termsConditions || '', vendorNotes: p.vendorNotes || '', internalNotes: p.internalNotes || p.notes || '',
         ct: p.commercialTerms && typeof p.commercialTerms === 'object' ? { ...p.commercialTerms } : {},
@@ -281,7 +291,8 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
       orderId: o ? String(o.orderId) : '', orderText: o ? orderLabel(o) : '',
       quotationRef: '', paymentTerms: '', paymentMode: 'NEFT', dispatchMode: 'Road', freightTerms: '',
       shipFromAddress: '', shipFromCity: '', shipFromState: '', shipFromPincode: '', shipFromVendorId: '', shipFromVendorName: '',
-      deliveryAddr: officeOf(company),   // our company address; "Order site" puts the site address instead
+      deliveryAddr: officeOf(company),   // our company address; "Fill from" puts a site / vendor address instead
+      deliverySiteId: '', deliverySiteName: '',
       freightCharges: '', packingCharges: '', termsConditions: '', vendorNotes: '', internalNotes: '', ct: {},
     };
   };
@@ -348,6 +359,13 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   }, [imp]);
 
   const vendor = vendorsOk.find(x => String(x.vendorId) === String(v.vendorId)) || null;
+  /* unregistered seller on / off: GST 0 on every line and charge (back to 18% when switched off) */
+  const setNoGst = on => {
+    setUnreg(on);
+    setLines(ls => ls.map(l => ({ ...l, gstPercent: on ? 0 : (n(l.gstPercent) || 18) })));
+    setCharges(cs => cs.map(c => ({ ...c, gstPercent: on ? 0 : (n(c.gstPercent) || 18) })));
+    setMsg(null);
+  };
   const order = v.orderId ? soMap[String(v.orderId)] : null;
   const intra = (() => {
     const a = low(company?.state), b = low(v.vendorState);
@@ -359,6 +377,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   const set = k => e => { const val = e.target.value; setV(o => ({ ...o, [k]: val })); setErrs(o => ({ ...o, [k]: undefined })); setMsg(null); };
   const pickVendor = x => {
     setVPick(false);
+    if (noGstVendor(x) !== unreg) setNoGst(noGstVendor(x));
     const sf = shipFromOf(x);
     const ct = (x.contactPersons || [])[0] || {};
     setV(o => ({
@@ -377,6 +396,29 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
     setV(o => ({ ...o, shipFromVendorId: id ? String(id) : '', shipFromVendorName: id && x ? x.vendorName || '' : '',
       shipFromAddress: sf.address, shipFromCity: sf.city, shipFromState: sf.state, shipFromPincode: sf.pincode }));
     setMsg(null);
+  };
+  /* Deliver To from: our office | the order's ship-to | one of the order's sites | a vendor's address */
+  const deliverVendors = useMemo(() => {
+    const ids = new Set([v.vendorId, v.shipFromVendorId].filter(Boolean).map(String));
+    return { mine: vendorsOk.filter(x => ids.has(String(x.vendorId))), rest: vendorsOk.filter(x => !ids.has(String(x.vendorId))) };
+  }, [vendorsOk, v.vendorId, v.shipFromVendorId]);
+  const fillDeliver = k => {
+    if (!k) return;
+    let addr = '', siteId = '', siteName = '';
+    if (k === 'office') addr = officeOf(company);
+    else if (k === 'ship') addr = siteOf(order);
+    else if (k.startsWith('site:')) {
+      const s = sitesOf(order).find(x => String(x.id) === k.slice(5));
+      if (!s) return;
+      addr = [siteAddr(s), [s.contact, s.mobile].filter(Boolean).join(' ')].filter(Boolean).join(', ');   // the site's address only — not the client's name
+      siteId = String(s.id); siteName = s.name || 'Site';
+    } else if (k.startsWith('v:')) {
+      const x = vendorsOk.find(y => String(y.vendorId) === k.slice(2));
+      if (!x) return;
+      addr = vendorAddrOf(x);
+    }
+    setV(o => ({ ...o, deliveryAddr: addr, deliverySiteId: siteId, deliverySiteName: siteName }));
+    setErrs(o => ({ ...o, deliveryAddr: undefined })); setMsg(null);
   };
   /* items pop-up: order qty, already on other POs, due, and the qty for this PO */
   /* only: item positions chosen in Order Pending — those are ticked, the rest shown unticked */
@@ -460,9 +502,9 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   const setL = (i, k) => e => { const val = e.target.value; setLines(ls => ls.map((l, j) => (j === i ? { ...l, [k]: val } : l))); setErrs(o => ({ ...o, [`l${i}${k}`]: undefined, items: undefined })); setMsg(null); };
 
   /* totals: items + additional charges (each with its GST) */
-  const calc = lines.map(lineCalc);
+  const calc = lines.map(l => lineCalc(unreg ? { ...l, gstPercent: 0 } : l));
   const prodValue = r2(calc.reduce((s, c) => s + c.taxable, 0));
-  const chCalc = charges.map(c => ({ amount: r2(n(c.amount)), gst: r2(n(c.amount) * n(c.gstPercent) / 100) }));
+  const chCalc = charges.map(c => ({ amount: r2(n(c.amount)), gst: unreg ? 0 : r2(n(c.amount) * n(c.gstPercent) / 100) }));
   const chValue = r2(chCalc.reduce((s, c) => s + c.amount, 0));
   const subTotal = r2(prodValue + chValue);
   const totalGST = r2(calc.reduce((s, c) => s + c.gst, 0) + chCalc.reduce((s, c) => s + c.gst, 0));
@@ -474,7 +516,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
 
   const check = () => {
     const e = {};
-    if (!v.vendorId && !v.vendorName) e.vendor = 'Choose the vendor from the list';
+    if (!v.vendorId && !String(v.vendorName || '').trim()) e.vendor = unreg ? 'Enter the seller name' : 'Choose the vendor from the list';
     if (!v.poNo.trim()) e.poNo = 'Enter the PO number';
     else if ((pos || []).some(p => String(p.orderId) !== String(editPo?.orderId) && low(p.poNo || p.poNumber) === low(v.poNo))) e.poNo = 'This PO number is already used';
     if (!v.poDate) e.poDate = 'Enter the PO date';
@@ -518,23 +560,24 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
       const add = (k, x) => fd.append(k, x == null ? '' : String(x));
       const items = lines.filter(l => l.itemName.trim()).map(l => ({
         itemCode: l.itemCode || '', itemName: l.itemName.trim(), description: (l.description || '').trim(), hsnCode: (l.hsnCode || '').trim(),
-        qty: n(l.qty), unit: l.unit || 'NOS', rate: String(n(l.rate)), discount: n(l.discount), discountType: '%', gstPercent: n(l.gstPercent), dueDate: l.dueDate || '',
-        ...(!forStock && Number.isInteger(l.soLine) ? { soLine: l.soLine } : {}),
+        qty: n(l.qty), unit: l.unit || 'NOS', rate: String(n(l.rate)), discount: n(l.discount), discountType: '%', gstPercent: unreg ? 0 : n(l.gstPercent), dueDate: l.dueDate || '',
+        ...(!forStock && !general && Number.isInteger(l.soLine) ? { soLine: l.soLine } : {}),
       }));
       add('companyId', companyId);
       ['vendorId', 'vendorName', 'vendorGstin', 'vendorCode', 'vendorState', 'vendorAddress', 'vendorCity', 'vendorPincode', 'contactPerson', 'mobile', 'email',
         'poDate', 'deliveryDate', 'quotationRef', 'paymentTerms', 'paymentMode', 'dispatchMode', 'freightTerms',
-        'shipFromAddress', 'shipFromCity', 'shipFromState', 'shipFromPincode', 'shipFromVendorId', 'shipFromVendorName', 'deliveryAddr', 'termsConditions', 'vendorNotes', 'internalNotes']
+        'shipFromAddress', 'shipFromCity', 'shipFromState', 'shipFromPincode', 'shipFromVendorId', 'shipFromVendorName', 'deliveryAddr', 'deliverySiteId', 'deliverySiteName', 'termsConditions', 'vendorNotes', 'internalNotes']
         .forEach(k => add(k, typeof v[k] === 'string' ? v[k].trim() : v[k]));
       add('poNo', v.poNo.trim());
       add('commercialTerms', JSON.stringify(cleanTerms(v.ct)));
-      add('poType', forStock ? 'Stock' : (editPo?.poType && editPo.poType !== 'Stock' ? editPo.poType : 'Standard'));
-      add('linkedSalesOrderId', forStock ? '' : v.orderId);
+      add('poType', forStock ? 'Stock' : general ? 'General' : (editPo?.poType && !['Stock', 'General'].includes(editPo.poType) ? editPo.poType : 'Standard'));
+      add('linkedSalesOrderId', forStock || general ? '' : v.orderId);
+      add('vendorUnregistered', unreg ? 'true' : 'false');
       add('items', JSON.stringify(items));
       add('subTotal', subTotal); add('totalGST', totalGST); add('grandTotal', grandTotal);
       add('cgst', cgst); add('sgst', sgst); add('igst', igst);
       add('freightCharges', n(v.freightCharges)); add('packingCharges', n(v.packingCharges)); add('roundOff', roundOff);
-      add('charges', JSON.stringify(charges.filter(c => c.chargeType.trim() || n(c.amount)).map(c => ({ chargeType: c.chargeType.trim() || 'Charges', amount: String(n(c.amount)), gstPercent: n(c.gstPercent) }))));
+      add('charges', JSON.stringify(charges.filter(c => c.chargeType.trim() || n(c.amount)).map(c => ({ chargeType: c.chargeType.trim() || 'Charges', amount: String(n(c.amount)), gstPercent: unreg ? 0 : n(c.gstPercent) }))));
       if (status) add('status', status);   // edit without a status: the server keeps the current one
       // item-wise specs: text per item, saved drawings, new uploads (in order), and the order's files to copy in
       const named = lines.filter(l => l.itemName.trim());
@@ -658,13 +701,19 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                   <button type="button" className="po-sbtn" title="Search vendors" aria-label="Search vendors" disabled={busy} onClick={() => setVPick(true)}><Svg name="search" size={14} /></button>
                 </div>
                 {err('vendor')}
+                <label className="po-unreg"><input type="checkbox" checked={unreg} disabled={busy} onChange={e => { setNoGst(e.target.checked); if (!e.target.checked && !v.vendorId) setV(o => ({ ...o, vendorName: '', vendorAddress: '', vendorCity: '', vendorState: '' })); }} /> Unregistered seller — no GSTIN, no GST on this PO</label>
               </td></tr>
+              {unreg && !v.vendorId && <>
+                <tr><th>Seller Name <i>*</i></th><td colSpan={3}>{inp('vendorName', { placeholder: 'Shop / person name (not in the vendor list)' })}</td></tr>
+                <tr><th>Address</th><td colSpan={3}>{inp('vendorAddress', { placeholder: 'Shop address' })}</td></tr>
+                <tr><th>City</th><td>{inp('vendorCity')}</td><th>State</th><td><select id="po-vendorState" value={v.vendorState} onChange={set('vendorState')} disabled={busy}><option value="">Select state</option>{STATES.map(s => <option key={s} value={s}>{s}</option>)}</select></td></tr>
+              </>}
               <tr><th>Vendor Code</th><td colSpan={3} className="po-ro mono"><b>{v.vendorName ? vendorCode(v) || '—' : <span className="mut">—</span>}</b></td></tr>
               <tr><th>Contact</th><td>{inp('contactPerson')}</td><th>Mobile</th><td>{inp('mobile', { inputMode: 'tel' })}</td></tr>
-              <tr><th>Email</th><td>{inp('email', { type: 'email' })}</td><th>GSTIN</th><td className="po-ro mono">{v.vendorGstin || <span className="mut">—</span>}</td></tr>
+              <tr><th>Email</th><td>{inp('email', { type: 'email' })}</td><th>GSTIN</th><td className="po-ro mono">{unreg ? <span className="mut">Unregistered</span> : v.vendorGstin || <span className="mut">—</span>}</td></tr>
               <tr><th>Bill From</th><td colSpan={3} className="po-ro">{[v.vendorAddress, v.vendorCity, v.vendorPincode].filter(Boolean).join(', ') || <span className="mut">Choose a vendor — its address, GSTIN, contact and dispatch address fill in.</span>}
                 {vendor?.status && vendor.status !== 'approved' && <div style={{ color: '#B54708', fontWeight: 600 }}>This vendor is not approved yet ({vendor.status}).</div>}</td></tr>
-              <tr><th>State</th><td className="po-ro">{v.vendorState || <span className="mut">—</span>}</td><th>Tax</th><td className="po-ro">{v.vendorState ? (intra ? 'CGST + SGST' : 'IGST') : <span className="mut">—</span>}</td></tr>
+              <tr><th>State</th><td className="po-ro">{v.vendorState || <span className="mut">—</span>}</td><th>Tax</th><td className="po-ro">{unreg ? 'No GST (unregistered)' : v.vendorState ? (intra ? 'CGST + SGST' : 'IGST') : <span className="mut">—</span>}</td></tr>
             </tbody></table>
           </div>
 
@@ -675,11 +724,12 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                 <th>PO Date <i>*</i></th><td>{inp('poDate', { type: 'date' })}{err('poDate')}</td></tr>
               <tr><th>PO for</th><td colSpan={3}>
                 <div className="po-for" role="radiogroup" aria-label="PO for">
-                  <label><input type="radio" checked={!forStock} onChange={() => setForStock(false)} disabled={busy} /> Sales order</label>
-                  <label><input type="radio" checked={forStock} onChange={() => { setForStock(true); setV(x => ({ ...x, orderId: '', orderText: '' })); }} disabled={busy} /> Stock — raw material for the godown</label>
+                  <label><input type="radio" checked={!forStock && !general} onChange={() => { setForStock(false); setGeneral(false); }} disabled={busy} /> Sales order</label>
+                  <label><input type="radio" checked={general} onChange={() => { setForStock(false); setGeneral(true); setV(x => ({ ...x, orderId: '', orderText: '', deliverySiteId: '', deliverySiteName: '' })); }} disabled={busy} /> Without order — any item</label>
+                  <label><input type="radio" checked={forStock} onChange={() => { setForStock(true); setGeneral(false); setV(x => ({ ...x, orderId: '', orderText: '', deliverySiteId: '', deliverySiteName: '' })); }} disabled={busy} /> Stock — raw material for the godown</label>
                 </div>
               </td></tr>
-              {!forStock && <tr><th>Against Order</th><td colSpan={3}>
+              {!forStock && !general && <tr><th>Against Order</th><td colSpan={3}>
                 <div className="po-srch">
                   <input readOnly value={v.orderText} placeholder="Click 🔍 to choose the sales order (optional)" aria-label="Against sales order" onClick={() => !busy && setPickOpen(true)}
                     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'F2') { e.preventDefault(); setPickOpen(true); } }} />
@@ -718,8 +768,17 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
               <tr><th>Address</th><td colSpan={3}>
                 <textarea id="po-deliveryAddr" value={v.deliveryAddr} onChange={set('deliveryAddr')} disabled={busy} rows={3} placeholder="Site / godown / office address" />
                 <div className="po-qk">
-                  <button type="button" disabled={busy || !order} onClick={() => setV(o => ({ ...o, deliveryAddr: siteOf(order) }))} title={order ? siteOf(order) : 'Choose the order first'}>Order site</button>
-                  <button type="button" disabled={busy || !company} onClick={() => setV(o => ({ ...o, deliveryAddr: officeOf(company) }))}>Our office</button>
+                  <select value="" disabled={busy} onChange={e => fillDeliver(e.target.value)} aria-label="Fill the delivery address from">
+                    <option value="">Fill from…</option>
+                    <option value="office" disabled={!company}>Our office</option>
+                    {order && <optgroup label={`Order ${order.orderNo || order.orderId} — sites`}>
+                      <option value="ship">Order Ship-To{siteOf(order) ? '' : ' (no address on the order)'}</option>
+                      {sitesOf(order).map(s => <option key={s.id} value={`site:${s.id}`}>{s.name || 'Site'}{s.city ? ` · ${s.city}` : ''}</option>)}
+                    </optgroup>}
+                    {deliverVendors.mine.length > 0 && <optgroup label="Vendors of this PO">{deliverVendors.mine.map(x => <option key={x.vendorId} value={`v:${x.vendorId}`}>{x.vendorName}{x.city ? ` · ${x.city}` : ''}</option>)}</optgroup>}
+                    <optgroup label="Other vendors (e.g. a fabricator)">{deliverVendors.rest.map(x => <option key={x.vendorId} value={`v:${x.vendorId}`}>{x.vendorName}{x.city ? ` · ${x.city}` : ''}</option>)}</optgroup>
+                  </select>
+                  {v.deliverySiteName && <span className="po-site">Site: <b>{v.deliverySiteName}</b></span>}
                 </div>
               </td></tr>
             </tbody></table>
@@ -752,7 +811,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                     <td><select value={l.unit} onChange={setL(i, 'unit')} disabled={busy} aria-label={`Item ${i + 1} unit`}>{[...new Set([...UNITS, l.unit].filter(Boolean))].map(u => <option key={u} value={u}>{u}</option>)}</select></td>
                     <td className="r"><input value={l.rate} onChange={setL(i, 'rate')} disabled={busy} inputMode="decimal" placeholder="0.00" className={errs[`l${i}rate`] ? 'bad' : ''} aria-label={`Item ${i + 1} rate`} /></td>
                     <td className="r"><input value={l.discount} onChange={setL(i, 'discount')} disabled={busy} inputMode="decimal" placeholder="0" aria-label={`Item ${i + 1} discount`} /></td>
-                    <td><select value={l.gstPercent} onChange={e => setL(i, 'gstPercent')({ target: { value: n(e.target.value) } })} disabled={busy} aria-label={`Item ${i + 1} GST`}>{[...new Set([...GST_RATES, n(l.gstPercent)])].map(g => <option key={g} value={g}>{g}%</option>)}</select></td>
+                    <td><select value={l.gstPercent} onChange={e => setL(i, 'gstPercent')({ target: { value: n(e.target.value) } })} disabled={busy || unreg} aria-label={`Item ${i + 1} GST`}>{[...new Set([...GST_RATES, n(l.gstPercent)])].map(g => <option key={g} value={g}>{g}%</option>)}</select></td>
                     <td className="num">{amt(calc[i].taxable)}</td>
                     <td className="num">{amt(calc[i].gst)}</td>
                     <td className="num"><b>{amt(calc[i].total)}</b></td>
@@ -787,7 +846,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
                       <td className="sn">{i + 1}</td>
                       <td><input value={c.chargeType} onChange={setCh(i, 'chargeType')} disabled={busy} list="po-charge-types" placeholder="e.g. Freight / Packing & Forwarding" aria-label={`Charge ${i + 1}`} /></td>
                       <td className="r"><input value={c.amount} onChange={setCh(i, 'amount')} disabled={busy} inputMode="decimal" placeholder="0.00" aria-label={`Charge ${i + 1} amount`} /></td>
-                      <td><select value={c.gstPercent} onChange={setCh(i, 'gstPercent')} disabled={busy} aria-label={`Charge ${i + 1} GST`}>{[...new Set([...GST_RATES, n(c.gstPercent)])].map(g => <option key={g} value={g}>{g}%</option>)}</select></td>
+                      <td><select value={c.gstPercent} onChange={setCh(i, 'gstPercent')} disabled={busy || unreg} aria-label={`Charge ${i + 1} GST`}>{[...new Set([...GST_RATES, n(c.gstPercent)])].map(g => <option key={g} value={g}>{g}%</option>)}</select></td>
                       <td className="num">{amt(chCalc[i].gst)}</td>
                       <td className="num"><b>{amt(chCalc[i].amount + chCalc[i].gst)}</b></td>
                       <td><button type="button" className="cf-rm" title="Remove charge" aria-label={`Remove charge ${i + 1}`} onClick={() => setCharges(cs => cs.filter((_, j) => j !== i))}>×</button></td>

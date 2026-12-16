@@ -238,10 +238,17 @@ async function login(cfg, browser, page, job, step) {
   await dismissPopups(page);
 
   // captcha in the ERP
-  const loginError = () => safe(page, () => {
-    const t = document.body ? document.body.innerText : '';
-    return (t.split('\n').find(l => /invalid\s+(user|login|credential|password)|(user\s*name|password).{0,30}(invalid|incorrect|wrong)|account.{0,20}(locked|blocked|disabled)/i.test(l)) || '').trim().slice(0, 200);
-  });
+  const BAD_LOGIN = /invalid\s+(user|login|credential|password)|(user\s*(name|id)?|password).{0,30}(invalid|incorrect|wrong|not\s+(valid|match|exist|registered))|account.{0,20}(locked|blocked|disabled|suspended)|password.{0,20}expired/i;
+  const loginError = async () => {
+    // the pop-up first (the portal says "Invalid Username or Password" there), then the page text
+    const dm = String(page.__lastDialog || '').trim();
+    if (dm && !/captcha/i.test(dm) && BAD_LOGIN.test(dm)) return dm.slice(0, 200);
+    return safe(page, rx => {
+      const t = document.body ? document.body.innerText : '';
+      return (t.split('\n').find(l => new RegExp(rx, 'i').test(l)) || '').trim().slice(0, 200);
+    }, BAD_LOGIN.source);
+  };
+  const captchaWrong = () => /captcha/i.test(String(page.__lastDialog || ''));
   let img = await captchaImage(page);
   for (let i = 0; !img && i < 4; i++) { await sleep(1000); img = await captchaImage(page); }
   if (img) {
@@ -261,6 +268,7 @@ async function login(cfg, browser, page, job, step) {
         img = (await captchaImage(page)) || img; note = ''; continue;
       }
       const before = img;
+      page.__lastDialog = '';
       await fill(true);
       await safe(page, ans => {
         const c = document.getElementById('txtCaptcha'); if (c) c.value = ans;
@@ -273,9 +281,9 @@ async function login(cfg, browser, page, job, step) {
         await sleep(1000);
         if (!(await onLogin())) break;
         const bad = await loginError();
-        if (bad) { await needUser(page, bad); throw new Error(`E-way portal: ${bad} — check the login in the Password Manager.`); }
+        if (bad) { const m = `E-way portal says: "${bad}" — the user id / password saved in the Password Manager is wrong. Correct it there and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
         const now = await captchaImage(page);
-        if (now && now !== before) { img = now; await fill(true); note = 'That captcha was not accepted — type the new one.'; break; }
+        if (captchaWrong() || (now && now !== before)) { img = now || (await captchaImage(page)) || img; await fill(true); note = 'That captcha was wrong — type the new one.'; break; }
       }
       if (await onLogin() && !note) { img = (await captchaImage(page)) || img; note = 'Not logged in yet — type the captcha again.'; }
     }
@@ -359,8 +367,9 @@ async function runJob(cfg, job) {
   try {
     const page = (await browser.pages())[0] || await browser.newPage();
     if (SERVER_MODE) { try { await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome')); } catch { /* keep the default */ } }
-    browser.on('targetcreated', async t => { const p = await t.page().catch(() => null); if (p) p.on('dialog', d => d.accept().catch(() => {})); });
-    page.on('dialog', d => d.accept().catch(() => {}));
+    browser.on('targetcreated', async t => { const p = await t.page().catch(() => null); if (p) p.on('dialog', d => { p.__lastDialog = d.message(); d.accept().catch(() => {}); }); });
+    // the portal tells a wrong password / captcha in a pop-up: keep its text (it is accepted at once, so nothing waits on it)
+    page.on('dialog', d => { page.__lastDialog = d.message(); log('portal pop-up:', d.message()); d.accept().catch(() => {}); });
     if (job.kind === 'gst') return await gstSearchFlow(cfg, browser, page, job, step);
     if (job.kind === 'gstret') return await gstReturnFlow(cfg, browser, page, job, step);
     await login(cfg, browser, page, job, step);
@@ -385,27 +394,36 @@ async function runJob(cfg, job) {
     await step('upload', 'Uploading the JSON…');
     await sleep(800);
     if (!(await clickText(got.f, /upload/))) await needUser(page, 'Click the Upload button.');
-    await sleep(4000);
-    for (let i = 0; i < 20; i++) { let done = false; for (const f of await allFrames(browser)) if (await clickText(f, /^\s*generate/)) { done = true; break; } if (done) break; await sleep(1500); }
+    page.__lastDialog = '';
+    await sleep(600);
+    for (let i = 0; i < 60; i++) { let done = false; for (const f of await allFrames(browser)) if (await clickText(f, /^\s*generate/)) { done = true; break; } if (done) break; await sleep(500); }
     await step('generate', 'Generating the e-way bills…');
 
     // read the e-way bill numbers: a table row with the doc no. + a 12-digit number
     const docs = job.docs.map(d => String(d.docNo));
-    const found = {};
+    const found = {}, failed = {};
+    const norm = t => String(t || '').toUpperCase().replace(/\s+/g, '');
+    const ERR = /error|invalid|duplicate|already\s+(generated|exist)|not\s+(valid|allowed|registered|active)|mismatch|exceed|cannot|should\s+be|required|blocked/i;
+    const left = () => docs.filter(d => !found[d] && !failed[d]);
     const t1 = Date.now();
-    while (Object.keys(found).length < docs.length && Date.now() - t1 < WAIT_RESULT_MS) {
+    while (left().length && Date.now() - t1 < WAIT_RESULT_MS) {
       for (const f of await allFrames(browser)) {
         const rows = (await safe(f, () => [...document.querySelectorAll('tr')].map(tr => tr.innerText.replace(/\s+/g, ' ')))) || [];
         rows.forEach(r => docs.forEach(doc => {
-          if (found[doc] || !r.includes(doc)) return;
+          if (found[doc] || !norm(r).includes(norm(doc))) return;
           const no = (r.match(/\b(\d{12})\b/) || [])[1];
-          if (!no) return;
+          if (!no) { if (ERR.test(r) && !failed[doc]) failed[doc] = r.replace(norm(doc), '').trim().slice(0, 200); return; }   // the portal refused this one — no need to wait for it
+          delete failed[doc];
           const dts = r.match(/\d{2}\/\d{2}\/\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?/gi) || [];
           found[doc] = { docNo: doc, ewbNo: no, ewbDate: dts[0] || '', validUpto: dts[1] || '' };
         }));
       }
-      if (Object.keys(found).length < docs.length) await sleep(2000);
+      // an error told in a pop-up (e.g. the JSON was not accepted) — stop waiting
+      const dm = String(page.__lastDialog || '');
+      if (!Object.keys(found).length && dm && ERR.test(dm)) { left().forEach(d => { failed[d] = dm.slice(0, 200); }); break; }
+      if (left().length) await sleep(700);
     }
+    log('results in', Math.round((Date.now() - t1) / 1000), 's:', Object.keys(found).length, 'found,', Object.keys(failed).length, 'refused');
     if (Object.keys(found).length) {
       await step('details', 'Reading the e-way bill details (valid upto, distance)…');
       for (const r of Object.values(found)) {
@@ -417,7 +435,9 @@ async function runJob(cfg, job) {
       }
     }
     await banner(page, Object.keys(found).length ? `Done — ${Object.keys(found).length} e-way bill(s) sent to the ERP. You can close this window.` : 'No e-way bill number could be read. Check the portal, then close this window.');
-    return { results: Object.values(found), error: Object.keys(found).length < docs.length ? `${docs.length - Object.keys(found).length} e-way bill(s) could not be read from the portal.` : '' };
+    const refused = Object.entries(failed).map(([d, m]) => `${d}: ${m}`);
+    return { results: Object.values(found), error: refused.length ? `The portal did not generate — ${refused.join(' | ')}`
+      : Object.keys(found).length < docs.length ? `${docs.length - Object.keys(found).length} e-way bill(s) could not be read from the portal.` : '' };
   } finally {
     clearInterval(beat);
     if (cancelWatch) clearInterval(cancelWatch);
@@ -451,7 +471,7 @@ async function readEwbDetails(browser, page, mainUrl, ewbNo) {
       const t = (await safe(f, () => (document.body ? document.body.innerText : ''))) || '';
       if (t.includes(ewbNo)) { const d = detailsOf(t); if (d.ewbDate || d.validUpto || d.distanceKm) return { ...d, text: t }; }
     }
-    await sleep(1500);
+    await sleep(600);
   }
   return null;
 }

@@ -143,7 +143,7 @@ tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !importan
 <table>
   <colgroup><col style="width:36%"><col style="width:30%"><col style="width:34%"></colgroup>
   <tbody><tr>
-    <td>${party(`Supplier (Vendor)${vendorCode(po) ? ` &nbsp;·&nbsp; Vendor Code ${esc(vendorCode(po))}` : ''}`, po.vendorName, po.vendorAddress, [po.vendorCity, po.vendorPincode].filter(Boolean).join(' - '), po.vendorGstin, po.vendorState, [po.contactPerson, po.mobile, po.email].filter(Boolean).join(', '))}</td>
+    <td>${party(`Supplier (Vendor)${vendorCode(po) ? ` &nbsp;·&nbsp; Vendor Code ${esc(vendorCode(po))}` : ''}`, po.vendorName, po.vendorAddress, [po.vendorCity, po.vendorPincode].filter(Boolean).join(' - '), String(po.vendorUnregistered) === 'true' ? 'Unregistered' : po.vendorGstin, po.vendorState, [po.contactPerson, po.mobile, po.email].filter(Boolean).join(', '))}</td>
     <td><div class="lbl">Dispatch From ${po.shipFromVendorName ? '(Other Vendor)' : '(Vendor)'}</div>
       ${po.shipFromVendorName ? `<div><b>${esc(po.shipFromVendorName)}</b></div>` : ''}
       <div>${esc(tidy(po.shipFromAddress || po.vendorAddress || '—'))}</div>

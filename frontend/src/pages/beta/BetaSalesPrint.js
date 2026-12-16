@@ -119,7 +119,6 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const road = /road|^1$/i.test(String(b.ewayMode || '')) || (!b.ewayMode && ewb.vehicle);
   const through = [road ? 'BY ROAD' : String(b.ewayMode || '').toUpperCase(), b.transporterName].filter(Boolean).join(' — ');
   const ct = o.commercialTerms && typeof o.commercialTerms === 'object' ? o.commercialTerms : {};
-  const refNo = o.quotationRef ? `${esc(o.quotationRef)}${o.quotationDate ? ` dt. ${d(o.quotationDate)}` : ''}` : (o.customerPO ? `${esc(o.customerPO)}${o.poDate ? ` dt. ${d(o.poDate)}` : ''}` : '');
   const goods = items.filter(li => !(li.unit === 'LOT' && li.itemIdx == null));
   const charges = items.filter(li => li.unit === 'LOT' && li.itemIdx == null);
   const goodsTaxable = goods.reduce((t, li) => t + n(li.taxable), 0);
@@ -157,48 +156,54 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(b.billToName || b.partyName)}<title>Tax Invoice ${esc(b.billNo || b.billId)}</title>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+:root { --ln:0.9pt; --fr:1.5pt; }
 body { font-family:Arial, Helvetica, sans-serif; font-size:8.3pt; color:#000; background:#fff; line-height:1.28; }
 table { width:100%; border-collapse:collapse; font-size:inherit; table-layout:fixed; }
 td, th, div, b, span { overflow-wrap:anywhere; word-break:break-word; }
 .doc { padding:1px; }
 /* the outer frame: everything sits inside it; inner lines meet it without a gap */
-.frame { border:1.4px solid #000; }
+.frame { border:var(--fr) solid #000; }
 .c { text-align:center; } .r { text-align:right; }
 .nw { white-space:nowrap; }
-.top { display:flex; align-items:flex-start; gap:8px; padding:5px 6px 6px; border-bottom:1px solid #000; }
+.top { display:flex; align-items:flex-start; gap:8px; padding:5px 6px 6px; border-bottom:var(--ln) solid #000; }
 .top .l { flex:1; min-width:0; } .top .ttl { text-align:center; font-size:12.5pt; font-weight:bold; letter-spacing:.5px; margin:0 0 6px; }
 .top .q { width:30mm; flex-shrink:0; text-align:center; font-size:7.8pt; font-weight:bold; }
 .top .q img { width:30mm; height:30mm; image-rendering:pixelated; display:block; margin-top:2px; }
 .irn { table-layout:auto; } .irn td { padding:0 4px 1px 0; vertical-align:top; } .irn td:first-child { width:52px; white-space:nowrap; } .irn b { word-break:break-all; }
-.box > tbody > tr > td { border-left:1px solid #000; vertical-align:top; padding:0; }
+.box > tbody > tr > td { border-left:var(--ln) solid #000; vertical-align:top; padding:0; }
 .box > tbody > tr > td:first-child { border-left:0; }
-.pt { padding:4px 6px 5px; } .pt + .pt { border-top:1px solid #000; }
+.pt { padding:4px 6px 5px; } .pt + .pt { border-top:var(--ln) solid #000; }
 .cap { font-size:7.6pt; color:#222; } .pn { font-weight:bold; font-size:9pt; }
-.co .pn { font-size:10pt; } .co img { width:40px; height:40px; object-fit:contain; float:right; margin:0 0 4px 6px; }
+.co .pn { font-size:10.5pt; letter-spacing:.2px; }
+.co { display:flex; gap:8px; align-items:center; } .co .lg { flex-shrink:0; width:19mm; height:16mm; display:flex; align-items:center; justify-content:center; }
+.co .lg img { max-width:19mm; max-height:16mm; object-fit:contain; display:block; } .co .tx { flex:1; min-width:0; }
 .kv { table-layout:auto; } .kv td { padding:0 4px 0 0; vertical-align:top; } .kv td:first-child { width:62px; white-space:nowrap; }
-.rt td { border-left:1px solid #000; border-bottom:1px solid #000; padding:3px 6px 4px; vertical-align:top; width:50%; }
+.rt td { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; padding:3px 6px 4px; vertical-align:top; width:50%; }
 .rt tr > td:first-child { border-left:0; } .rt tr:last-child td { border-bottom:0; }
 .rt .k { font-size:7.6pt; color:#222; } .rt .v { font-weight:bold; min-height:11px; }
 .rt .en { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:6px; } .rt .en span { font-size:7.6pt; color:#222; }
-.it-t { border-top:1px solid #000; }
-.it-t th { border-left:1px solid #000; border-bottom:1px solid #000; font-weight:normal; font-size:7.8pt; padding:3px 3px; text-align:center; vertical-align:middle; }
-.it-t td { border-left:1px solid #000; padding:2px 5px; vertical-align:top; }
+.it-t { border-top:var(--ln) solid #000; }
+.it-t th { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; font-weight:normal; font-size:7.8pt; padding:3px 3px; text-align:center; vertical-align:middle; }
+.it-t td { border-left:var(--ln) solid #000; padding:2px 5px; vertical-align:top; }
 .it-t th:first-child, .it-t td:first-child { border-left:0; }
 tr.it td { padding-top:3px; padding-bottom:3px; } .ds { font-style:italic; font-size:7.8pt; padding-left:10px; } td.sb { padding-left:16px !important; }
-tr.st td:last-child { border-top:1px solid #000; }
+tr.st td:last-child { border-top:var(--ln) solid #000; }
 tr.fill td { height:8mm; }
-tr.tot td { border-top:1px solid #000; padding:4px 5px; font-weight:bold; } tr.tot td.gt { font-size:10pt; white-space:nowrap; }
-.wd { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #000; padding:4px 6px 5px; }
+tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; } tr.tot td.gt { font-size:10pt; white-space:nowrap; }
+.wd { display:flex; justify-content:space-between; gap:10px; border-top:var(--ln) solid #000; padding:4px 6px 5px; }
 .wd b { display:block; font-size:8.8pt; } .wd i { white-space:nowrap; }
-.bt { border-top:1px solid #000; }
-.bt > tbody > tr > td { border-left:1px solid #000; vertical-align:top; padding:4px 6px; }
+.bt { border-top:var(--ln) solid #000; }
+.bt > tbody > tr > td { border-left:var(--ln) solid #000; vertical-align:top; padding:4px 6px; }
 .bt > tbody > tr > td:first-child { border-left:0; }
-.bt tr.sgr td { border-top:1px solid #000; height:22mm; }
-.bt td.sig > div { min-height:20mm; display:flex; flex-direction:column; justify-content:space-between; text-align:right; }
-.bt td.sig.cust > div { text-align:left; } .bt td.sig.cust span { font-size:7.4pt; color:#333; }
+.bt tr.sgr td { border-top:var(--ln) solid #000; height:25mm; padding:5px 8px 6px; }
+.bt td.sig > div { min-height:23mm; display:flex; flex-direction:column; justify-content:space-between; }
+.sig .hd { font-weight:bold; font-size:8.6pt; } .sig .sub { font-size:7.4pt; font-style:italic; color:#222; margin-top:1px; }
+.sig .ln { border-top:0.7pt solid #000; padding-top:2px; font-size:7.4pt; }
+.sig .ln[data-esig-wrap] { border-top:0; display:block; text-align:center; } /* e-signed: signature, label, name, date */
+.sig.cust .ln { display:flex; justify-content:space-between; gap:8px; } .sig.co2 > div { text-align:right; } .sig.co2 .ln { display:inline-block; min-width:45mm; text-align:center; align-self:flex-end; }
 .bk { table-layout:auto; } .bk td { padding:0 4px 0 0; vertical-align:top; } .bk td:first-child { width:96px; white-space:nowrap; }
 .dc u { text-decoration:underline; }
-.foot { text-align:center; padding:4px 0 5px; font-size:8pt; line-height:1.55; border-top:1px solid #000; }
+.foot { text-align:center; padding:4px 0 5px; font-size:8pt; line-height:1.55; border-top:var(--ln) solid #000; }
 .pby { display:flex; justify-content:space-between; font-size:7pt; color:#555; margin-top:3px; }
 @media print { @page { margin:8mm; size:A4 portrait; } tr { break-inside:avoid; } }
 </style></head><body>
@@ -210,17 +215,17 @@ tr.tot td { border-top:1px solid #000; padding:4px 5px; font-weight:bold; } tr.t
 </div>
 <table class="box"><colgroup><col style="width:50%"><col></colgroup><tbody><tr>
   <td>
-    <div class="pt co">${logo ? `<img src="${logo}" alt="">` : ''}<div class="pn">${esc(String(co.companyName || co.name || '').toUpperCase())}</div>
+    <div class="pt co">${logo ? `<div class="lg"><img src="${logo}" alt=""></div>` : ''}<div class="tx"><div class="pn">${esc(String(co.companyName || co.name || '').toUpperCase())}</div>
       <div>${esc(lines([co.address, co.city, co.pincode].filter(Boolean).join(', ')).join(', '))}</div>
       ${co.gstin ? `<div>GSTIN/UIN: ${esc(co.gstin)}</div>` : ''}${co.state ? `<div>${stLine(co.state, co.gstin)}</div>` : ''}
-      ${co.email ? `<div>E-Mail : ${esc(co.email)}</div>` : ''}</div>
+      ${co.email ? `<div>E-Mail : ${esc(co.email)}</div>` : ''}</div></div>
     ${party('Consignee (Ship to)', shipName, shipAddr, shipGstin, shipState)}
     ${party('Buyer (Bill to)', b.billToName || b.partyName, billAddr, b.partyGstin, b.partyState)}
   </td>
   <td><table class="rt"><tbody>
     <tr><td><div class="en"><span>Invoice No.</span><span>e-Way Bill No.</span></div><div class="en"><b>${esc(b.billNo || b.billId)}</b><b>${esc(ewb.no || '')}</b></div></td>${cell('Dated', d(b.billDate))}</tr>
     <tr>${cell('Delivery Note', esc(dcNos))}${cell('Mode/Terms of Payment', esc(o.paymentTerms || ''))}</tr>
-    <tr>${cell('Reference No. &amp; Date.', refNo)}${cell('Other References', esc(b.orderNo || ''))}</tr>
+    <tr>${cell('Other References', esc(b.orderNo || ''), ' colspan="2"')}</tr>
     <tr>${cell('Buyer’s Order No.', esc(o.customerPO || ''))}${cell('Dated', o.poDate ? d(o.poDate) : '')}</tr>
     <tr>${cell('Dispatch Doc No.', esc(dcNos))}${cell('Delivery Note Date', dcDate)}</tr>
     <tr>${cell('Dispatched through', esc(through))}${cell('Destination', esc(String(own ? b.shipToCity || '' : b.shipToCity || b.billToCity || '').toUpperCase()))}</tr>
@@ -232,9 +237,9 @@ tr.tot td { border-top:1px solid #000; padding:4px 5px; font-weight:bold; } tr.t
   <thead><tr><th>Sl<br>No.</th><th>Description of<br>Goods and Services</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Disc. %</th><th>Amount</th></tr></thead>
   <tbody>
     ${goodRows}
-    <tr class="st"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="r">${amt(goodsTaxable)}</td></tr>
-    ${chargeRows}${taxRows}
     <tr class="fill" id="fillrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr class="st"><td></td><td class="r"><i>Total Taxable Value</i></td><td></td><td></td><td></td><td></td><td></td><td class="r">${amt(goodsTaxable)}</td></tr>
+    ${chargeRows}${taxRows}
     <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="r">${QTY.format(goods.reduce((t, li) => t + n(li.qty), 0))}</td><td></td><td></td><td></td><td class="r gt">₹ ${amt(payable)}</td></tr>
   </tbody></table>
 <div class="wd"><div>Amount Chargeable (in words)<b>INR ${esc(String(inWords(payable)).replace(/^(INR|Rupees)\s*/i, ''))}</b></div><i>E. &amp; O.E</i></div>
@@ -245,8 +250,9 @@ tr.tot td { border-top:1px solid #000; padding:4px 5px; font-weight:bold; } tr.t
   <td>${co.bankName || co.bankAccount ? `<div>Company’s Bank Details</div><table class="bk"><tr><td>Bank Name</td><td>: <b>${esc(co.bankName || '')}</b></td></tr><tr><td>A/c No.</td><td>: <b>${esc(co.bankAccount || '')}</b></td></tr><tr><td>Branch &amp; IFS Code</td><td>: <b>${esc([co.bankBranch, co.bankIfsc].filter(Boolean).join(' & '))}</b></td></tr></table>` : ''}</td>
 </tr>
 <tr class="sgr">
-  <td class="sig cust"><div><b>Customer’s Seal &amp; Signature</b><span>Received the goods in good condition</span></div></td>
-  <td class="sig"><div><b>for ${esc(String(co.companyName || co.name || '').toUpperCase())}</b><span>Authorised Signatory</span></div></td>
+  <td class="sig cust"><div><div><div class="hd">Customer’s Seal &amp; Signature</div><div class="sub">Received the above goods in good order and condition.</div></div>
+    <div class="ln"><span>Receiver’s Name &amp; Signature</span><span>Date</span></div></div></td>
+  <td class="sig co2"><div><div class="hd">for ${esc(String(co.companyName || co.name || '').toUpperCase())}</div><div class="ln">Authorised Signatory</div></div></td>
 </tr>
 </tbody></table>
 <div class="foot">${jurLine(co) ? `<b>${esc(jurLine(co))}</b><br>` : ''}This is a Computer Generated Invoice</div>

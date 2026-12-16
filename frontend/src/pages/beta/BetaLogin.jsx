@@ -26,7 +26,8 @@ export function LoginScreen({ classic = false }) {
   const [id, setId]             = useState(saved?.id || '');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(!!saved);
-  const [msg, setMsg]           = useState(null);
+  // signed out because the same ID signed in somewhere else (set by AuthContext) — shown once
+  const [msg, setMsg]           = useState(() => { try { const t = sessionStorage.getItem('erp_logout_msg'); if (t) { sessionStorage.removeItem('erp_logout_msg'); return { text: t }; } } catch { /* storage blocked */ } return null; });
   const [phase, setPhase]       = useState(null);   // null | 'busy' | 'done'
   const [errN, setErrN]         = useState(0);      // counts errors — shakes the form
   // every company has its own users: the company is chosen on every sign-in (kept selected only with Remember Me)

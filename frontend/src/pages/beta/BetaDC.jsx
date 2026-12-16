@@ -546,10 +546,14 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
       }));
     return out;
   }, [grns, order, myPos, dcsByOrder, editDc]);
+  const wordsOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').split(' ').filter(Boolean);
+  const nameOf = x => x.itemName || x.description || x.name || x.material || '';
+  const looseSame = (a, b) => { const x = wordsOf(nameOf(a)), y = wordsOf(nameOf(b)); if (!x.length || !y.length) return false; const [sh, lg] = x.length <= y.length ? [x, y] : [y, x]; return sh.every(w => lg.includes(w)); };
+  const likeItem = (a, b) => sameItem(a, b) || looseSame(a, b);
   const optsFor = it => [
-    ...yards.filter(y => sameItem({ itemName: y.li.itemName, itemCode: y.li.itemCode }, it)).map(y => ({ v: `grn:${y.g.grnId}`, left: y.left, y,
+    ...yards.filter(y => likeItem({ itemName: y.li.itemName, itemCode: y.li.itemCode }, it)).map(y => ({ v: `grn:${y.g.grnId}`, left: y.left, y,
       label: `At yard of ${y.g.toVendorName} · ${y.g.grnNo} (from ${y.g.vendorName}, ${num(y.left)} there)` })),
-    ...myPos.map(p => { const pl = (poSt[String(p.orderId)] || []).find(x => sameItem({ itemName: x.name, itemCode: x.code }, it));
+    ...myPos.map(p => { const ls = poSt[String(p.orderId)] || []; const pl = ls.find(x => sameItem({ itemName: x.name, itemCode: x.code }, it)) || ls.find(x => looseSame({ itemName: x.name }, it));
       return pl ? { v: `po:${p.orderId}`, left: pl.toReceive, po: p, pl, label: `Direct from vendor: ${p.vendorName} · ${p.poNo} (left on PO ${num(pl.toReceive)})` } : null; }).filter(Boolean),
   ];
   const low = x => String(x || '').trim().toLowerCase();
@@ -570,6 +574,23 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
       : vd.dispatchSame === false && vd.dispatchFrom && (vd.dispatchFrom.address || vd.dispatchFrom.city) ? vd.dispatchFrom
         : { address: vd.address || p.vendorAddress, city: vd.city || p.vendorCity, state: vd.state || p.vendorState, pincode: vd.pincode || p.vendorPincode };
     return { name: p.vendorName, ...d };
+  };
+  /* "Fill from…" beside Dispatch From: a vendor's dispatch address (the vendors of this order's POs first), or our company */
+  const vPlace = vd => (vd.dispatchSame === false && vd.dispatchFrom && (vd.dispatchFrom.address || vd.dispatchFrom.city) ? vd.dispatchFrom : vd);
+  const fromVendors = useMemo(() => {
+    const lab = v => `${v.vendorName}${v.city ? ` · ${v.city}` : ''}`;
+    const ids = new Set(), order = [];
+    myPos.forEach(p => { const v = vendorOf(p.vendorId, p.vendorName); const k = String(v.vendorId || p.vendorName || ''); if (!k || ids.has(k)) return; ids.add(k); order.push({ key: `v:${k}`, label: `${lab({ ...v, vendorName: v.vendorName || p.vendorName })} — ${p.poNo || ''}`, v: v.vendorId ? v : { vendorName: p.vendorName } }); });
+    const all = vendors.filter(v => v && v.vendorName && !ids.has(String(v.vendorId || v.vendorName))).sort((a, b) => String(a.vendorName).localeCompare(String(b.vendorName))).map(v => ({ key: `v:${v.vendorId || v.vendorName}`, label: lab(v), v }));
+    return { order, all };
+  }, [myPos, vendors]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const fillFrom = k => {
+    if (!k) return;
+    if (k === 'co') { autoFrom.current = null; setHead(h => ({ ...h, dispatchFrom: '', dispatchPlace: company?.city || '', dispatchPincode: String(company?.pincode || ''), dispatchState: company?.state || '' })); return; }
+    const x = [...fromVendors.order, ...fromVendors.all].find(o => o.key === k); if (!x) return;
+    const d = vPlace(x.v), addr = [String(d.address || '').replace(/\s*[\r\n]+\s*/g, ', '), d.city, d.state, d.pincode].filter(Boolean).join(', ').replace(/,(\s*,)+/g, ',');
+    autoFrom.current = null;   // chosen by hand: the product sources no longer change it
+    setHead(h => ({ ...h, dispatchFrom: addr || x.v.vendorName || '', dispatchPlace: d.city || h.dispatchPlace, dispatchPincode: String(d.pincode || h.dispatchPincode || ''), dispatchState: d.state || h.dispatchState }));
   };
   /* new DC: a product whose material is lying at a vendor's yard, or still with the vendor of its PO, goes from there by default */
   const defFor = useRef(null);
@@ -659,7 +680,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
     for (const [pid, list] of Object.entries(groups)) {
       const p = myPos.find(x => String(x.orderId) === pid); if (!p) continue;
       const pls = poLines(p);
-      const items = list.map(e => { const pl = pls.find(x => sameItem({ itemName: x.name, itemCode: x.code }, e.it)); return pl ? { itemIdx: pl.idx, itemCode: pl.code, itemName: pl.name, hsnCode: pl.hsn, unit: pl.unit, orderedQty: pl.qty, rate: pl.rate, receivedQty: e.q, remarks: '' } : null; }).filter(Boolean);
+      const items = list.map(e => { const pl = pls.find(x => sameItem({ itemName: x.name, itemCode: x.code }, e.it)) || pls.find(x => looseSame({ itemName: x.name }, e.it)); return pl ? { itemIdx: pl.idx, itemCode: pl.code, itemName: pl.name, hsnCode: pl.hsn, unit: pl.unit, orderedQty: pl.qty, rate: pl.rate, receivedQty: e.q, remarks: '' } : null; }).filter(Boolean);
       if (!items.length) continue;
       await axios.post('/api/grn', {
         companyId, poId: pid, poNo: p.poNo || '', vendorId: p.vendorId || p.vendorCode || '', vendorName: p.vendorName || '',
@@ -803,7 +824,13 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
         <div className="sf-eg">
           {F1('ewayBillNo', 'E-Way Bill No.')}{F1('ewayGenDate', 'Generated Date', 'e.g. 26-Oct-26 11:42 AM')}{F1('ewayValidUpto', 'Valid Upto', 'e.g. 29-Oct-26 11:59 PM')}{F1('vehicleNo', 'Vehicle No.')}
           {F1('transporterName', 'Transporter Name')}{F1('transporterId', 'Transporter ID')}{F1('transDocNo', 'Transport Doc No.')}{F1('transDocDate', 'Transport Doc Date')}
-          {F1('approxDistanceKm', 'Approx. Distance (KM)')}{F1('dispatchThrough', 'Dispatched Through', 'e.g. By Road')}<label className="w2"><span>Dispatch From (address)</span><input value={head.dispatchFrom} onChange={set('dispatchFrom')} placeholder="Leave blank = company address" /></label>
+          {F1('approxDistanceKm', 'Approx. Distance (KM)')}{F1('dispatchThrough', 'Dispatched Through', 'e.g. By Road')}<label className="w2"><span>Dispatch From (address)</span><span style={{ display: 'flex', gap: 6 }}>
+            <select value="" onChange={e => fillFrom(e.target.value)} aria-label="Dispatch from a vendor" style={{ width: 170, flexShrink: 0 }}>
+              <option value="">Fill from…</option><option value="co">Our company address</option>
+              {fromVendors.order.length > 0 && <optgroup label="Vendors of this order">{fromVendors.order.map(v => <option key={`o${v.key}`} value={v.key}>{v.label}</option>)}</optgroup>}
+              {fromVendors.all.length > 0 && <optgroup label="All vendors">{fromVendors.all.map(v => <option key={`a${v.key}`} value={v.key}>{v.label}</option>)}</optgroup>}
+            </select>
+            <input value={head.dispatchFrom} onChange={set('dispatchFrom')} placeholder="Leave blank = company address" style={{ flex: 1 }} /></span></label>
         </div>
         <div className="sf-es">For the e-way bill JSON</div>
         <div className="sf-eg">

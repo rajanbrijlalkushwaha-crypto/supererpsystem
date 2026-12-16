@@ -357,6 +357,11 @@ export function initAppBridge() {
   }).finally(() => { setTimeout(() => { asking = null; }, 0); }));
   axios.interceptors.response.use(null, async err => {
     const cfg = err && err.config;
+    // signed in on another device: do not sign in again by itself (the two would keep signing each other out)
+    if (err && err.response && err.response.status === 401 && err.response.data && err.response.data.kicked) {
+      if (!window.__erpKicked) { window.__erpKicked = true; try { window.alert(err.response.data.error); } catch { /* no dialogs */ } }
+      throw err;
+    }
     if (err && err.response && err.response.status === 401 && cfg && !cfg.appRetry && !/\/api\/(auth|vendor-portal)\//.test(cfg.url || '')) {
       const t = await askToken();
       if (t) {

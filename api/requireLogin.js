@@ -40,6 +40,8 @@ function otherCompany(req, s) {
 function requireLogin(req, res, next) {
   if (OPEN.test(req.originalUrl.split('?')[0])) return next();
   const s = sessionOf(req);
+  if (!s && SESSIONS.kicked && SESSIONS.kicked.has(tokenOf(req)))
+    return res.status(401).json({ kicked: true, error: 'Your user ID was signed in on another computer / phone, so you were signed out here. Only one login per ID is allowed.' });
   if (!s) return res.status(401).json({ error: 'Please log in again.' });
   if (!s.companyId) return res.status(401).json({ error: 'Please log in again.' });
   if (otherCompany(req, s)) return res.status(403).json({ error: 'This login is for another company. Sign out and sign in to that company.' });

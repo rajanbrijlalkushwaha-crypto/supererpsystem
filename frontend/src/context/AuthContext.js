@@ -32,6 +32,8 @@ export const AuthProvider = ({ children }) => {
       const url = (err && err.config && err.config.url) || '';
       if (err && err.response && err.response.status === 401 && /\/api\//.test(url) && !/\/api\/(auth|vendor-portal)\//.test(url) && sessionStorage.getItem('erp_token')) {
         sessionStorage.removeItem('erp_token');
+        // signed in on another computer / phone: the login page says so
+        try { if (err.response.data && err.response.data.kicked) sessionStorage.setItem('erp_logout_msg', err.response.data.error); } catch { /* storage blocked */ }
         setUser(null);
       }
       return Promise.reject(err);
