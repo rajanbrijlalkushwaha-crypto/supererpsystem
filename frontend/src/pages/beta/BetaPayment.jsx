@@ -15,6 +15,7 @@ import { printPaymentAdvice } from './BetaPaymentPrint';
 import { Svg } from '../../components/ui/Icon';
 import { RC_CSS, STATUS, bankLabel } from './BetaReceipt';
 import { vendorCode, VCode } from './vendorCode';
+import { ChequeInput, chequeCheck, useChequeBooks } from './chequeKit';
 
 const MODES = ['Bank Transfer', 'NEFT', 'RTGS', 'IMPS', 'Cheque', 'UPI', 'DD'];
 const TABS = [{ key: 'create', label: 'Create Payment' }, { key: 'list', label: 'Payment List' }];
@@ -94,6 +95,8 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
   const [listMsg, setListMsg] = useState(null);
   const topRef = useRef(null);
   const set = k => e => { const v = e.target.value; setF(o => ({ ...o, [k]: v })); setErrs(o => ({ ...o, [k]: undefined })); setMsg(null); };
+  const chqBooks = useChequeBooks(companyId, reload);
+  const chqExcept = editing ? [editing.paymentId] : [];
   useEffect(() => { if (!f.account && banks.length === 1) setF(o => ({ ...o, account: String(banks[0].bankId) })); }, [banks, f.account]);
   const isCash = f.account === 'cash';
   const mode = isCash ? 'Cash' : f.mode;
@@ -168,6 +171,10 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
       if (!l.poId) bad[l.k] = 'Choose the PO';
       else if (!l.date) bad[l.k] = 'Enter the date';
       else if (status !== 'draft' && !isCash && !l.ref.trim()) bad[l.k] = l.mode === 'Cheque' ? 'Enter the cheque no.' : 'Enter the UTR / transaction no.';
+      else if (!isCash && l.mode === 'Cheque' && l.ref.trim()) {
+        const c = chequeCheck(chqBooks, payments, f.account, l.ref, { taken: filled.filter(x => x.k !== l.k && x.mode === 'Cheque').map(x => x.ref) });
+        if (c.err) bad[l.k] = c.err;
+      }
     });
     if (Object.keys(bad).length) e.lines = bad;
     setErrs(e);
@@ -207,6 +214,7 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
     if (!vendor) e.vendor = 'Choose the vendor';
     else if (!used.length) e.alloc = 'Enter the amount paid against at least one PO';
     if (status !== 'draft' && !isCash && !f.refNo.trim()) e.refNo = mode === 'Cheque' ? 'Enter the cheque no.' : 'Enter the UTR / transaction no.';
+    else if (mode === 'Cheque' && f.refNo.trim()) { const c = chequeCheck(chqBooks, payments, f.account, f.refNo, { except: chqExcept }); if (c.err) e.refNo = c.err; }
     setErrs(e);
     if (Object.keys(e).length) { setMsg({ ok: false, text: 'Please correct the fields marked in red.' }); return; }
     setBusy(true); setMsg(null);
@@ -425,8 +433,11 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
                           {rows.map(r => <option key={r.id} value={r.id}>{r.p.poNo || r.p.poNumber || r.id}{r.bal > 0.5 ? ` · bal ${amt(r.bal)}` : ''}</option>)}
                         </select></td>
                         <td>{isCash ? <input readOnly value="Cash" /> : <select value={l.mode} onChange={setLine(l.k, 'mode')} disabled={busy}>{MODES.map(m => <option key={m}>{m}</option>)}</select>}</td>
-                        <td><input value={isCash ? '' : l.ref} onChange={setLine(l.k, 'ref')} disabled={busy || isCash} placeholder={isCash ? 'Not needed for cash' : l.mode === 'Cheque' ? 'Cheque no.' : 'UTR / transaction no.'}
-                          className={err && l.poId && l.date ? 'bad' : ''} />{err && <span className="rc-err">{err}</span>}</td>
+                        <td>{!isCash && l.mode === 'Cheque'
+                          ? <ChequeInput id={l.k} books={chqBooks} payments={payments} bankId={f.account} value={l.ref} onChange={v => setLine(l.k, 'ref')({ target: { value: v } })} disabled={busy}
+                              taken={lines.filter(x => x.k !== l.k && x.mode === 'Cheque').map(x => x.ref)} className={err && l.poId && l.date ? 'bad' : ''} />
+                          : <input value={isCash ? '' : l.ref} onChange={setLine(l.k, 'ref')} disabled={busy || isCash} placeholder={isCash ? 'Not needed for cash' : 'UTR / transaction no.'}
+                          className={err && l.poId && l.date ? 'bad' : ''} />}{err && <span className="rc-err">{err}</span>}</td>
                         <td><input className="rc-in wide" value={l.amount} onChange={setLine(l.k, 'amount')} disabled={busy} inputMode="decimal" placeholder="0.00" aria-label={`Amount, line ${i + 1}`}
                           onKeyDown={e => { if (e.key === 'Enter' && i === lines.length - 1) { e.preventDefault(); addLine(); } }} /></td>
                         <td><input value={l.notes} onChange={setLine(l.k, 'notes')} disabled={busy} placeholder="Optional" /></td>
@@ -451,7 +462,9 @@ export default function BetaPayment({ preset = null, onClose, onSaved, base = '/
               </tr>
               <tr>
                 <th>{mode === 'Cheque' ? 'Cheque No.' : mode === 'DD' ? 'DD No.' : 'UTR / Transaction No.'}{!isCash && <i> *</i>}</th>
-                <td><input value={isCash ? '' : f.refNo} onChange={set('refNo')} disabled={busy || isCash} placeholder={isCash ? 'Not needed for cash' : ''} className={errs.refNo ? 'bad' : ''} />{errs.refNo && <span className="rc-err">{errs.refNo}</span>}</td>
+                <td>{mode === 'Cheque'
+                  ? <ChequeInput id="single" books={chqBooks} payments={payments} bankId={f.account} value={f.refNo} onChange={v => set('refNo')({ target: { value: v } })} disabled={busy} except={chqExcept} autoFill={!editing} className={errs.refNo ? 'bad' : ''} />
+                  : <input value={isCash ? '' : f.refNo} onChange={set('refNo')} disabled={busy || isCash} placeholder={isCash ? 'Not needed for cash' : ''} className={errs.refNo ? 'bad' : ''} />}{errs.refNo && <span className="rc-err">{errs.refNo}</span>}</td>
                 <th>Amount</th>
                 <td><b>₹ {amt(total)}</b></td>
               </tr>

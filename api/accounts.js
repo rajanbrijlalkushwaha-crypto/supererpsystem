@@ -111,6 +111,87 @@ router.delete('/banks/:id', (req, res) => {
 });
 
 /* ════════════════════════════════════════════════════════
+   CHEQUE BOOKS  — per company, one file
+   Path: Database/Companies/{companyId}/Accounts/ChequeBooks.json → { counter, books: [...] }
+   book: { id, bankId, bankName, bookNo, from, to, receivedOn, remarks, cancelled: { "<no>": { reason, at, by } } }
+   from / to are kept as typed ("000101") so the leading zeros print the same as on the leaf.
+   Which cheque went to whom is read from the payments (mode Cheque, bank, cheque no.) — not stored here.
+════════════════════════════════════════════════════════ */
+const chqFile = c => path.join(ROOT, 'Database', 'Companies', c, 'Accounts', 'ChequeBooks.json');
+const readChq = c => { try { const d = JSON.parse(fs.readFileSync(chqFile(c), 'utf-8')); return { counter: d.counter || 0, books: Array.isArray(d.books) ? d.books : [] }; } catch { return { counter: 0, books: [] }; } };
+const chqNum = v => { const s = String(v == null ? '' : v).replace(/\D/g, ''); return s ? Number(s) : NaN; };
+/* a book's fields from the request, checked: → { book } or { error } */
+function chqBookOf(body, others) {
+  const from = String(body.from || '').trim(), to = String(body.to || '').trim();
+  const f = chqNum(from), t = chqNum(to);
+  if (!body.bankId) return { error: 'Pick the bank account.' };
+  if (!Number.isFinite(f) || !Number.isFinite(t)) return { error: 'Enter the first and the last cheque no.' };
+  if (t < f) return { error: 'The last cheque no. is before the first.' };
+  if (t - f + 1 > 1000) return { error: 'A cheque book can have at most 1000 leaves.' };
+  const clash = others.find(b => String(b.bankId) === String(body.bankId) && !(t < chqNum(b.from) || f > chqNum(b.to)));
+  if (clash) return { error: `Cheques ${from}–${to} overlap book ${clash.bookNo || clash.id} (${clash.from}–${clash.to}) of the same bank.` };
+  return { book: { bankId: String(body.bankId), bankName: String(body.bankName || ''), bookNo: String(body.bookNo || '').trim(), from, to,
+    receivedOn: body.receivedOn || '', remarks: String(body.remarks || '').trim() } };
+}
+
+router.get('/cheque-books', (req, res) => {
+  try { const c = cid(req); if (!c) return res.status(400).json({ error: 'companyId required' }); res.json(readChq(c).books); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/cheque-books', (req, res) => {
+  try {
+    const c = cid(req); if (!c) return res.status(400).json({ error: 'companyId required' });
+    const d = readChq(c), r = chqBookOf(req.body || {}, d.books);
+    if (r.error) return res.status(400).json({ error: r.error });
+    d.counter += 1;
+    const by = resolveUser(req);
+    const book = { id: d.counter, ...r.book, cancelled: {}, createdAt: new Date().toISOString(), createdBy: by?.name || by?.username || '' };
+    d.books.push(book); saveJson(chqFile(c), d);
+    res.json(book);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/cheque-books/:id', (req, res) => {
+  try {
+    const c = cid(req); if (!c) return res.status(400).json({ error: 'companyId required' });
+    const d = readChq(c), k = d.books.findIndex(b => String(b.id) === String(req.params.id));
+    if (k < 0) return res.status(404).json({ error: 'Cheque book not found' });
+    const r = chqBookOf(req.body || {}, d.books.filter((_, i) => i !== k));
+    if (r.error) return res.status(400).json({ error: r.error });
+    d.books[k] = { ...d.books[k], ...r.book, updatedAt: new Date().toISOString() };
+    saveJson(chqFile(c), d);
+    res.json(d.books[k]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/cheque-books/:id', (req, res) => {
+  try {
+    const c = cid(req); if (!c) return res.status(400).json({ error: 'companyId required' });
+    const d = readChq(c), k = d.books.findIndex(b => String(b.id) === String(req.params.id));
+    if (k < 0) return res.status(404).json({ error: 'Cheque book not found' });
+    d.books.splice(k, 1); saveJson(chqFile(c), d);
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* cancel a leaf (spoilt / torn / stopped) — body { no, reason }; undo with { no, undo: true } */
+router.post('/cheque-books/:id/cancel', (req, res) => {
+  try {
+    const c = cid(req); if (!c) return res.status(400).json({ error: 'companyId required' });
+    const d = readChq(c), b = d.books.find(x => String(x.id) === String(req.params.id));
+    if (!b) return res.status(404).json({ error: 'Cheque book not found' });
+    const no = chqNum(req.body?.no);
+    if (!Number.isFinite(no) || no < chqNum(b.from) || no > chqNum(b.to)) return res.status(400).json({ error: 'That cheque no. is not in this book.' });
+    b.cancelled = b.cancelled || {};
+    if (req.body?.undo) delete b.cancelled[String(no)];
+    else { const by = resolveUser(req); b.cancelled[String(no)] = { reason: String(req.body?.reason || '').trim(), at: new Date().toISOString(), by: by?.name || by?.username || '' }; }
+    saveJson(chqFile(c), d);
+    res.json(b);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* ════════════════════════════════════════════════════════
    PAYMENTS & RECEIPTS  — per company
 ════════════════════════════════════════════════════════ */
 router.get('/payments', (req, res) => {

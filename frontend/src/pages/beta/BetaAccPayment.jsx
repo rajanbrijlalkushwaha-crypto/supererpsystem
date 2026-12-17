@@ -19,6 +19,7 @@ import { printDepList, printVoucher, inWords, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, r2, today, words, hit, Pill, Picker } from './BetaAccKit';
 import BetaPayment from './BetaPayment';
 import { vendorCode, withCode, VCode } from './vendorCode';
+import { ChequeInput, chequeCheck, useChequeBooks } from './chequeKit';
 
 const BASE = '/beta/account/payment';
 const MODES = ['Bank Transfer', 'NEFT', 'RTGS', 'Cheque', 'UPI', 'Cash'];
@@ -216,12 +217,16 @@ function PayForm({ companyId, edit, pays, expenses, ledgers, vendors = [], banks
   const needsBank = BANK_MODES.includes(v.mode);
   const toggle = b => setPicked(p => { const n = { ...p }; if (n[b.id] !== undefined) delete n[b.id]; else n[b.id] = String(b.bal); return n; });
 
+  const chqBooks = useChequeBooks(companyId);
+  const isChq = /cheque/i.test(v.mode);
   const save = async () => {
     if (!led) return setMsg({ k: 'err', t: 'Pick the ledger the money is paid to.' });
     if (ticked.some(b => !(Number(picked[b.id]) > 0))) return setMsg({ k: 'err', t: 'Every ticked bill needs an amount.' });
     if (!(total > 0)) return setMsg({ k: 'err', t: 'Tick an expense bill, or enter the amount paid on account.' });
     if (!ticked.length && !v.notes.trim()) return setMsg({ k: 'err', t: 'Write the purpose in Notes for a payment without an expense bill.' });
     if (needsBank && !v.bankId) return setMsg({ k: 'err', t: 'Pick the bank account for this mode.' });
+    if (isChq && !v.ref.trim()) return setMsg({ k: 'err', t: 'Enter the cheque no.' });
+    if (isChq) { const c = chequeCheck(chqBooks, pays, v.bankId, v.ref, { except: edit ? [edit.paymentId] : [] }); if (c.err) return setMsg({ k: 'err', t: c.err }); }
     setBusy(true);
     const body = { companyId, date: v.date, paymentMode: v.mode, bankId: v.mode === 'Cash' ? '' : v.bankId, referenceNo: v.ref.trim(), notes: v.notes.trim(),
       amount: total.toFixed(2), type: 'payment', status: 'pending', entityType: 'ledger', entityId: led.id, entityName: led.name, party: led.name,
@@ -249,7 +254,9 @@ function PayForm({ companyId, edit, pays, expenses, ledgers, vendors = [], banks
           <table className="sf-kv"><tbody>
             <tr><th>Mode</th><td><select value={v.mode} onChange={set('mode')}>{[...new Set([...MODES, v.mode])].map(m => <option key={m}>{m}</option>)}</select></td></tr>
             {v.mode !== 'Cash' && <tr><th>Bank{needsBank && <i> *</i>}</th><td><select value={v.bankId} onChange={set('bankId')}><option value="">Choose the bank…</option>{banks.map(b => <option key={b.bankId} value={String(b.bankId)}>{b.bankName} — A/c {b.accountNumber}</option>)}</select></td></tr>}
-            <tr><th>Ref / UTR / cheque</th><td><input value={v.ref} onChange={set('ref')} className="mono" placeholder="Optional" /></td></tr>
+            {isChq
+              ? <tr><th>Cheque no. <i>*</i></th><td><ChequeInput id="led" books={chqBooks} payments={pays} bankId={v.bankId} value={v.ref} onChange={x => { setV(o => ({ ...o, ref: x })); setMsg(null); }} except={edit ? [edit.paymentId] : []} autoFill={!edit} /></td></tr>
+              : <tr><th>Ref / UTR</th><td><input value={v.ref} onChange={set('ref')} className="mono" placeholder="Optional" /></td></tr>}
           </tbody></table></div>
       </div>
       <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>Open expense bills of this ledger</b><span className="grow" /><span style={{ fontSize: 12, color: '#fff' }}>Tick the bills this payment settles</span></div>

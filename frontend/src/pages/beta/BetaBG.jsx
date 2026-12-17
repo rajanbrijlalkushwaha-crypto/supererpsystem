@@ -20,7 +20,7 @@ const PAY_MODES = ['Demand Draft (DD)', 'RTGS', 'NEFT', 'IMPS', 'Cheque', 'Cash'
 const typeOf = k => DTYPES.find(t => t[0] === k) || DTYPES[0];
 
 const amt = v => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const STATES = [['', 'All'], ['live', 'Live (active + expiring)'], ['expiring', 'Expiring ≤ 30 days'], ['expired', 'Expired'], ['pending', 'Pending approval'], ['released', 'Released']];
+const STATES = [['', 'All'], ['live', 'Live (active + expiring)'], ['expiring', 'Expiring ≤ 30 days'], ['expired', 'Expired'], ['pending', 'Pending approval'], ['released', 'Closed / released']];
 const PILL = { active: ['#ECFDF3', '#067647'], expiring: ['#FFFAEB', '#B54708'], expired: ['#FEF3F2', '#B42318'], pending: ['#EFF8FF', '#175CD3'], released: ['#F2F4F7', '#475467'], claimed: ['#FEF3F2', '#B42318'] };
 const EXTRA_CSS = `
 .ac-pk { position:relative; } .ac-pk-list { position:absolute; left:0; right:0; top:calc(100% + 2px); z-index:60; background:#fff; border:1px solid #DCE6E8; border-radius:6px; box-shadow:0 10px 24px rgba(16,24,40,.16); max-height:300px; overflow:auto; }
@@ -35,6 +35,14 @@ const EXTRA_CSS = `
 .bg-files .f.new { background:#EFF8FF; border-color:#B2DDFF; }
 .bg-files .lnk { border:0; background:none; padding:0; color:#03444f; font:600 12px Inter, Arial, sans-serif; cursor:pointer; text-decoration:underline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bg-files .x { border:0; background:none; color:#B42318; font-size:15px; line-height:1; cursor:pointer; padding:0 0 0 2px; }
+.bg-cl-back { position:fixed; inset:0; z-index:1600; background:rgba(2,24,28,.45); display:flex; align-items:flex-start; justify-content:center; padding:9vh 16px; }
+.bg-cl { width:min(560px, 100%); background:#fff; border-radius:8px; box-shadow:0 20px 48px rgba(16,24,40,.3); overflow:hidden; font-family:Inter, Arial, sans-serif; }
+.bg-cl h2 { margin:0; padding:12px 16px; font-size:15px; color:#fff; background:#03444f; }
+.bg-cl .who { padding:8px 16px; font-size:12px; color:#475467; background:#F7FAFA; border-bottom:1px solid #DCE6E8; }
+.bg-cl .sf-kv { width:100%; }
+.bg-cl .ft { display:flex; justify-content:flex-end; gap:8px; padding:10px 16px; border-top:1px solid #DCE6E8; background:#FAFCFC; }
+.bg-how { display:flex; flex-direction:column; gap:4px; } .bg-how label { display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer; } .bg-how input { accent-color:#03444f; }
+.bg-cs { display:block; font-size:10.5px; color:#667085; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bg-tn { display:inline-block; margin-right:5px; padding:0 5px; border:1px solid #F5C98B; border-radius:3px; background:#FFF8EC; color:#93370D; font-size:9.5px; font-weight:700; letter-spacing:.03em; vertical-align:1px; }
 .bgx td { white-space:normal; overflow-wrap:anywhere; line-height:1.35; } .bgx td.d { white-space:nowrap; } .bgx th { font-size:10.5px; white-space:normal; } .bgx .b { font-weight:700; } .bgx .sm { display:block; font-size:11px; color:#667085; }
 .bgx tbody tr:hover td { background:#F0F7F8; }
@@ -130,6 +138,67 @@ function OrderPick({ orders, value, onPick, autoFocus }) {
 /* Order ID cell of the list: the order no., or "Tender" + tender no. for an EMD given before the order */
 const orderCell = b => (String(b.orderNo || '').trim() || (b.tenderNo ? <><span className="bg-tn">TENDER</span>{b.tenderNo}</> : '—'));
 
+/* closing a deposit: FD matured, EMD / SD refunded, BG returned — and the account the money came to */
+const CLOSE = {
+  FD: { verb: 'Close FD (matured)', money: 'Maturity amount received', none: 'Closed without money in our account (renewed / adjusted)' },
+  EMD: { verb: 'Close EMD (refund received)', money: 'Refund received', none: 'No money back (adjusted against SD / bill, or forfeited)' },
+  Security: { verb: 'Close SD (refund received)', money: 'Refund received', none: 'No money back (adjusted against a bill, or forfeited)' },
+  BG: { verb: 'Close BG (returned)', money: 'Margin money credited back', none: 'Original BG returned — no money credited' },
+};
+const closeLine = b => (b.status === 'released' && (b.closedOn || b.closeAmount)
+  ? [dmy(b.closedOn || b.releasedAt), b.closeHow === 'credited' && Number(b.closeAmount) ? `₹ ${amt(b.closeAmount)} → ${b.closeBankName || '—'}` : (b.closeHow === 'none' ? 'no money' : '')].filter(Boolean).join(' · ') : '');
+const statusCell = (b, s, bg, fg) => { const cl = closeLine(b); return <td title={cl ? `Closed ${cl}${b.closeRef ? ` · Ref ${b.closeRef}` : ''}${b.closeRemarks ? ` · ${b.closeRemarks}` : ''}` : ''}><span className="bg-pill" style={{ background: bg, color: fg }}>{b.status === 'released' ? 'Closed' : s.label}</span>{cl && <span className="bg-cs">{cl}</span>}</td>; };
+
+function CloseBox({ dep: b, companyId, user, onDone, onCancel }) {
+  const t = b.depositType || 'BG', C = CLOSE[t] || CLOSE.BG;
+  const [banks, setBanks] = useState([]);
+  const [v, setV] = useState({ on: new Date().toISOString().slice(0, 10), how: t === 'BG' ? 'none' : 'credited', amount: t === 'BG' ? '' : String(b.amount || b.bgAmount || ''), bankId: '', ref: '', remarks: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { axios.get('/api/accounts/banks', { params: { companyId } }).then(r => setBanks(Array.isArray(r.data) ? r.data : [])).catch(() => setBanks([])); }, [companyId]);
+  const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setErr(''); };
+  const money = v.how === 'credited';
+  const save = async () => {
+    if (!v.on) return setErr('Enter the closing date.');
+    if (money && !(Number(v.amount) > 0)) return setErr('Enter the amount received.');
+    if (money && !v.bankId) return setErr('Pick the account the money was credited to.');
+    const bank = banks.find(x => String(x.bankId) === v.bankId);
+    setBusy(true);
+    try {
+      await axios.put(`/api/deposits/${b.depositId}`, { companyId, status: 'released', releasedAt: new Date(v.on).toISOString(), closedOn: v.on, closeHow: v.how,
+        closeAmount: money ? v.amount : '', closeBankId: money ? v.bankId : '', closeBankName: money && bank ? `${bank.bankName} — A/c ${bank.accountNumber}` : '',
+        closeRef: money ? v.ref.trim() : '', closeRemarks: v.remarks.trim(), closedBy: user?.name || user?.username || '' }, { params: { companyId } });
+      onDone(`${typeOf(t)[1]} ${b.bgNo || b.fdNo || b.paymentRef || b.depositId} closed${money && bank ? ` — ₹ ${amt(v.amount)} credited to ${bank.bankName}` : ''}.`);
+    } catch (e) { setErr(e.response?.data?.error || 'Could not close it.'); setBusy(false); }
+  };
+  return createPortal(
+    <div className="bg-cl-back" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+      <div className="bg-cl" role="dialog" aria-modal="true" aria-label={C.verb} onKeyDown={e => { if (e.key === 'Escape' && !busy) onCancel(); }}>
+        <h2>{C.verb}</h2>
+        <div className="who"><b>{b.bgNo || b.fdNo || b.paymentRef || b.ackmNo || b.depositId}</b> · {b.customerName || '—'} · ₹ {amt(b.bgAmount || b.amount)}{b.paymentBank || b.issuingBankName ? ` · ${b.paymentBank || b.issuingBankName}` : ''}</div>
+        <table className="sf-kv"><tbody>
+          <tr><th>Closed on <i>*</i></th><td><input type="date" value={v.on} onChange={set('on')} autoFocus /></td></tr>
+          <tr><th>Money</th><td><div className="bg-how">
+            <label><input type="radio" name="how" checked={money} onChange={() => setV(o => ({ ...o, how: 'credited' }))} />{C.money} in our account</label>
+            <label><input type="radio" name="how" checked={!money} onChange={() => setV(o => ({ ...o, how: 'none' }))} />{C.none}</label>
+          </div></td></tr>
+          {money && <>
+            <tr><th>Amount ₹ <i>*</i></th><td><input value={v.amount} onChange={e => { const x = e.target.value.replace(/[^\d.]/g, ''); setV(o => ({ ...o, amount: x })); setErr(''); }} inputMode="decimal" className="num" placeholder="0.00" />
+              {t === 'FD' && Number(v.amount) > Number(b.amount) ? <div style={{ fontSize: 11, color: '#067647', marginTop: 3 }}>Interest ₹ {amt(Number(v.amount) - Number(b.amount))}</div> : null}</td></tr>
+            <tr><th>Credited to <i>*</i></th><td><select value={v.bankId} onChange={set('bankId')}>
+              <option value="">Choose our bank account…</option>
+              {banks.map(x => <option key={x.bankId} value={String(x.bankId)}>{x.bankName} — A/c {x.accountNumber}</option>)}
+            </select></td></tr>
+            <tr><th>UTR / Ref. no.</th><td><input value={v.ref} onChange={set('ref')} className="mono" placeholder="Optional" /></td></tr>
+          </>}
+          <tr><th>Remarks</th><td><input value={v.remarks} onChange={set('remarks')} placeholder="Optional" /></td></tr>
+        </tbody></table>
+        {err && <div className="sf-msg err" role="alert" style={{ margin: '0 16px 8px' }}>{err}</div>}
+        <div className="ft"><button type="button" className="sf-b ghost" onClick={onCancel} disabled={busy}>Cancel</button><button type="button" className="sf-b pri" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Close it'}</button></div>
+      </div>
+    </div>, document.body);
+}
+
 /* list columns of each type after Sr / Order ID / Client / PO Date / PO No.: [heading, width %, value(row), class] */
 const COLS = {
   FD: [['FD Date', 7, b => dmy(b.startDate), 'd'], ['FD No.', 10, b => b.fdNo, 'b mono'], ['Amount ₹', 8, b => amt(b.amount), 'r b d'], ['Maturity Date', 7, b => dmy(b.endDate), 'd'],
@@ -146,7 +215,15 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
   const [q, setQ] = useState('');
   const [st, setSt] = useState('');
   const [selId, setSelId] = useState(null);
-  useClearSel(selId, setSelId, '.sb-t tbody tr, .sb-tools, .cpv-ov');
+  const [closing, setClosing] = useState(null);
+  useClearSel(closing ? null : selId, setSelId, '.sb-t tbody tr, .sb-tools, .cpv-ov, .bg-cl-back');
+  const reopen = async b => {
+    if (!window.confirm(`Open ${b.bgNo || b.fdNo || b.paymentRef || b.depositId} again? The closing details will be cleared.`)) return;
+    try {
+      await axios.put(`/api/deposits/${b.depositId}`, { companyId, status: 'active', releasedAt: null, closedOn: '', closeHow: '', closeAmount: '', closeBankId: '', closeBankName: '', closeRef: '', closeRemarks: '', reopenedAt: new Date().toISOString() }, { params: { companyId } });
+      onChanged(`${b.bgNo || b.fdNo || b.paymentRef || b.depositId} opened again.`);
+    } catch { alert('Could not open it again.'); }
+  };
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = useMemo(() => (bgs || []).filter(b => {
     const k = bgState(b).k;
@@ -169,12 +246,15 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
           if (!cols) return printBgList({ rows: withPo, company, user, filter });
           printDepList({ title: `${full.toUpperCase()} LIST`, filter, company, user, total: tot(list),
             heads: ['Order ID', 'Client Name', 'PO Date', 'PO No.', ...cols.map(c => c[0]), 'Status'],
-            rows: withPo.map(b => [String(b.orderNo || '').trim() || (b.tenderNo ? `Tender ${b.tenderNo}` : ''), b.customerName, dmy(b.poDate), b.customerPO, ...cols.map(c => c[2](b) || ''), bgState(b).label]) });
+            rows: withPo.map(b => [String(b.orderNo || '').trim() || (b.tenderNo ? `Tender ${b.tenderNo}` : ''), b.customerName, dmy(b.poDate), b.customerPO, ...cols.map(c => c[2](b) || ''), b.status === 'released' ? `Closed ${closeLine(b)}` : bgState(b).label]) });
         }}><Svg name="file" size={13} />Print list</button>
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <>Selected: <b>{sel.bgNo || sel.fdNo || sel.ackmNo || sel.paymentRef || sel.depositId}</b></> : `Click a ${short} to select`}</span>
           <PrintMenu type={type} bg={sel} order={orderOf(sel)} company={company} user={user} companyId={companyId} canUpload={canEdit} onUploaded={onChanged} />
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>}
+          {canEdit && (sel && sel.status === 'released'
+            ? <button type="button" className="sb-tbtn" onClick={() => reopen(sel)}><Svg name="refresh" size={13} />Open again</button>
+            : <button type="button" className="sb-tbtn" disabled={!sel || sel.status === 'pending'} title={sel && sel.status === 'pending' ? 'Approve it first' : ''} onClick={() => setClosing(sel)}><Svg name="check" size={13} />Close</button>)}
         </div>
       </>, slot)}
       <div className="bg-sum">
@@ -182,7 +262,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
         <div>{type === 'FD' ? 'Maturing' : 'Expiring'} ≤ 30 days<b style={{ color: '#B54708' }}>{sum('expiring').length}</b></div>
         <div>Expired (not released)<b style={{ color: '#B42318' }}>{sum('expired').length}</b></div>
         <div>Pending approval<b>{sum('pending').length}</b></div>
-        <div>Released<b>{sum('released').length}</b></div>
+        <div>Closed<b>{sum('released').length}</b></div>
       </div>
       <div className="sb-list">
         {cols ? (
@@ -202,7 +282,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
                       <td className="d">{dmy(b.poDate || orderOf(b)?.poDate) || '—'}</td>
                       <td className="mono">{b.customerPO || '—'}</td>
                       {cols.map(c => <td key={c[0]} className={c[3] || ''}>{c[2](b) || '—'}</td>)}
-                      <td><span className="bg-pill" style={{ background: bg, color: fg }}>{s.label}</span></td>
+                      {statusCell(b, s, bg, fg)}
                     </tr>
                   );
                 })}
@@ -234,7 +314,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
                       <td title={b.issuingBankName}>{b.issuingBankName || '—'}</td>
                       <td title={b.issuedToBankName}>{b.issuedToBankName || '—'}</td>
                       <td className="mono" title={b.issuedToBankIfsc}>{b.issuedToBankIfsc || '—'}</td>
-                      <td><span className="bg-pill" style={{ background: bg, color: fg }}>{s.label}</span></td>
+                      {statusCell(b, s, bg, fg)}
                     </tr>
                   );
                 })}
@@ -242,6 +322,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
         </table>
         )}
       </div>
+      {closing && <CloseBox dep={closing} companyId={companyId} user={user} onCancel={() => setClosing(null)} onDone={t => { setClosing(null); onChanged(t); }} />}
     </>
   );
 }

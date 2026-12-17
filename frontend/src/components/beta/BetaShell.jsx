@@ -56,6 +56,7 @@ import BetaAccLedger from '../../pages/beta/BetaAccLedger';
 import BetaHREmployees from '../../pages/beta/BetaHREmployees';
 import BetaHRAssets from '../../pages/beta/BetaHRAssets';
 import BetaHRInterview from '../../pages/beta/BetaHRInterview';
+import BetaChequeBooks from '../../pages/beta/BetaChequeBooks';
 import BetaHRAttendance from '../../pages/beta/BetaHRAttendance';
 import BetaHRPayroll from '../../pages/beta/BetaHRPayroll';
 import BetaHRPolicy from '../../pages/beta/BetaHRPolicy';
@@ -87,7 +88,7 @@ const SHORTCUTS = {
   '/beta/items': 'ITEM', '/beta/stock': 'STK', '/beta/raw-stock': 'RMSTK',
   '/beta/account/payment': 'PAY', '/beta/account/receipt': 'REC', '/beta/account/journal': 'JV', '/beta/account/debit-note': 'DN', '/beta/account/credit-note': 'CN',
   '/beta/account/expense': 'EXP', '/beta/account/ledger': 'ALG', '/beta/account/expense?tab=create': 'EXPC',
-  '/beta/books/ledger': 'LED', '/beta/books/chart': 'COA', '/beta/books/trial': 'TB', '/beta/books/pl': 'PL', '/beta/books/bs': 'BS', '/beta/books/cash': 'CB',
+  '/beta/books/ledger': 'LED', '/beta/books/chart': 'COA', '/beta/books/trial': 'TB', '/beta/books/pl': 'PL', '/beta/books/bs': 'BS', '/beta/books/cash': 'CB', '/beta/books/cheques': 'CHQ',
   '/beta/books/gst': 'GST', '/beta/books/gst-portal': 'GSTP', '/beta/books/tds': 'TDS', '/beta/books/ageing': 'AGE', '/beta/books/assets': 'FA',
   '/beta/hr/interview': 'INTV', '/beta/hr/employees': 'EMP', '/beta/hr/assets': 'HRA', '/beta/hr/attendance': 'ATT', '/beta/hr/payroll': 'PR', '/beta/hr/policy': 'HRP',
   '/beta/insurance/policies': 'INS', '/beta/insurance/claims': 'CLM', '/beta/passwords': 'PWD',
@@ -141,6 +142,7 @@ const SIDE_NAV = [
       { label: 'Ledger', path: '/beta/books/ledger', perm: 'accLedger' }, { label: 'Chart of Accounts', path: '/beta/books/chart', perm: 'accLedger' },
       { label: 'Trial Balance', path: '/beta/books/trial', perm: 'accReports' }, { label: 'Profit & Loss', path: '/beta/books/pl', perm: 'accReports' },
       { label: 'Balance Sheet', path: '/beta/books/bs', perm: 'accReports' }, { label: 'Cash / Bank Book', path: '/beta/books/cash', perm: 'accBank' },
+      { label: 'Cheque Books', path: '/beta/books/cheques', perm: 'accBank' },
       { label: 'GST Returns', path: '/beta/books/gst', perm: 'gst' }, { label: 'GST — As per Portal', path: '/beta/books/gst-portal', perm: 'gst' }, { label: 'TDS', path: '/beta/books/tds', perm: 'accReports' },
       { label: 'Ageing', path: '/beta/books/ageing', perm: 'accDues' }, { label: 'Fixed Assets', path: '/beta/books/assets', perm: 'accAsset' },
     ] },
@@ -586,6 +588,7 @@ export default function BetaShell() {
           {['ledger', 'chart', 'trial', 'pl', 'bs', 'cash', 'tds', 'ageing'].map(v => pathname.startsWith(`/beta/books/${v}`) && <BetaBooks key={`bk-${v}-${selectedCompany?.companyId || 'none'}`} view={v} />)}
           {pathname.startsWith('/beta/books/gst-portal') && <BetaGstPortal key={`gsp-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/books/gst') && !pathname.startsWith('/beta/books/gst-portal') && <BetaGstReturns key={`gst-${selectedCompany?.companyId || 'none'}`} />}
+          {pathname.startsWith('/beta/books/cheques') && <BetaChequeBooks key={`chq-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/books/assets') && <BetaFixedAssets key={`fa-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/hr/interview') && <BetaHRInterview key={`hi-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/hr/employees') && <BetaHREmployees key={`he-${selectedCompany?.companyId || 'none'}`} />}
