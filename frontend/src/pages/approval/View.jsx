@@ -278,7 +278,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove })
 
   /* ── module-specific highlighted fields (matched to actual JSON keys) ── */
   const HIGHLIGHTS = {
-    deposit:       ['depositType','bgNo','customerName','customerPO','orderNo','amount','bgAmount','orderDate','startDate','expiryDate','claimExpiryDate','issuingBankName','issuingBankAccNo','issuingBankIfsc','issuedToBankName','fdNo','remarks'],
+    deposit:       ['depositType','bgNo','customerName','customerPO','orderNo','amount','bgAmount','orderDate','startDate','expiryDate','claimExpiryDate','issuingBankName','issuingBankAccNo','issuingBankIfsc','issuedToBankName','fdNo','tenderNo','tenderTitle','paymentMode','paymentRef','paymentBank','endDate','remarks'],
     payment:       ['paymentId','type','party','amount','date','paymentMode','reference','notes','narration','bankName'],
     receipt:       ['paymentId','type','party','amount','date','paymentMode','reference','notes','narration','bankName'],
     journal:       ['refNo','journalId','date','narration','totalDebit','totalCredit'],

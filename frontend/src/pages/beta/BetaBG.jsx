@@ -12,7 +12,7 @@ import { Svg } from '../../components/ui/Icon';
 import { CSS as SALES_CSS, useClearSel } from './BetaSales';
 import { PX_CSS } from './BetaPurchaseParts';
 import { Picker } from './BetaAccKit';
-import { printBgList, printDepList, printBgLetter, printBgRelease, openBgSoftCopy, bgState, bgExpiry, daysTo, dmy, BG_TYPES } from './BetaCertPrint';
+import { printBgList, printDepList, printBgLetter, printBgRelease, printDepLetter, openBgSoftCopy, bgState, bgExpiry, daysTo, dmy, BG_TYPES } from './BetaCertPrint';
 
 /* deposit types: key (as saved), short name, full name */
 const DTYPES = [['BG', 'BG', 'Bank Guarantee'], ['FD', 'FD', 'Fixed Deposit'], ['Security', 'SD', 'Security Deposit'], ['EMD', 'EMD', 'EMD']];
@@ -30,6 +30,11 @@ const EXTRA_CSS = `
 .bg-for { display:inline-flex; border:1px solid #C9D7DA; border-radius:5px; overflow:hidden; }
 .bg-for button { border:0; background:#fff; padding:5px 14px; font:600 12px Inter, Arial, sans-serif; color:#475467; cursor:pointer; } .bg-for button + button { border-left:1px solid #C9D7DA; }
 .bg-for button.on { background:#03444f; color:#fff; }
+.bg-files { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.bg-files .f { display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border:1px solid #DCE6E8; border-radius:4px; background:#F7FAFA; font-size:12px; color:#101828; max-width:260px; }
+.bg-files .f.new { background:#EFF8FF; border-color:#B2DDFF; }
+.bg-files .lnk { border:0; background:none; padding:0; color:#03444f; font:600 12px Inter, Arial, sans-serif; cursor:pointer; text-decoration:underline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bg-files .x { border:0; background:none; color:#B42318; font-size:15px; line-height:1; cursor:pointer; padding:0 0 0 2px; }
 .bg-tn { display:inline-block; margin-right:5px; padding:0 5px; border:1px solid #F5C98B; border-radius:3px; background:#FFF8EC; color:#93370D; font-size:9.5px; font-weight:700; letter-spacing:.03em; vertical-align:1px; }
 .bgx td { white-space:normal; overflow-wrap:anywhere; line-height:1.35; } .bgx td.d { white-space:nowrap; } .bgx th { font-size:10.5px; white-space:normal; } .bgx .b { font-weight:700; } .bgx .sm { display:block; font-size:11px; color:#667085; }
 .bgx tbody tr:hover td { background:#F0F7F8; }
@@ -276,6 +281,7 @@ function PrintMenu({ type, bg, order, company, user, companyId, canUpload, onUpl
           <button type="button" role="menuitem" onClick={() => run('cover', () => printBgLetter({ bg, order, company, user }))}>Cover letter<small>Submission of the BG to the client</small></button>
           <button type="button" role="menuitem" onClick={() => run('rel', () => printBgRelease({ bg, order, company, user }))}>Release letter<small>Request to the client + draft release letter to the bank</small></button>
           </>}
+          {type !== 'BG' && <button type="button" role="menuitem" onClick={() => run('dep', () => printDepLetter({ bg, order, company, user }))}>Submission letter<small>Client copy (to be signed as received) + office copy for our record</small></button>}
           <button type="button" role="menuitem" disabled={!soft} onClick={() => run('soft', () => openBgSoftCopy(bg, companyId))}>{typeOf(type)[1]} soft copy<small>{soft ? soft.name : 'No soft copy uploaded yet'}</small></button>
           {canUpload && <><hr /><button type="button" role="menuitem" onClick={() => { setOpen(false); fileRef.current?.click(); }}>{soft ? 'Replace soft copy…' : 'Upload soft copy…'}<small>PDF or image of the document</small></button></>}
         </div>
@@ -387,6 +393,31 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
     forKind: type === 'EMD' && e0.tenderNo && !e0.soId ? 'tender' : 'order', tenderNo: e0.tenderNo || '', tenderTitle: e0.tenderTitle || '', tenderClient: e0.soId ? '' : e0.customerName || '',
   }));
   const tender = type === 'EMD' && v.forKind === 'tender';
+  // EMD: the bank is one of our own accounts (the DD / transfer is made from it)
+  const [banks, setBanks] = useState([]);
+  useEffect(() => {
+    if (!companyId || type !== 'EMD') return;
+    axios.get('/api/accounts/banks', { params: { companyId } }).then(r => setBanks(Array.isArray(r.data) ? r.data : [])).catch(() => setBanks([]));
+  }, [companyId, type]);
+  const bankText = b => `${b.bankName} — A/c ${b.accountNumber}`;
+  // EMD: DD copy and other papers — picked here, uploaded on Save (so the approver sees them)
+  const [newFiles, setNewFiles] = useState([]);
+  const fileRef = useRef(null);
+  const oldFiles = e0.pdfFiles || [];
+  const viewFile = async x => {
+    try {
+      const r = await axios.get(`/api/deposits/${e0.depositId}/docs/${encodeURIComponent(x.file)}`, { params: { companyId }, responseType: 'blob' });
+      const isPdf = /\.pdf$/i.test(x.name || x.file);
+      window.open(URL.createObjectURL(new Blob([r.data], { type: isPdf ? 'application/pdf' : (r.data.type || 'application/octet-stream') })), '_blank');
+    } catch { setMsg({ k: 'err', t: 'Could not open the file.' }); }
+  };
+  const sendFiles = async id => {
+    let bad = 0;
+    for (const file of newFiles) {   // one after the other: each adds itself to the record
+      try { const fd = new FormData(); fd.append('file', file); await axios.post(`/api/deposits/${id}/upload`, fd, { params: { companyId } }); } catch { bad += 1; }
+    }
+    return bad ? ` ${bad} file${bad === 1 ? '' : 's'} could not be uploaded — edit it and attach again.` : newFiles.length ? ` ${newFiles.length} file${newFiles.length === 1 ? '' : 's'} attached.` : '';
+  };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
@@ -422,8 +453,12 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
       status: edit ? e0.status : 'pending',   // a new deposit goes for approval, the same as on the Deposit page
     };
     try {
-      if (edit) { await axios.put(`/api/deposits/${edit.depositId}`, payload, { params: { companyId } }); onSaved(`Updated ${short} ${edit.depositId}.`); }
-      else { const r = await axios.post('/api/deposits', payload, { params: { companyId } }); onSaved(`Saved ${short} ${r.data?.depositId || ''} — sent for approval.`); }
+      if (edit) { await axios.put(`/api/deposits/${edit.depositId}`, payload, { params: { companyId } }); const ft = await sendFiles(edit.depositId); onSaved(`Updated ${short} ${edit.depositId}.${ft}`); }
+      else {
+        const r = await axios.post('/api/deposits', payload, { params: { companyId } });
+        const ft = r.data?.depositId ? await sendFiles(r.data.depositId) : '';
+        onSaved(`Saved ${short} ${r.data?.depositId || ''} — sent for approval.${ft}`);
+      }
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || `Could not save the ${full.toLowerCase()}.` }); }
     finally { setBusy(false); }
   };
@@ -464,12 +499,25 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
             {type !== 'FD' && <tr><th>Payment mode{type === 'EMD' && <i> *</i>}</th><td><select value={v.paymentMode} onChange={set('paymentMode')}>
               <option value="">Select…</option>{[...new Set([...PAY_MODES, ...(v.paymentMode ? [v.paymentMode] : [])])].map(m => <option key={m}>{m}</option>)}</select></td></tr>}
             {type === 'EMD' && <tr><th>{/DD/.test(v.paymentMode) ? 'DD No.' : 'DD / Ref No.'}</th><td><input value={v.paymentRef} onChange={set('paymentRef')} className="mono" placeholder="DD no. or UTR / ref no." /></td></tr>}
-            {type !== 'Security' && <tr><th>Bank{type === 'FD' && <i> *</i>}</th><td><input value={v.paymentBank} onChange={set('paymentBank')} placeholder={type === 'FD' ? 'Bank where the FD is held' : 'Issuing bank'} /></td></tr>}
+            {type === 'EMD' && <tr><th>Issuing bank (ours)</th><td><select value={v.paymentBank} onChange={set('paymentBank')}>
+              <option value="">Choose our bank account…</option>
+              {[...new Set([...banks.map(bankText), ...(v.paymentBank ? [v.paymentBank] : [])])].map(t => <option key={t} value={t}>{t}</option>)}
+            </select></td></tr>}
+            {type === 'FD' && <tr><th>Bank <i>*</i></th><td><input value={v.paymentBank} onChange={set('paymentBank')} placeholder={type === 'FD' ? 'Bank where the FD is held' : 'Issuing bank'} /></td></tr>}
             {type === 'FD' && <tr><th>Interest rate %</th><td><input value={v.interestRate} onChange={num('interestRate')} inputMode="decimal" className="num" placeholder="e.g. 7.5" /></td></tr>}
             <tr><th>{L[0]} <i>*</i></th><td><input type="date" value={v.startDate} onChange={set('startDate')} /></td></tr>
             <tr><th>{L[1]}{type === 'FD' && <i> *</i>}</th><td><input type="date" value={v.endDate} onChange={set('endDate')} />
               {dl != null && <div style={{ fontSize: 11, color: dl < 0 ? '#B42318' : dl <= 30 ? '#B54708' : '#667085', marginTop: 3 }}>{dl < 0 ? `${-dl} days ago` : `${dl} days left`}</div>}</td></tr>
             <tr><th>Remarks</th><td><input value={v.remarks} onChange={set('remarks')} placeholder="Optional" /></td></tr>
+            {type === 'EMD' && <tr><th>DD copy / documents</th><td>
+              <div className="bg-files">
+                {oldFiles.map((x, k) => <span key={`o${k}`} className="f"><Svg name="file" size={12} /><button type="button" className="lnk" onClick={() => viewFile(x)} title="Open">{x.name || x.file}</button></span>)}
+                {newFiles.map((x, k) => <span key={`n${k}`} className="f new"><Svg name="file" size={12} />{x.name}<button type="button" className="x" aria-label={`Remove ${x.name}`} onClick={() => setNewFiles(a => a.filter((_, j) => j !== k))}>×</button></span>)}
+                <button type="button" className="sb-tbtn" onClick={() => fileRef.current?.click()}><Svg name="plus" size={12} />Attach files</button>
+              </div>
+              <input ref={fileRef} type="file" accept=".pdf,image/*" multiple hidden onChange={e => { const fl = [...(e.target.files || [])]; e.target.value = ''; setNewFiles(a => [...a, ...fl]); }} />
+              <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>DD copy, receipt, tender papers — PDF or photo, as many as needed. They go with the EMD for approval.</div>
+            </td></tr>}
           </tbody></table>
         </div>
       </div>

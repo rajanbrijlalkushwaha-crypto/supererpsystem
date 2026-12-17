@@ -386,6 +386,51 @@ export async function openBgSoftCopy(b, companyId) {
   return true;
 }
 
+/* ───────── EMD / Security Deposit / FD — submission letter with the client's acknowledgement.
+   Two pages: CLIENT COPY (handed over, signed by the client) and OFFICE COPY (kept for our record). ───────── */
+const DEP_NAMES = { EMD: ['EMD', 'Earnest Money Deposit (EMD)'], Security: ['SD', 'Security Deposit'], FD: ['FD', 'Fixed Deposit'] };
+export async function printDepLetter({ bg: b, order, company, user }) {
+  const f = await bgFacts(b, order, company);
+  const [short, name] = DEP_NAMES[b.depositType] || ['DEP', 'Deposit'];
+  const tender = String(b.tenderNo || '').trim();
+  const refNo = b.depositType === 'FD' ? b.fdNo : b.depositType === 'Security' ? b.ackmNo : b.paymentRef;
+  const isDD = /DD|draft/i.test(b.paymentMode || '');
+  const against = f.po ? ` against your Purchase Order / Contract No. <b>${esc(f.po)}</b>` : tender ? ` against Tender No. <b>${esc(tender)}</b>${b.tenderTitle ? ` (${esc(b.tenderTitle)})` : ''}` : '';
+  const instr = `${isDD ? 'Demand Draft' : esc(b.paymentMode || 'payment')}${refNo ? ` No. <b>${esc(refNo)}</b>` : ''}${b.startDate ? ` dated ${dmy(b.startDate)}` : ''}`;
+  const one = copy => `<div class="doc">
+<table><tbody><tr><td class="ttl">${short === 'EMD' ? 'EARNEST MONEY DEPOSIT' : name.toUpperCase()} — SUBMISSION<small>ACKNOWLEDGEMENT OF RECEIPT &nbsp;·&nbsp; <b>${copy}</b></small></td></tr></tbody></table>
+<table><colgroup><col style="width:56%"><col></colgroup><tbody><tr>
+  <td>${f.company}</td>
+  <td><table class="kv">${f.kv('Ref. No.', esc(`${f.orderNo || tender || b.depositId || ''}/${short}`))}${f.kv('Date', dmy(new Date()))}${f.kv('Sales Order', esc(f.orderNo))}${f.kv('Client PO No.', f.poText)}${f.kv('Tender No.', esc(tender))}${f.kv('Record', esc(b.depositId || ''))}</table></td>
+</tr></tbody></table>
+<table><tbody><tr><td>${f.toClient}</td></tr></tbody></table>
+<table><tbody><tr><td class="sec">Subject: Submission of ${name} of ₹ ${inr(f.amtV)}${f.po ? ` against PO / Contract No. ${esc(f.po)}` : tender ? ` against Tender No. ${esc(tender)}` : ''}</td></tr>
+<tr><td class="txt"><p>Dear Sir / Madam,</p>
+<p>We are pleased to submit herewith the <b>${name}</b> of ${f.amt} (${esc(inWords(f.amtV))}) by ${instr}${b.paymentBank ? ` drawn on <b>${esc(b.paymentBank)}</b>` : ''}${against}. The details are given below.</p></td></tr></tbody></table>
+<table><tbody>
+  <tr><td colspan="4" class="sec">${name} Details</td></tr>
+  <tr><th>Amount</th><td colspan="3"><span class="amt">${f.amt}</span> &nbsp;<span class="w">(${esc(inWords(f.amtV))})</span></td></tr>
+  <tr><th>Mode</th><td>${esc(b.paymentMode || '—')}</td><th>${isDD ? 'DD No.' : b.depositType === 'FD' ? 'FD No.' : b.depositType === 'Security' ? 'Ack / Advice No.' : 'Ref. No.'}</th><td><b>${esc(refNo || '—')}</b></td></tr>
+  <tr><th>${b.depositType === 'FD' ? 'FD date' : 'Date of submission'}</th><td>${dmy(b.startDate) || '—'}</td><th>${b.depositType === 'FD' ? 'Maturity date' : 'Expected return'}</th><td>${dmy(b.endDate) || '—'}</td></tr>
+  <tr><th>Bank</th><td colspan="3">${esc(b.paymentBank || '—')}${b.depositType === 'FD' && b.interestRate ? ` &nbsp;·&nbsp; Interest ${esc(b.interestRate)}%` : ''}</td></tr>
+  ${f.ov ? `<tr><th>Order Value</th><td colspan="3">₹ ${inr(f.ov)} (excl. GST)${f.pct ? ` &nbsp;·&nbsp; deposit is ${f.pct}% of it` : ''}</td></tr>` : ''}
+  ${b.remarks ? `<tr><th>Remarks</th><td colspan="3">${esc(b.remarks)}</td></tr>` : ''}
+</tbody></table>
+<table><tbody><tr><td class="txt" data-fill><p>Kindly acknowledge receipt of the above ${name} by signing below, and refund / release it to us ${short === 'EMD' ? 'after the finalisation of the tender, or on its adjustment against the Security Deposit' : 'on completion of our obligations under the contract'}.</p>
+<p>Thanking you,</p>
+<p><b>Enclosure:</b> ${isDD ? 'Original Demand Draft' : name}${refNo ? ` No. ${esc(refNo)}` : ''}${b.startDate ? ` dated ${dmy(b.startDate)}` : ''} for ${f.amt}.</p></td></tr></tbody></table>
+<table><colgroup><col style="width:50%"><col></colgroup><tbody><tr>
+  <td class="sg"><b>Received by, ${f.client}</b><div class="sp"></div><div class="sl">Receiver's Signature, Name, Seal &amp; Date</div></td>
+  <td class="sg"><b style="display:block; text-align:right">For ${f.coName}</b><div class="sp"></div><div class="tri"><span>Prepared By</span><span>Verified By</span><span>Authorised Signatory</span></div></td>
+</tr></tbody></table>
+${f.foot}
+</div>
+<div class="pby"><span>${brandLine(user)}</span><span>${esc(nowText())}</span></div>`;
+  printPage(page(`${short} ${refNo || b.depositId || ''} - Submission`, LETTER_CSS, `${one('CLIENT COPY')}
+<div class="pb"></div>
+${one('OFFICE COPY — FOR OUR RECORD')}`));
+}
+
 /* ───────── Warranty Certificate (one, A4 portrait) ───────── */
 /* the place printed under the signature: the company's district (from its pincode, India Post), else its jurisdiction / city */
 const districts = {};
