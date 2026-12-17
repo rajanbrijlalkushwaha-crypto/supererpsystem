@@ -1,6 +1,7 @@
 /* Jobcode prints — Job Cost Sheet / Project Closure Report (A4, bordered like the Sales Order / Delivery Challan, fills the page). */
 import { brandLine } from '../../utils/printBranding';
 import { jurLine } from './printKit';
+import { withAddons } from './addonLink';
 import { escHtml as esc, nlHtml as nl, inrText as inr, pageHtml as page, showPage as printPage, LETTER_CSS, logoOf, nowText, dmy } from './BetaCertPrint';
 
 const CSS = LETTER_CSS + `
@@ -17,7 +18,10 @@ export async function printJobCost({ job: j, company, user, closure }) {
   const coAddr = esc([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const kv = (k, v) => (v ? `<tr><td>${esc(k)}</td><td>:</td><td><b>${esc(v)}</b></td></tr>` : '');
   const items = so.items || [];
-  const soRows = items.map((it, i) => { const qt = Number(it.qty || it.quantity) || 0, rt = Number(it.rate) || 0;
+  // each product, then its add-on items right under it (included in the price)
+  const soRows = withAddons(items, so.addons, it => !!it, a => !!(a && String(a.description || '').trim())).map(x => { if (x.kind === 'addon') { const a = x.a;
+    return `<tr class="it"><td class="c">${x.sub ? `${x.no}.${x.sub}` : x.no}</td><td>${x.sub ? '↳ ' : ''}<b>${esc(a.description)}</b> <i style="font-size:7.4pt">(add-on${x.sub ? '' : ', with the order'})</i>${a.remarks ? `<div style="font-size:7.4pt">${esc(a.remarks)}</div>` : ''}</td><td class="c">${q(Number(a.qty) || 1)} ${esc(a.unit || '')}</td><td colspan="3" class="c" style="font-size:7.4pt">${a.includedInPrice === false ? 'Not in price' : 'Included in price'}</td></tr>`; }
+    const it = x.it, i = x.no - 1; const qt = Number(it.qty || it.quantity) || 0, rt = Number(it.rate) || 0;
     return `<tr class="it"><td class="c">${i + 1}</td><td><b>${esc(it.description || it.itemName || it.name || '')}</b>${it.additionalDesc ? `<div style="font-size:7.4pt">${esc(it.additionalDesc)}</div>` : ''}</td><td class="c">${q(qt)} ${esc(it.unit || it.uom || '')}</td><td class="r">${inr(rt)}</td><td class="c">${q(it.gst || it.gstPercent)}%</td><td class="r">${inr(qt * rt)}</td></tr>`; }).join('');
   const poRows = j.poList.map((p, i) => `<tr class="it"><td class="c">${i + 1}</td><td><b>${esc(p.vendor)}</b>${p.code ? ` (${esc(p.code)})` : ''}<div style="font-size:7.4pt">${esc(p.items)}</div></td><td class="c">${esc(p.no)}<div style="font-size:7.4pt">${dmy(p.date)}</div></td><td class="c">${esc(p.billNo || '—')}</td><td class="r">${inr(p.taxable)}</td><td class="r">${inr(p.total)}</td><td class="r">${inr(p.paid)}</td><td class="r">${inr(p.due)}</td></tr>`).join('');
   const exRows = j.expList.map((e, i) => `<tr class="it"><td class="c">${i + 1}</td><td class="c">${dmy(e.date)}</td><td><b>${esc(e.category || 'Expense')}</b><div style="font-size:7.4pt">${esc(e.desc)}</div></td><td>${esc(e.party || '—')}</td><td class="r">${inr(e.base)}</td><td class="r">${inr(e.total)}</td><td class="r">${inr(e.paid)}</td></tr>`).join('');

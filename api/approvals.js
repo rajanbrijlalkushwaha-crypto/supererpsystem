@@ -436,4 +436,6 @@ router.get('/stats', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+/* the APR ids given so far (read only — nothing is assigned here): for the activity log */
+router.registryOf = getRegistry;
 module.exports = router;

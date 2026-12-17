@@ -220,7 +220,14 @@ router.get('/', (req, res) => {
   if (req.query.since) list = list.filter(x => String(x.at) > String(req.query.since));
   if (req.query.mod) list = list.filter(x => x.mod === req.query.mod);
   if (req.query.recId) list = list.filter(x => String(x.recId) === String(req.query.recId));
-  res.json(list.slice(-limit).reverse());
+  list = list.slice(-limit).reverse();
+  // the approval id (APR00012) of the record, when it has one
+  try {
+    const reg = require('./approvals').registryOf(cid) || {}, ids = new Map();
+    Object.values(reg.items || {}).forEach(r => { if (r && APR[r.module]) ids.set(`${APR[r.module]}|${r.refId}`, r.approvalId); });
+    if (ids.size) list = list.map(x => { const a = ids.get(`${x.mod}|${x.recId}`); return a ? { ...x, apr: a } : x; });
+  } catch { /* listed without it */ }
+  res.json(list);
 });
 
 /* the last change of each record (newest line that has changes): Map 'mod|recId' → { at, by, action, changes } — for the approvals list */

@@ -1,5 +1,5 @@
 /* Beta — Notifications page: every entry made, edited, deleted, approved or rejected in the company, one row each:
- * Date · Time · Action · Type · No. / ID · Client / Vendor · Amount · Status · Entered by · Changes (before → after).
+ * Date · Time · Action · Type · No. / ID · APR ID · Client / Vendor · Amount · Status · Entered by · Changes (before → after).
  * Filters: date (presets or from–to), type group, action, user, and a search over everything in the row
  * (also the changed fields). Click a row to see its changes; double-click opens the module.
  * Reads /api/activity (written by the server for every save). Print list prints the rows shown. */
@@ -38,7 +38,7 @@ function range(p) {
 }
 const PRESETS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['fy', 'This FY'], ['all', 'All dates'], ['custom', 'Custom…']];
 
-const COLS = [['Date', '8%'], ['Time', '5%'], ['Action', '11%'], ['Type', '10%'], ['No. / ID', '10%'], ['Client / Vendor', '17%'], ['Amount', '9%', 'r'], ['Status', '7%'], ['Entered by', '9%'], ['Changes', '14%']];
+const COLS = [['Date', '7%'], ['Time', '5%'], ['Action', '11%'], ['Type', '9%'], ['No. / ID', '10%'], ['APR ID', '6%'], ['Client / Vendor', '16%'], ['Amount', '9%', 'r'], ['Status', '7%'], ['Entered by', '9%'], ['Changes', '14%']];
 
 export default function BetaNotifications() {
   const { selectedCompany } = useCompany() || {};
@@ -76,7 +76,7 @@ export default function BetaNotifications() {
       if (act && actKey(x.action) !== act && x.action !== act) return false;
       if (who && x.by !== who) return false;
       if (!w.length) return true;
-      const text = `${fdate(x.at)} ${ftime(x.at)} ${localDay(x.at)} ${x.action} ${x.type} ${x.no} ${x.recId} ${x.party} ${x.partyKind} ${x.amount ?? ''} ${x.amount ? money(x.amount) : ''} ${x.status} ${x.by} ${(x.changes || []).map(c => `${c.f} ${c.from} ${c.to}`).join(' ')}`.toLowerCase();
+      const text = `${fdate(x.at)} ${ftime(x.at)} ${localDay(x.at)} ${x.action} ${x.type} ${x.no} ${x.recId} ${x.apr || ''} ${x.party} ${x.partyKind} ${x.amount ?? ''} ${x.amount ? money(x.amount) : ''} ${x.status} ${x.by} ${(x.changes || []).map(c => `${c.f} ${c.from} ${c.to}`).join(' ')}`.toLowerCase();
       return w.every(s => text.includes(s));
     });
   }, [list, from, to, grp, act, who, q]);
@@ -124,6 +124,7 @@ export default function BetaNotifications() {
                         <td><span className="nt-ac" style={{ background: bg, color: fg }}>{x.action}</span></td>
                         <td>{x.type}</td>
                         <td className="no">{x.no || x.recId || '—'}{x.recId && x.recId !== x.no ? <small>ID {x.recId}</small> : null}</td>
+                        <td className="no">{x.apr || <span className="mut">—</span>}</td>
                         <td>{x.party ? <><span className={`nt-pk ${x.partyKind || ''}`}>{x.partyKind === 'vendor' ? 'Vendor' : x.partyKind === 'client' ? 'Client' : 'Party'}</span>{x.party}</> : <span className="mut">—</span>}</td>
                         <td className="r">{x.amount != null && Number(x.amount) !== 0 ? money(x.amount) : <span className="mut">—</span>}</td>
                         <td className="cap">{x.status || <span className="mut">—</span>}</td>
