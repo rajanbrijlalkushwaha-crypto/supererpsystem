@@ -277,12 +277,21 @@ async function login(cfg, browser, page, job, step) {
   await page.goto(job.portal, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const onLogin = async () => { try { return /login\.aspx/i.test(page.url()) || !!(await page.$('#txt_username')); } catch { return true; } };
   if (!(await onLogin())) return;
+  /* user id / password: the box is emptied (a value left by the browser or the last try is never kept) and the text
+     is typed key by key, like a person — the portal's own script runs on the typing */
+  const typeIn = async (sel, val) => {
+    const h = await page.$(sel).catch(() => null);
+    if (!h) return;
+    try {
+      await safe(page, s => { const e = document.querySelector(s); if (e) { e.focus(); e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); } }, sel);
+      await h.type(String(val || ''), { delay: 25 });
+      await safe(page, s => { const e = document.querySelector(s); if (e) { e.dispatchEvent(new Event('change', { bubbles: true })); e.blur(); } }, sel);
+    } finally { await h.dispose().catch(() => {}); }
+  };
   const fill = async again => {
-    await safe(page, (u, p) => {
-      const a = document.getElementById('txt_username'), b = document.getElementById('txt_password');
-      if (a && !a.value) a.value = u; if (b && !b.value) b.value = p;
-      const c = document.getElementById('txtCaptcha'); if (c) c.focus();
-    }, job.username, job.password);
+    await typeIn('#txt_username', String(job.username || '').trim());
+    await typeIn('#txt_password', job.password);
+    await safe(page, () => { const c = document.getElementById('txtCaptcha'); if (c) c.focus(); });
     await banner(page, again ? 'Type the captcha again and click Login.' : 'User id and password are filled. Type the captcha and click Login.');
   };
   await fill(false);
@@ -332,7 +341,7 @@ async function login(cfg, browser, page, job, step) {
         await sleep(1000);
         if (!(await onLogin())) break;
         const bad = await loginError();
-        if (bad) { const m = `E-way portal says: "${bad}" — the user id / password saved in the Password Manager is wrong. Correct it there and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
+        if (bad) { const m = `E-way portal says: "${bad}" — the login tried was user id "${String(job.username || '').trim()}" from the Password Manager (the e-way entry edited last). Check that entry's user id and password there and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
         const now = await captchaImage(page);
         if (captchaWrong() || (now && now !== before)) { img = now || (await captchaImage(page)) || img; await fill(true); note = 'That captcha was wrong — type the new one.'; break; }
       }

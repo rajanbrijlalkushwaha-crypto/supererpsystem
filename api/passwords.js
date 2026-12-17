@@ -190,9 +190,10 @@ router.delete('/:id', guard('delete'), (req, res) => {
   res.json({ ok: true });
 });
 
-/* for the E-Way Helper (server side only): the first readable login whose URL contains host */
-/* the first saved login whose URL passes test(url) */
-router.findLoginBy = (cid, test) => read(cid).find(p => !p.unreadable && p.password && test(String(p.url || '').toLowerCase())) || null;
-router.findLogin = (cid, host) => read(cid).find(p => !p.unreadable && p.password && String(p.url || '').toLowerCase().includes(String(host).toLowerCase())) || null;
+/* for the E-Way Helper (server side only): the saved login whose URL passes test(url).
+   More than one (an old password kept, a copy …): the one edited last — that is the one the user corrected. */
+const newest = list => list.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
+router.findLoginBy = (cid, test) => newest(read(cid).filter(p => !p.unreadable && p.password && test(String(p.url || '').toLowerCase())));
+router.findLogin = (cid, host) => router.findLoginBy(cid, u => u.includes(String(host).toLowerCase()));
 
 module.exports = router;
