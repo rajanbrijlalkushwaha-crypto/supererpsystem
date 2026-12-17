@@ -10,7 +10,7 @@ import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
 import { Svg } from '../../components/ui/Icon';
-import { printOrderAdvice, cnCounts, cnOrderOf } from './BetaDuesPrint';
+import { printOrderAdvice, cnCounts, cnOrderOf, jvByOrder } from './BetaDuesPrint';
 import { printDuesReport } from './BetaCertPrint';
 import BetaReceipt from './BetaReceipt';
 
@@ -140,6 +140,7 @@ export default function BetaDues() {
   const [payments, setPayments] = useState([]);
   const [cns, setCns] = useState([]);        // credit notes — they reduce the dues
   const [sBills, setSBills] = useState([]);  // sales bills — a credit note against a bill belongs to the bill's order
+  const [jvs, setJvs] = useState([]);         // journals — order journals on a sales order count as received
   const [banks, setBanks] = useState([]);
   const [q, setQ] = useState('');
   const [showCleared, setShowCleared] = useState(false);
@@ -158,7 +159,10 @@ export default function BetaDues() {
     axios.get('/api/accounts/payments', { params: { companyId } }).then(r => setPayments(Array.isArray(r.data) ? r.data : [])).catch(() => setPayments([]));
     axios.get('/api/accounts/credit-notes', { params: { companyId } }).then(r => setCns(Array.isArray(r.data) ? r.data : [])).catch(() => setCns([]));
     axios.get('/api/bills', { params: { companyId, type: 'sales' } }).then(r => setSBills(Array.isArray(r.data) ? r.data : [])).catch(() => setSBills([]));
+    axios.get('/api/accounts/journals', { params: { companyId } }).then(r => setJvs(Array.isArray(r.data) ? r.data : [])).catch(() => setJvs([]));
   }, [companyId, reload]);
+  /* order journals on a sales order (TDS the client cut etc.) — count as received */
+  const jvOf = useMemo(() => jvByOrder(jvs, orders), [jvs, orders]);
 
   /* receipts that count: approved and awaiting-approval receipts against an order (drafts and rejected do not) */
   const recByOrder = useMemo(() => {
@@ -176,8 +180,8 @@ export default function BetaDues() {
   }, [cns, sBills]);
 
   const all = useMemo(() => (orders || []).filter(o => o.status !== 'cancelled')
-    .map(o => { const rs = recByOrder[String(o.orderId)] || []; return build(o, rs.reduce((s, p) => s + n(p.amount), 0), rs.filter(p => p.status === 'pending').reduce((s, p) => s + n(p.amount), 0), creditByOrder[String(o.orderId)] || 0); })
-    .sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, recByOrder, creditByOrder]);
+    .map(o => { const rs = recByOrder[String(o.orderId)] || [], jv = jvOf[String(o.orderId)]; return { ...build(o, rs.reduce((s, p) => s + n(p.amount), 0) + (jv ? jv.amount : 0), rs.filter(p => p.status === 'pending').reduce((s, p) => s + n(p.amount), 0) + (jv ? jv.pending : 0), creditByOrder[String(o.orderId)] || 0), jv: jv ? jv.amount : 0, jvList: jv ? jv.list : [] }; })
+    .sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || ''))), [orders, recByOrder, creditByOrder, jvOf]);
 
   /* FY filter — empty = all years */
   const [fySel, setFySel] = useState(() => [fyOf(new Date())]);   // current FY by default
@@ -304,6 +308,7 @@ export default function BetaDues() {
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setNote(null); setRcFor(r.o.orderId); } }}>
                               {num(r.received)}
                             </button>
+                            {r.jv > 0.005 && <div className="du-cn" title={`Included in received — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS / JV {num(r.jv)}</div>}
                             {r.credit > 0.005 && <div className="du-cn" title="Credit notes of this order — taken off the dues">CN −{num(r.credit)}</div>}
                           </td>
                           <td rowSpan={span} className={`r ${r.dues > 0.5 ? 'due' : 'clear'}`}>{num(r.dues)}</td>

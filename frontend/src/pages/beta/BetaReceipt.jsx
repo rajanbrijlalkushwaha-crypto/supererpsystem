@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { can } from '../../utils/permissions';
 import { Svg } from '../../components/ui/Icon';
 import { printReceiptList, printReceiptAdvice } from './BetaReceiptPrint';
+import { jvByOrder } from './BetaDuesPrint';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -159,6 +160,7 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
   const [orders, setOrders] = useState([]);
   const [pis, setPis] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [jvs, setJvs] = useState([]);   // journals — an order journal on a sales order (TDS the client cut etc.) counts as received
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -172,7 +174,9 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/accounts/payments', { params: { companyId } }).then(r => setPayments(Array.isArray(r.data) ? r.data : [])).catch(() => setPayments([]));
+    axios.get('/api/accounts/journals', { params: { companyId } }).then(r => setJvs(Array.isArray(r.data) ? r.data : [])).catch(() => setJvs([]));
   }, [companyId, reload]);
+  const jvOf = useMemo(() => jvByOrder(jvs, orders), [jvs, orders]);
 
   const [f, setF] = useState({ date: today(), account: '', mode: 'Bank Transfer', txnDate: today(), refNo: '', notes: '' });
   const [client, setClient] = useState(null);
@@ -202,11 +206,12 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
         const value = orderValue(o);
         const myPis = pis.filter(p => String(p.orderId) === String(o.orderId) && p.status !== 'draft').sort((a, b) => String(a.piDate || a.createdAt || '').localeCompare(String(b.piDate || b.createdAt || '')));
         const piTotal = r2(myPis.reduce((s, p) => s + n(p.amount), 0));
-        const received = r2(payments.filter(p => counts(p) && !own.has(String(p.paymentId)) && String(p.orderId) === String(o.orderId)).reduce((s, p) => s + n(p.amount), 0));
-        return { id: String(o.orderId), o, value, pis: myPis, piTotal, received, piDue: r2(Math.max(0, piTotal - received)), bal: r2(value - received) };
+        const jv = jvOf[String(o.orderId)] || { amount: 0, list: [] };
+        const received = r2(payments.filter(p => counts(p) && !own.has(String(p.paymentId)) && String(p.orderId) === String(o.orderId)).reduce((s, p) => s + n(p.amount), 0) + jv.amount);
+        return { id: String(o.orderId), o, value, pis: myPis, piTotal, received, jv, piDue: r2(Math.max(0, piTotal - received)), bal: r2(value - received) };
       })
       .sort((a, b) => String(b.o.orderDate || '').localeCompare(String(a.o.orderDate || '')));
-  }, [client, orders, pis, payments, editing]);
+  }, [client, orders, pis, payments, editing, jvOf]);
 
   /* Multiple payments: one line per bank entry (own date, mode, UTR / cheque, amount, order) — each line saves as its own receipt */
   const [multi, setMulti] = useState(false);
@@ -491,7 +496,7 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
                     <td className="r">{amt(r.value)}</td>
                     <td>{r.pis.length ? <div className="rc-pis">{r.pis.map(p => <span key={p.piId}><b>{p.piNo || p.piId}</b> · {dash(p.milestone)} · {amt(p.amount)}</span>)}</div> : <span className="rc-mut">No PI</span>}</td>
                     <td className="r">{r.pis.length ? amt(r.piTotal) : '—'}</td>
-                    <td className="r">{amt(r.received)}</td>
+                    <td className="r">{amt(r.received)}{r.jv.amount > 0.005 && <small className="rc-mut" style={{ display: 'block' }} title={r.jv.list.map(x => `JV #${x.journalId} ₹ ${amt(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}>incl. TDS / JV {amt(r.jv.amount)}</small>}</td>
                     <td className={`r${r.piDue > 0 ? ' rc-due' : ''}`}>{r.pis.length ? amt(r.piDue) : '—'}</td>
                     <td className="r">{amt(r.bal)}</td>
                     <td className="r">

@@ -20,6 +20,7 @@ const typeLabel = t => (TYPES.find(x => x[0] === t) || TYPES[0])[1];
 let rid = 1;
 const newRow = () => ({ k: rid++, ledger: '', dr: '', cr: '' });
 const num = v => String(v).replace(/[^\d.]/g, '');
+const pnorm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export default function BetaJournal() {
   const navigate = useNavigate();
@@ -153,18 +154,27 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
   const [msg, setMsg] = useState(null);
   useEffect(() => { if (companyId) loadLedgerGroups(companyId).then(r => setGroups(r.groups)); }, [companyId]);
   useEffect(() => {
-    if (!companyId || v.type !== 'order' || orders.so.length || orders.po.length) return;
+    if (!companyId || orders.so.length || orders.po.length) return;
     Promise.all([axios.get('/api/sales-orders', { params: { companyId } }).catch(() => ({ data: [] })), axios.get('/api/purchase-orders', { params: { companyId } }).catch(() => ({ data: [] }))])
       .then(([s, p]) => setOrders({ so: Array.isArray(s.data) ? s.data : [], po: Array.isArray(p.data) ? p.data : [] }));
-  }, [companyId, v.type, orders.so.length, orders.po.length]);
+  }, [companyId, orders.so.length, orders.po.length]);
   const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
   const setLine = (k, f, x) => setLines(ls => ls.map(l => (l.k !== k ? l : f === 'dr' ? { ...l, dr: x, cr: x ? '' : l.cr } : f === 'cr' ? { ...l, cr: x, dr: x ? '' : l.dr } : { ...l, [f]: x })));
   const dr = r2(lines.reduce((t, l) => t + (Number(l.dr) || 0), 0)), cr = r2(lines.reduce((t, l) => t + (Number(l.cr) || 0), 0));
   const diff = r2(dr - cr), balanced = Math.abs(diff) < 0.01 && dr > 0;
-  const orderGroups = useMemo(() => [
-    { group: 'Purchase Orders', items: orders.po.map(o => ({ key: `PO:${o.orderId}`, label: o.poNo || o.poNumber || `PO ${o.orderId}`, sub: o.vendorName || '', no: o.poNo || o.poNumber || String(o.orderId) })) },
-    { group: 'Sales Orders', items: orders.so.map(o => ({ key: `SO:${o.orderId}`, label: String(o.orderNo || '').trim() || `SO ${o.orderId}`, sub: o.customerName || '', no: String(o.orderNo || '').trim() || String(o.orderId) })) },
-  ].filter(g => g.items.length), [orders]);
+  /* orders to link: the orders of the client / vendor typed in the lines come first (e.g. TDS the client cut → that client's sales orders) */
+  const partyKey = lines.map(l => pnorm(l.ledger)).filter(Boolean).join('|');
+  const orderGroups = useMemo(() => {
+    const parties = new Set(partyKey.split('|').filter(Boolean));
+    const so = orders.so.filter(o => o.status !== 'cancelled').map(o => ({ key: `SO:${o.orderId}`, label: String(o.orderNo || '').trim() || `SO ${o.orderId}`, sub: [o.customerName, o.customerPO && `Client PO ${o.customerPO}`].filter(Boolean).join(' · '), party: o.customerName || '', no: String(o.orderNo || '').trim() || String(o.orderId) }));
+    const po = orders.po.filter(o => o.status !== 'cancelled').map(o => ({ key: `PO:${o.orderId}`, label: o.poNo || o.poNumber || `PO ${o.orderId}`, sub: o.vendorName || '', party: o.vendorName || '', no: o.poNo || o.poNumber || String(o.orderId) }));
+    const mine = x => parties.has(pnorm(x.party));
+    return [
+      { group: 'Orders of the party in the entries', items: [...so, ...po].filter(mine) },
+      { group: 'Sales Orders', items: so.filter(x => !mine(x)) },
+      { group: 'Purchase Orders', items: po.filter(x => !mine(x)) },
+    ].filter(g => g.items.length);
+  }, [orders, partyKey]);
   const order = orderGroups.flatMap(g => g.items).find(o => o.key === v.orderKey) || (v.orderKey && e0.orderId ? { key: v.orderKey, label: e0.orderNo, no: e0.orderNo } : null);
 
   const save = async status => {
@@ -194,8 +204,10 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>Journal</b></div>
           <table className="sf-kv"><tbody>
             <tr><th>Date <i>*</i></th><td><input type="date" value={v.date} onChange={set('date')} /></td></tr>
-            <tr><th>Type</th><td><select value={v.type} onChange={set('type')}>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td></tr>
-            {v.type === 'order' && <tr><th>Order <i>*</i></th><td><Picker value={order ? order.label : ''} groups={orderGroups} placeholder="Type PO / SO no. or party…" ariaLabel="Order" onPick={o => { setV(x => ({ ...x, orderKey: o.key })); setMsg(null); }} /></td></tr>}
+            <tr><th>Type</th><td><select value={v.type} onChange={e => { const t = e.target.value; setV(o => ({ ...o, type: t, orderKey: t === 'order' ? o.orderKey : '' })); setMsg(null); }}>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td></tr>
+            <tr><th>Order {v.type === 'order' && <i>*</i>}</th><td><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><div style={{ flex: 1 }}><Picker value={order ? order.label : ''} groups={orderGroups} placeholder="Search SO / PO no., client or vendor…" ariaLabel="Order" onPick={o => { setV(x => ({ ...x, orderKey: o.key, type: 'order' })); setMsg(null); }} /></div>
+              {order && <button type="button" className="ac-x" title="Remove the order link" aria-label="Remove the order link" onClick={() => setV(x => ({ ...x, orderKey: '', type: x.type === 'order' ? 'office' : x.type }))}>×</button>}</div>
+              {order && order.sub && <small style={{ color: '#667085' }}>{order.key.startsWith('SO:') ? 'Sales order' : 'Purchase order'} · {order.sub}{order.key.startsWith('SO:') ? ' — counts as received on this order' : ''}</small>}</td></tr>
             <tr><th>Ref. No.</th><td><input value={v.refNo} onChange={set('refNo')} placeholder="Optional" /></td></tr>
           </tbody></table></div>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="info" size={13} /></span><b>Narration <i style={{ color: '#fff' }}>*</i></b></div>

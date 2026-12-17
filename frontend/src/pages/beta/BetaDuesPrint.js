@@ -25,6 +25,29 @@ const PAY = { paid: 'Cleared', part: 'Part Paid', unpaid: 'Unpaid' };
 export const cnCounts = cn => cn && !['cancelled', 'deleted', 'rejected'].includes(String(cn.status || '').toLowerCase());
 export const cnOrderOf = (cn, billOrder) => String(cn.orderId || billOrder[String(cn.linkedBillId || '')] || '');
 
+/* order journals on a sales order (e.g. TDS the client cut) count as received — posted or awaiting approval, like receipts.
+ * Amount = what the client's ledger is credited in it; if the client's ledger is not in it, the journal total.
+ * jvByOrder(journals, orders) → { orderId: { amount, pending, list } } */
+const nm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export const jvCounts = j => !!(j && j.type === 'order' && String(j.orderLinkType || '').toUpperCase() === 'SO' && j.orderId && ['posted', 'pending'].includes(j.status));
+export const jvAmtFor = (j, party) => {
+  const p = nm(party), mine = p ? (j.entries || []).filter(e => nm(e.ledger) === p) : [];
+  if (mine.length) return Math.max(0, Math.round(mine.reduce((s, e) => s + n(e.credit) - n(e.debit), 0) * 100) / 100);
+  return Math.min(n(j.totalDebit), n(j.totalCredit));
+};
+export const jvByOrder = (journals, orders) => {
+  const party = {}; (orders || []).forEach(o => { party[String(o.orderId)] = o.customerName || o.clientName || o.party || ''; });
+  const m = {};
+  (journals || []).filter(jvCounts).forEach(j => {
+    const k = String(j.orderId), a = jvAmtFor(j, party[k]);
+    if (!(k in party) || a <= 0) return;
+    const x = m[k] = m[k] || { amount: 0, pending: 0, list: [] };
+    x.amount = Math.round((x.amount + a) * 100) / 100; if (j.status === 'pending') x.pending = Math.round((x.pending + a) * 100) / 100;
+    x.list.push({ journalId: j.journalId, date: j.date, amount: a, status: j.status, narration: j.narration || '' });
+  });
+  return m;
+};
+
 const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
 
 /* fillMm: for a one-page advice, the printable page height — the blank row grows so it fills the A4 page */
@@ -223,7 +246,9 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
   const billDue = billed - credited - n(r.received);
   const credit = n(r.credit ?? credited);   // the same credit notes the Dues list took off
   const rc = receipts.map((p, i) => `<tr><td class="c">${i + 1}</td><td class="c">${d(p.transactionDate || p.date)}</td><td>${esc(p.paymentId)}</td><td>${esc(p.paymentMode || '')}</td>
-    <td>${esc(p.referenceNo || p.reference || '')}</td><td>${esc(bankName(p.bankId))}</td><td class="r">${amt(p.amount)}</td></tr>`).join('');
+    <td>${esc(p.referenceNo || p.reference || '')}</td><td>${esc(bankName(p.bankId))}</td><td class="r">${amt(p.amount)}</td></tr>`).join('')
+    + (r.jvList || []).map((j, i) => `<tr><td class="c">${receipts.length + i + 1}</td><td class="c">${d(j.date)}</td><td>JV #${esc(j.journalId)}</td><td>Journal${j.status === 'pending' ? ' (awaiting approval)' : ''}</td>
+    <td>${esc(j.narration)}</td><td>—</td><td class="r">${amt(j.amount)}</td></tr>`).join('');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(o.customerName || o.party)}<title>Order Advice ${esc(o.orderNo || o.orderId)}</title>
 <style>${ADV_CSS}${OA_CSS}</style></head><body>
