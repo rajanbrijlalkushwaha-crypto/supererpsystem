@@ -119,6 +119,11 @@ export const printNarration = (e) => {
     const po = e.poNo && !String(e.notes || '').includes(e.poNo) ? `PO No. ${e.poNo}` : '';
     return [mode, e.chqNo && `Ref/Chq No. ${e.chqNo}`, e.notes, po].filter(Boolean).join(' | ') || '—';
   }
+  if (e.source === 'journal') {   // the party on the other side first (e.g. who cut the TDS), then the narration
+    const nar = String(e.narration || '').trim();
+    const ag = e.against && !nar.toLowerCase().includes(String(e.against).toLowerCase()) ? e.against : '';
+    return [ag, nar, e.poNo && !nar.includes(e.poNo) && `PO No. ${e.poNo}`, e.refNo && !nar.includes(e.refNo) && `Ref. ${e.refNo}`].filter(Boolean).join(' | ') || '—';
+  }
   const n = e.narration || '—';
   return e.refNo && !n.includes(e.refNo) ? `${n} — Ref. ${e.refNo}` : n;
 };
@@ -225,7 +230,7 @@ export const ledgerStatementsHtml = (selected, company, user, { button = true } 
       </tr>
 
       <tr><td colspan="2" class="section-hdr">Ledger from ${from ? fmtD(from) : '—'} to ${to ? fmtD(to) : '—'}</td></tr>
-      <tr><td colspan="2" style="padding:0">${stmt}</td></tr>
+      <tr class="flow"><td colspan="2" style="padding:0">${stmt}</td></tr>
 
       <tr><td colspan="2" style="text-align:right;font-weight:bold;padding:5px 8px">
         Closing Balance : ₹${fmt2(bal)} ${isDr?'Dr':'Cr'} &nbsp;(${isDr?'Receivable':'Payable'})
@@ -261,7 +266,7 @@ export const ledgerStatementsHtml = (selected, company, user, { button = true } 
     .stmt tr > :last-child{border-right:none}
     .num{text-align:right;white-space:nowrap}
     .btn{background:#133d80;color:#fff;border:none;padding:8px 20px;border-radius:5px;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:14px}
-    @media print{.btn{display:none}body{padding:0}@page{margin:8mm;size:A4 portrait}tr{page-break-inside:avoid;break-inside:avoid}}
+    @media print{.btn{display:none}body{padding:0}@page{margin:8mm;size:A4 portrait}tr{page-break-inside:avoid;break-inside:avoid}.outer > tbody > tr.flow{page-break-inside:auto;break-inside:auto}.stmt tfoot{display:table-row-group}}
   `;
   const title = selected.length === 1 ? `Ledger ${esc(selected[0].ledger)}` : 'Ledger Statements';
   return withPrintFont(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${title}</title><style>${css}</style></head><body>

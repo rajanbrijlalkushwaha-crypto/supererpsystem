@@ -1115,16 +1115,25 @@ router.get('/ledger', (req, res) => {
 
     /* 1. Journal entries */
     journals.forEach(j => {
+      const linkedPo = j.orderLinkType === 'PO' || poById[String(j.orderId || '')];
       (j.entries || []).forEach(e => {
         if (!e.ledger) return;
         ensure(e.ledger);
         map[e.ledger].totalDebit  += parseFloat(e.debit)  || 0;
         map[e.ledger].totalCredit += parseFloat(e.credit) || 0;
+        /* the other side of this journal (e.g. in TDS CREDIT: the party who cut the TDS) — the ledgers on the opposite
+           side, else every other ledger of the journal */
+        const dr = (parseFloat(e.debit) || 0) > 0;
+        const others = (j.entries || []).filter(x => x !== e && x.ledger && x.ledger !== e.ledger);
+        const opp = others.filter(x => dr ? (parseFloat(x.credit) || 0) > 0 : (parseFloat(x.debit) || 0) > 0);
         map[e.ledger].entries.push({
           journalId: j.journalId, date: j.date, narration: j.narration,
           refNo: j.refNo || '', status: j.status || 'draft',
           debit: parseFloat(e.debit) || 0, credit: parseFloat(e.credit) || 0,
           source: 'journal',
+          against: [...new Set((opp.length ? opp : others).map(x => x.ledger))].join(', '),
+          fileNo: j.orderId ? fileOf(j.orderId) || (!linkedPo ? j.orderNo || '' : '') : '',
+          poNo: linkedPo ? (j.orderNo || poNoOf(j.orderId)) : '',
         });
       });
     });
