@@ -33,8 +33,14 @@ const URLS = {
   cancel: process.env.EWAY_CANCEL_URL || PORTAL_BASE + 'BillGeneration/Cancel_ewaybill.aspx',
   check: process.env.EWAY_CHECK_URL || PORTAL_BASE + 'BillGeneration/EBPrint.aspx?cal=1',
 };
-/* only use the built-in portal addresses on the real portal (tests run a mock portal elsewhere) */
-const urlFor = (what, page) => (process.env['EWAY_' + what.toUpperCase() + '_URL'] || page.url().startsWith(PORTAL_BASE) ? URLS[what] : null);
+/* only use the built-in portal addresses on the real portal (tests run a mock portal elsewhere).
+   The portal is served from more than one host: build the address on the host the login landed on. */
+const urlFor = (what, page) => {
+  if (process.env['EWAY_' + what.toUpperCase() + '_URL']) return URLS[what];
+  let u; try { u = new URL(page.url()); } catch { return null; }
+  if (!/(^|\.)(ewaybillgst\.gov\.in|ewaybill\d*\.(nic\.in|gst\.gov\.in))$/i.test(u.hostname)) return null;
+  return u.origin + '/' + URLS[what].slice(PORTAL_BASE.length);
+};
 const MENU = {
   bulk: { text: /generate\s*bulk|bulk\s*generat|^\s*bulk\s*$/i, ref: /bulk/i },
   cancel: { text: /^\s*cancel(\s*ewb|\s*e-?way\s*bill)?\s*$/i, ref: /cancel/i },
@@ -153,6 +159,51 @@ async function openFromMenu(page, mainUrl, what) {
   }
   log('no menu item found for', what);
   return false;
+}
+
+/* a notice page between the login and the menu (update mobile / e-mail, password expiry, announcements …):
+   press its Continue / Skip / Later / OK, so the portal lets us through */
+async function passNotices(page) {
+  await dismissPopups(page);
+  let n = 0;
+  for (const f of page.frames()) {
+    n += (await safe(f, () => {
+      const vis = e => e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+      const b = [...document.querySelectorAll('button, input[type=button], input[type=submit], a')].filter(vis)
+        .find(e => /^\s*(continue|proceed|skip|skip for now|later|remind me later|not now|no thanks|ok|okay|i agree|agree|accept|go to home)\s*$/i.test(e.innerText || e.value || ''));
+      if (!b) return 0;
+      b.click(); return 1;
+    })) || 0;
+  }
+  if (n) { log('passed', n, 'notice page button(s)'); await sleep(2500); }
+  return n;
+}
+
+/* what the portal shows now, in a few words — for the message when a page cannot be opened */
+async function pageSays(page) {
+  const t = await safe(page.mainFrame(), () => {
+    const h = document.querySelector('h1, h2, h3, .alert, .error, [class*="message" i], [id*="msg" i]');
+    return [document.title, h ? h.innerText : '', (document.body ? document.body.innerText : '').slice(0, 200)].map(x => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ');
+  });
+  return String(t || '').slice(0, 220);
+}
+
+/* the bulk generation page (the one with the file box): from its address, else from the menu; a notice page in
+   between is passed; up to 4 tries. → { f, h } of the file box, or null */
+async function openBulk(browser, page, mainUrl) {
+  const findInput = async () => { for (const fr of await allFrames(browser)) { const h = await fr.$('input[type=file]').catch(() => null); if (h) return { f: fr, h }; } return null; };
+  for (let a = 1; a <= 4; a++) {
+    await openFromMenu(page, mainUrl, 'bulk');
+    for (let w = 0; w < 10; w++) { const got = await findInput(); if (got) { if (a > 1) log('bulk page opened on try', a); return got; } await sleep(1000); }
+    log('bulk page not open (try ' + a + '):', page.url(), '—', await pageSays(page));
+    await passNotices(page);
+    if (page.url() !== mainUrl) await page.goto(mainUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    // the main menu itself sends to the login page: the portal session is over
+    if (/login\.aspx/i.test(page.url()) && !/login\.aspx/i.test(mainUrl)) throw new Error('The portal logged out before the bulk page opened — please try again');
+    await passNotices(page);
+    menuLogged = false;   // write the menu into the log again on the next try
+  }
+  return null;
 }
 
 /* a box for the e-way bill no. in any frame: fill it and press Go / Submit → that frame */
@@ -379,9 +430,15 @@ async function runJob(cfg, job) {
 
     // bulk generation page (from the menu, else the user opens it)
     await step('bulk', 'Logged in — opening bulk generation…');
-    await openFromMenu(page, mainUrl, 'bulk');
     const findInput = async () => { for (const f of await allFrames(browser)) { const h = await f.$('input[type=file]').catch(() => null); if (h) return { f, h }; } return null; };
-    let got = await findInput();
+    let got = await openBulk(browser, page, mainUrl);
+    if (!got && SERVER_MODE) {
+      // keep a picture of what the portal showed, and say it in the message
+      const says = await pageSays(page);
+      try { fs.writeFileSync(path.join(HOME, 'bulk-not-open.png'), await page.screenshot({ fullPage: true })); } catch { /* no picture */ }
+      log('bulk page could not be opened; portal shows:', page.url(), says);
+      throw new Error(`The e-way portal did not open the bulk generation page${says ? ` — it shows: "${says.slice(0, 160)}"` : ''}. Log in to ewaybillgst.gov.in once yourself, finish any notice it asks for (mobile / e-mail update, password change …), then try again.`);
+    }
     if (!got) {
       if (isErrorPage(page)) await page.goto(mainUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       await needUser(page, 'Open e-Waybill → Generate Bulk from the menu.');
@@ -1356,3 +1413,4 @@ if (require.main === module) {
 }
 
 module.exports.printPageHtml = printPageHtml; module.exports.printPagePdf = printPagePdf;   // used by the tests
+module.exports.openBulk = openBulk;   // used by the tests
