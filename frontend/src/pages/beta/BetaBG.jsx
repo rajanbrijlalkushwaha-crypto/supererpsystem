@@ -11,6 +11,7 @@ import { can } from '../../utils/permissions';
 import { Svg } from '../../components/ui/Icon';
 import { CSS as SALES_CSS, useClearSel } from './BetaSales';
 import { PX_CSS } from './BetaPurchaseParts';
+import { Picker } from './BetaAccKit';
 import { printBgList, printDepList, printBgLetter, printBgRelease, openBgSoftCopy, bgState, bgExpiry, daysTo, dmy, BG_TYPES } from './BetaCertPrint';
 
 /* deposit types: key (as saved), short name, full name */
@@ -22,6 +23,14 @@ const amt = v => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigit
 const STATES = [['', 'All'], ['live', 'Live (active + expiring)'], ['expiring', 'Expiring ≤ 30 days'], ['expired', 'Expired'], ['pending', 'Pending approval'], ['released', 'Released']];
 const PILL = { active: ['#ECFDF3', '#067647'], expiring: ['#FFFAEB', '#B54708'], expired: ['#FEF3F2', '#B42318'], pending: ['#EFF8FF', '#175CD3'], released: ['#F2F4F7', '#475467'], claimed: ['#FEF3F2', '#B42318'] };
 const EXTRA_CSS = `
+.ac-pk { position:relative; } .ac-pk-list { position:absolute; left:0; right:0; top:calc(100% + 2px); z-index:60; background:#fff; border:1px solid #DCE6E8; border-radius:6px; box-shadow:0 10px 24px rgba(16,24,40,.16); max-height:300px; overflow:auto; }
+.ac-pk-list .g { padding:4px 10px; font-size:10px; font-weight:800; color:#98A2B3; text-transform:uppercase; letter-spacing:.5px; background:#F9FAFB; position:sticky; top:0; }
+.ac-pk-list button { display:block; width:100%; text-align:left; border:0; background:none; padding:6px 12px; font:12.5px Inter, Arial, sans-serif; cursor:pointer; color:#101828; }
+.ac-pk-list button:hover, .ac-pk-list button.on { background:#F0F7F8; } .ac-pk-list button small { color:#667085; margin-left:6px; }
+.bg-for { display:inline-flex; border:1px solid #C9D7DA; border-radius:5px; overflow:hidden; }
+.bg-for button { border:0; background:#fff; padding:5px 14px; font:600 12px Inter, Arial, sans-serif; color:#475467; cursor:pointer; } .bg-for button + button { border-left:1px solid #C9D7DA; }
+.bg-for button.on { background:#03444f; color:#fff; }
+.bg-tn { display:inline-block; margin-right:5px; padding:0 5px; border:1px solid #F5C98B; border-radius:3px; background:#FFF8EC; color:#93370D; font-size:9.5px; font-weight:700; letter-spacing:.03em; vertical-align:1px; }
 .bgx td { white-space:normal; overflow-wrap:anywhere; line-height:1.35; } .bgx td.d { white-space:nowrap; } .bgx th { font-size:10.5px; white-space:normal; } .bgx .b { font-weight:700; } .bgx .sm { display:block; font-size:11px; color:#667085; }
 .bgx tbody tr:hover td { background:#F0F7F8; }
 .bgx tbody tr.sel td { background:#D4EBEE !important; } .bgx tbody tr.sel td:first-child { box-shadow:inset 3px 0 0 #03444f; }
@@ -106,6 +115,16 @@ export default function BetaBG() {
   );
 }
 
+/* order picker: type to search order no., client or client PO, then pick */
+const soLabel = o => (o ? `${String(o.orderNo || o.orderId || '').trim()} · ${o.customerName || o.party || ''}` : '');
+function OrderPick({ orders, value, onPick, autoFocus }) {
+  const items = orders.map(o => ({ key: String(o.orderId), label: soLabel(o), sub: o.customerPO ? `PO ${o.customerPO}` : '' }));
+  return <Picker value={soLabel(orders.find(o => String(o.orderId) === value))} groups={[{ group: 'Sales orders — type to search', items }]} onPick={i => onPick(i.key)}
+    placeholder="Type order no., client or PO no. to search…" autoFocus={autoFocus} ariaLabel="Sales order" />;
+}
+/* Order ID cell of the list: the order no., or "Tender" + tender no. for an EMD given before the order */
+const orderCell = b => (String(b.orderNo || '').trim() || (b.tenderNo ? <><span className="bg-tn">TENDER</span>{b.tenderNo}</> : '—'));
+
 /* list columns of each type after Sr / Order ID / Client / PO Date / PO No.: [heading, width %, value(row), class] */
 const COLS = {
   FD: [['FD Date', 7, b => dmy(b.startDate), 'd'], ['FD No.', 10, b => b.fdNo, 'b mono'], ['Amount ₹', 8, b => amt(b.amount), 'r b d'], ['Maturity Date', 7, b => dmy(b.endDate), 'd'],
@@ -127,7 +146,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
   const list = useMemo(() => (bgs || []).filter(b => {
     const k = bgState(b).k;
     if (st === 'live' ? !['active', 'expiring'].includes(k) : st && k !== st) return false;
-    return !words.length || words.every(w => `${b.bgNo} ${b.fdNo} ${b.ackmNo} ${b.paymentRef} ${b.paymentBank} ${b.remarks} ${b.customerName} ${b.orderNo} ${b.customerPO} ${b.issuingBankName} ${b.issuedToBankName} ${b.issuedToBankIfsc} ${b.depositId}`.toLowerCase().includes(w));
+    return !words.length || words.every(w => `${b.bgNo} ${b.fdNo} ${b.ackmNo} ${b.paymentRef} ${b.paymentBank} ${b.remarks} ${b.customerName} ${b.orderNo} ${b.customerPO} ${b.issuingBankName} ${b.issuedToBankName} ${b.issuedToBankIfsc} ${b.depositId} ${b.tenderNo || ''} ${b.tenderTitle || ''} ${b.tenderNo ? 'tender' : ''}`.toLowerCase().includes(w));
   }).sort((a, b) => String(bgExpiry(a) || '9').localeCompare(String(bgExpiry(b) || '9'))), [bgs, st, words.join(' ')]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(b => b.depositId === selId) || null;
   const canEdit = can(user, 'accDeposit', 'edit');
@@ -145,7 +164,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
           if (!cols) return printBgList({ rows: withPo, company, user, filter });
           printDepList({ title: `${full.toUpperCase()} LIST`, filter, company, user, total: tot(list),
             heads: ['Order ID', 'Client Name', 'PO Date', 'PO No.', ...cols.map(c => c[0]), 'Status'],
-            rows: withPo.map(b => [String(b.orderNo || '').trim(), b.customerName, dmy(b.poDate), b.customerPO, ...cols.map(c => c[2](b) || ''), bgState(b).label]) });
+            rows: withPo.map(b => [String(b.orderNo || '').trim() || (b.tenderNo ? `Tender ${b.tenderNo}` : ''), b.customerName, dmy(b.poDate), b.customerPO, ...cols.map(c => c[2](b) || ''), bgState(b).label]) });
         }}><Svg name="file" size={13} />Print list</button>
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <>Selected: <b>{sel.bgNo || sel.fdNo || sel.ackmNo || sel.paymentRef || sel.depositId}</b></> : `Click a ${short} to select`}</span>
@@ -173,7 +192,7 @@ function BgList({ type, bgs, orders, company, user, slot, companyId, onChanged, 
                   return (
                     <tr key={b.depositId} className={selId === b.depositId ? 'sel' : ''} onClick={() => setSelId(b.depositId)} onDoubleClick={() => canEdit && onEdit(b)} style={{ cursor: 'pointer' }}>
                       <td className="r">{i + 1}</td>
-                      <td className="mono">{String(b.orderNo || '').trim() || '—'}</td>
+                      <td className="mono" title={b.tenderTitle || ''}>{orderCell(b)}</td>
                       <td className="b">{b.customerName || '—'}</td>
                       <td className="d">{dmy(b.poDate || orderOf(b)?.poDate) || '—'}</td>
                       <td className="mono">{b.customerPO || '—'}</td>
@@ -317,10 +336,7 @@ function BgForm({ companyId, edit, orders, onSaved, onCancel }) {
         <div className="sf-card">
           <div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>For order</b></div>
           <table className="sf-kv"><tbody>
-            <tr><th>Sales Order <i>*</i></th><td><select value={v.soId} onChange={set('soId')} autoFocus={!edit}>
-              <option value="">Choose the order…</option>
-              {openOrders.map(o => <option key={o.orderId} value={String(o.orderId)}>{o.orderNo} · {o.customerName || o.party}{o.customerPO ? ` · PO ${o.customerPO}` : ''}</option>)}
-            </select></td></tr>
+            <tr><th>Sales Order <i>*</i></th><td><OrderPick orders={openOrders} value={v.soId} autoFocus={!edit} onPick={k => { setV(o => ({ ...o, soId: k })); setMsg(null); }} /></td></tr>
             <tr><th>Client</th><td>{so ? <b>{so.customerName || so.party}</b> : '—'}</td></tr>
             <tr><th>Order value</th><td>{so ? `₹ ${amt(ov)} (before GST)` : '—'}</td></tr>
             <tr><th>Beneficiary bank</th><td><input value={v.issuedToBankName} onChange={set('issuedToBankName')} placeholder="Client's bank (optional)" /></td></tr>
@@ -367,7 +383,10 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
     soId: e0.soId ? String(e0.soId) : '', amount: e0.amount || '', startDate: e0.startDate || '', endDate: e0.endDate || '',
     fdNo: e0.fdNo || '', interestRate: e0.interestRate || '', paymentBank: e0.paymentBank || '', paymentMode: e0.paymentMode || '',
     paymentRef: e0.paymentRef || '', ackmNo: e0.ackmNo || '', remarks: e0.remarks || '',
+    // EMD: for a sales order, or for a tender (given before there is any order)
+    forKind: type === 'EMD' && e0.tenderNo && !e0.soId ? 'tender' : 'order', tenderNo: e0.tenderNo || '', tenderTitle: e0.tenderTitle || '', tenderClient: e0.soId ? '' : e0.customerName || '',
   }));
+  const tender = type === 'EMD' && v.forKind === 'tender';
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
@@ -380,7 +399,9 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
   const L = { FD: ['FD date', 'Maturity date'], Security: ['SD start date', 'SD end date'], EMD: ['Submission date', 'Expected return date'] }[type];
 
   const save = async () => {
-    if (!so && !edit) return setMsg({ k: 'err', t: 'Pick the sales order.' });
+    if (tender && !v.tenderNo.trim()) return setMsg({ k: 'err', t: 'Enter the tender no.' });
+    if (tender && !v.tenderClient.trim()) return setMsg({ k: 'err', t: 'Enter the client / department of the tender.' });
+    if (!tender && !so && !(edit && e0.soId)) return setMsg({ k: 'err', t: 'Pick the sales order.' });
     if (!(Number(v.amount) > 0)) return setMsg({ k: 'err', t: 'Enter the amount.' });
     if (!v.startDate) return setMsg({ k: 'err', t: `Enter the ${L[0].toLowerCase()}.` });
     if (type === 'FD' && !v.endDate) return setMsg({ k: 'err', t: 'Enter the maturity date.' });
@@ -389,10 +410,13 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
     if (v.endDate && v.endDate < v.startDate) return setMsg({ k: 'err', t: `The ${L[1].toLowerCase()} is before the ${L[0].toLowerCase()}.` });
     setBusy(true);
     const o = so || {};
+    const forOrder = tender
+      ? { soId: '', orderNo: '', customerName: v.tenderClient.trim(), customerPO: '', poDate: '', orderDate: '' }
+      : { soId: so ? so.orderId : e0.soId, orderNo: so ? o.orderNo || '' : e0.orderNo, customerName: so ? o.customerName || o.party || '' : e0.customerName,
+        customerPO: so ? o.customerPO || '' : e0.customerPO, poDate: so ? o.poDate || '' : e0.poDate, orderDate: so ? o.orderDate || '' : e0.orderDate };
     const payload = {
-      companyId, depositType: type,
-      soId: so ? so.orderId : e0.soId, orderNo: so ? o.orderNo || '' : e0.orderNo, customerName: so ? o.customerName || o.party || '' : e0.customerName,
-      customerPO: so ? o.customerPO || '' : e0.customerPO, poDate: so ? o.poDate || '' : e0.poDate, orderDate: so ? o.orderDate || '' : e0.orderDate,
+      companyId, depositType: type, ...forOrder,
+      ...(type === 'EMD' ? { tenderNo: v.tenderNo.trim(), tenderTitle: v.tenderTitle.trim() } : {}),
       amount: v.amount, startDate: v.startDate, endDate: v.endDate, remarks: v.remarks.trim(),
       fdNo: v.fdNo.trim(), interestRate: v.interestRate, paymentBank: v.paymentBank.trim(), paymentMode: v.paymentMode, paymentRef: v.paymentRef.trim(), ackmNo: v.ackmNo.trim(),
       status: edit ? e0.status : 'pending',   // a new deposit goes for approval, the same as on the Deposit page
@@ -410,16 +434,25 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
       <div className="sf-hero"><span className="ic"><Svg name="wallet" size={15} /></span><h1>{edit ? `Edit ${full} ${edit.depositId}` : `Add ${full}`}</h1><span className="grow" /></div>
       <div className="sf-2" style={{ marginTop: 10 }}>
         <div className="sf-card">
-          <div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>For order</b></div>
+          <div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>{tender ? 'For tender' : 'For order'}</b></div>
           <table className="sf-kv"><tbody>
-            <tr><th>Sales Order <i>*</i></th><td><select value={v.soId} onChange={set('soId')} autoFocus={!edit}>
-              <option value="">{edit && !so ? `${e0.orderNo || ''} · ${e0.customerName || ''}` : 'Choose the order…'}</option>
-              {openOrders.map(o => <option key={o.orderId} value={String(o.orderId)}>{String(o.orderNo || '').trim()} · {o.customerName || o.party}{o.customerPO ? ` · PO ${o.customerPO}` : ''}</option>)}
-            </select></td></tr>
+            {type === 'EMD' && <tr><th>EMD given for</th><td><div className="bg-for" role="group" aria-label="EMD given for">
+              {[['order', 'Sales order'], ['tender', 'Tender (no order yet)']].map(([k, l]) => <button key={k} type="button" className={v.forKind === k ? 'on' : ''} aria-pressed={v.forKind === k} onClick={() => { setV(o => ({ ...o, forKind: k })); setMsg(null); }}>{l}</button>)}
+            </div></td></tr>}
+          </tbody></table>
+          {tender ? <table className="sf-kv"><tbody>
+            <tr><th>Tender no. <i>*</i></th><td><input value={v.tenderNo} onChange={set('tenderNo')} className="mono" placeholder="Tender / bid no., e.g. GEM/2026/B/1234567" autoFocus={!edit} /></td></tr>
+            <tr><th>Client / department <i>*</i></th><td><input value={v.tenderClient} onChange={set('tenderClient')} placeholder="Who floated the tender" /></td></tr>
+            <tr><th>Tender for</th><td><input value={v.tenderTitle} onChange={set('tenderTitle')} placeholder="Work / item of the tender (optional)" /></td></tr>
+            <tr><td colSpan={2} style={{ fontSize: 11, color: '#667085' }}>When the tender is won, edit this EMD and pick the sales order.</td></tr>
+          </tbody></table> : <table className="sf-kv"><tbody>
+            <tr><th>Sales Order <i>*</i></th><td><OrderPick orders={openOrders} value={v.soId} autoFocus={!edit} onPick={k => { setV(o => ({ ...o, soId: k })); setMsg(null); }} />
+              {edit && !so && e0.orderNo ? <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>Saved: {String(e0.orderNo).trim()} · {e0.customerName}</div> : null}
+              {v.tenderNo ? <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>Given for tender {v.tenderNo}</div> : null}</td></tr>
             <tr><th>Client</th><td>{so ? <b>{so.customerName || so.party}</b> : edit ? <b>{e0.customerName}</b> : '—'}</td></tr>
             <tr><th>Client PO</th><td>{so ? (so.customerPO || '—') : (e0.customerPO || '—')}</td></tr>
             <tr><th>Order value</th><td>{so ? `₹ ${amt(ov)} (before GST)` : '—'}</td></tr>
-          </tbody></table>
+          </tbody></table>}
         </div>
         <div className="sf-card">
           <div className="sf-ch"><span className="ico"><Svg name="wallet" size={13} /></span><b>{full}</b></div>
@@ -430,7 +463,7 @@ function DepForm({ type, companyId, edit, orders, onSaved, onCancel }) {
               {pct && <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>{pct}% of the order value</div>}</td></tr>
             {type !== 'FD' && <tr><th>Payment mode{type === 'EMD' && <i> *</i>}</th><td><select value={v.paymentMode} onChange={set('paymentMode')}>
               <option value="">Select…</option>{[...new Set([...PAY_MODES, ...(v.paymentMode ? [v.paymentMode] : [])])].map(m => <option key={m}>{m}</option>)}</select></td></tr>}
-            {type === 'EMD' && <tr><th>DD / Ref No.</th><td><input value={v.paymentRef} onChange={set('paymentRef')} className="mono" placeholder="DD no. or UTR / ref no." /></td></tr>}
+            {type === 'EMD' && <tr><th>{/DD/.test(v.paymentMode) ? 'DD No.' : 'DD / Ref No.'}</th><td><input value={v.paymentRef} onChange={set('paymentRef')} className="mono" placeholder="DD no. or UTR / ref no." /></td></tr>}
             {type !== 'Security' && <tr><th>Bank{type === 'FD' && <i> *</i>}</th><td><input value={v.paymentBank} onChange={set('paymentBank')} placeholder={type === 'FD' ? 'Bank where the FD is held' : 'Issuing bank'} /></td></tr>}
             {type === 'FD' && <tr><th>Interest rate %</th><td><input value={v.interestRate} onChange={num('interestRate')} inputMode="decimal" className="num" placeholder="e.g. 7.5" /></td></tr>}
             <tr><th>{L[0]} <i>*</i></th><td><input type="date" value={v.startDate} onChange={set('startDate')} /></td></tr>
