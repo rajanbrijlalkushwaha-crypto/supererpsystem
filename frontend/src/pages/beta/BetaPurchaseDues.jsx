@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
-import { printPoAdvice } from './BetaDuesPrint';
+import { printPoAdvice, jvByOrder } from './BetaDuesPrint';
 import { printDuesReport } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
 import { Svg } from '../../components/ui/Icon';
@@ -65,6 +65,7 @@ export default function BetaPurchaseDues() {
   const [pos, setPos] = useState(null);
   const [orders, setOrders] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [jvs, setJvs] = useState([]);   // journals — an order journal on a PO (TDS on payment etc.) counts as paid
   const [q, setQ] = useState('');
   const [showCleared, setShowCleared] = useState(false);
   const [selId, setSelId] = useState(null);
@@ -81,7 +82,9 @@ export default function BetaPurchaseDues() {
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/accounts/payments', { params: { companyId } }).then(r => setPayments(Array.isArray(r.data) ? r.data : [])).catch(() => setPayments([]));
+    axios.get('/api/accounts/journals', { params: { companyId } }).then(r => setJvs(Array.isArray(r.data) ? r.data : [])).catch(() => setJvs([]));
   }, [companyId, reload]);
+  const jvOf = useMemo(() => jvByOrder(jvs, pos || [], 'PO'), [jvs, pos]);
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/accounts/banks', { params: { companyId } }).then(r => setBanks(Array.isArray(r.data) ? r.data : [])).catch(() => setBanks([]));
@@ -92,11 +95,12 @@ export default function BetaPurchaseDues() {
   const all = useMemo(() => {
     const paysOk = payments.filter(countsPaid);
     return (pos || []).filter(p => !['draft', 'rejected', 'cancelled'].includes(p.status)).map(p => {
-      const paid = paysOk.reduce((s, x) => s + paidForPo(x, p.orderId), 0);
-      const pending = paysOk.filter(x => x.status === 'pending').reduce((s, x) => s + paidForPo(x, p.orderId), 0);
-      return build(p, paid, pending);
+      const jv = jvOf[String(p.orderId)] || { amount: 0, pending: 0, list: [] };
+      const paid = paysOk.reduce((s, x) => s + paidForPo(x, p.orderId), 0) + jv.amount;
+      const pending = paysOk.filter(x => x.status === 'pending').reduce((s, x) => s + paidForPo(x, p.orderId), 0) + jv.pending;
+      return { ...build(p, paid, pending), jv: jv.amount, jvList: jv.list };
     }).sort((a, b) => String(b.p.poDate || '').localeCompare(String(a.p.poDate || '')) || n(b.p.orderId) - n(a.p.orderId));
-  }, [pos, payments]);
+  }, [pos, payments, jvOf]);
   const fyList = useMemo(() => fyCounts(all, r => r.p.poDate), [all]);
   const inFy = useMemo(() => all.filter(r => !fySel.length || fySel.includes(fyOf(r.p.poDate))), [all, fySel]);
   const clearedCount = inFy.filter(r => r.dues <= 0.5).length;
@@ -132,7 +136,8 @@ export default function BetaPurchaseDues() {
   // PO Advice: the PO, every payment counted against it (amount for this PO only), balance payable
   const advice = r => printPoAdvice({
     r, so: soMap[String(r.p.linkedSalesOrderId)],
-    payments: payments.filter(countsPaid).map(x => ({ ...x, forPo: paidForPo(x, r.p.orderId) })).filter(x => x.forPo > 0.005)
+    payments: [...payments.filter(countsPaid).map(x => ({ ...x, forPo: paidForPo(x, r.p.orderId) })).filter(x => x.forPo > 0.005),
+      ...(r.jvList || []).map(j => ({ paymentId: `JV #${j.journalId}`, transactionDate: j.date, paymentMode: 'Journal', referenceNo: j.narration, forPo: j.amount, status: j.status }))]
       .sort((a, b) => String(a.transactionDate || a.date || '').localeCompare(String(b.transactionDate || b.date || ''))),
     vendor: vendors.find(v => String(v.vendorId) === String(r.p.vendorId)), company: selectedCompany, user, banks,
   });
@@ -198,6 +203,7 @@ export default function BetaPurchaseDues() {
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openPay(r.p.orderId); } }}>
                               {num(r.paid)}
                             </button>
+                            {r.jv > 0.005 && <div className="du-cn" title={`Included in paid — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS / JV {num(r.jv)}</div>}
                           </td>
                           <td rowSpan={span} className={`top r ${r.dues > 0.5 ? 'due' : 'clear'}`}>{num(r.dues)}</td>
                           <td rowSpan={span} className="top c"><span className="du-dot" style={{ background: dot[1] }} title={dot[2]}>{dot[0]}</span></td>

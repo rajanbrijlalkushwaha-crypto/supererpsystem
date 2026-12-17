@@ -66,8 +66,7 @@ const EXTRA_CSS = `
    same access as for Deposits (BG / FD) — the accounts people who already handle those. */
 export const insCan = (user, action) => {
   if (!user) return false;
-  if (user.role === 'admin' || user.permissions == null || user.permissions.insurance) return can(user, 'insurance', action);
-  return can(user, 'accDeposit', action === 'delete' ? 'edit' : action);
+  return can(user, 'insurance', action);   // only the Insurance permission (Deposit no longer opens Insurance)
 };
 
 export default function BetaInsurance({ view }) {

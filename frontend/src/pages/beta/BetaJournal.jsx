@@ -16,6 +16,19 @@ import { printDepList, printVoucher, inWords, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, r2, today, words, hit, Pill, Picker, AttachBox, uploadAttach, loadLedgerGroups } from './BetaAccKit';
 
 const TYPES = [['office', 'Office'], ['manufacturing', 'Manufacturing'], ['order', 'Order']];
+const JO_CSS = `
+.jo-pk { position:relative; } .jo-pk input { width:100%; }
+.jo-list { position:absolute; left:0; top:calc(100% + 2px); z-index:70; width:min(1100px, 92vw); max-height:380px; overflow:auto; background:#fff; border:1px solid #DCE6E8; border-radius:6px; box-shadow:0 12px 28px rgba(16,24,40,.18); }
+.jo-list table { width:100%; border-collapse:collapse; font:12px Inter, Arial, sans-serif; }
+.jo-list th { position:sticky; top:0; background:#F2F7F8; color:#475467; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; text-align:left; padding:6px 8px; border-bottom:1px solid #DCE6E8; white-space:nowrap; }
+.jo-list td { padding:6px 8px; border-bottom:1px solid #EEF2F4; color:#101828; vertical-align:top; cursor:pointer; }
+.jo-list tr.on td { background:#E6F2F4; } .jo-list tr.mine td:first-child { box-shadow:inset 3px 0 0 #1F7A8C; }
+.jo-list td.b { font-weight:700; white-space:nowrap; } .jo-list td.nw { white-space:nowrap; } .jo-list td.pr { color:#344054; min-width:220px; }
+.jo-list small { color:#667085; } .jo-list .r { text-align:right; } .jo-none { padding:10px 12px; color:#98A2B3; font-size:12.5px; }
+.jo-k { display:inline-block; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:800; } .jo-k.SO { background:#ECFDF3; color:#067647; } .jo-k.PO { background:#EFF8FF; color:#175CD3; }
+.jo-kv { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:1px; background:#E4ECEE; border-bottom:1px solid #E4ECEE; }
+.jo-kv > div { background:#fff; padding:6px 10px; } .jo-kv small { display:block; font-size:10.5px; color:#667085; } .jo-kv b { font-size:12.5px; color:#101828; }
+`;
 const typeLabel = t => (TYPES.find(x => x[0] === t) || TYPES[0])[1];
 let rid = 1;
 const newRow = () => ({ k: rid++, ledger: '', dr: '', cr: '' });
@@ -43,7 +56,7 @@ export default function BetaJournal() {
   const go = k => { setEditing(null); navigate(`/beta/account/journal?tab=${k}`); };
   return (
     <div className="sb">
-      <style>{SALES_CSS + PX_CSS + ACC_CSS}</style>
+      <style>{SALES_CSS + PX_CSS + ACC_CSS + JO_CSS}</style>
       <div className="sb-tabs" role="tablist">
         {[['list', 'Journals'], ...(canAdd || editing ? [['create', editing ? `Edit Journal #${editing.journalId}` : 'Add Journal']] : [])].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={cur === k} className={`sb-tab${cur === k ? ' on' : ''}`} onClick={() => go(k)}>{l}{k === 'list' && rows && <span className="n">{rows.length}</span>}</button>
@@ -141,6 +154,82 @@ function JournalList({ rows, company, user, slot, companyId, onEdit, onChanged }
   );
 }
 
+/* one order as a row for the journal order picker */
+const itemName = it => it.itemName || it.description || it.name || it.itemCode || '';
+const itemAmt = it => { const b = (Number(it.qty) || 0) * (Number(it.rate) || 0); const d = it.discountType === '%' ? b * (Number(it.discount) || 0) / 100 : Number(it.discount) || 0; return r2(b - d); };
+function orderRow(kind, o) {
+  const items = (o.items || []).filter(it => itemName(it));
+  const no = kind === 'SO' ? String(o.orderNo || '').trim() || String(o.orderId) : o.poNo || o.poNumber || String(o.orderId);
+  return { key: `${kind}:${o.orderId}`, kind, o, id: String(o.orderId), no, label: no,
+    party: (kind === 'SO' ? o.customerName || o.party : o.vendorName) || '',
+    ref: kind === 'SO' ? o.customerPO || '' : o.vendorRef || o.quotationRef || '',
+    date: kind === 'SO' ? o.orderDate || o.poDate : o.poDate || o.createdAt,
+    value: Number(o.grandTotal) || 0, items,
+    text: `${no} ${o.orderId} ${kind === 'SO' ? o.customerName : o.vendorName} ${o.customerPO || ''} ${o.vendorRef || ''} ${items.map(it => `${itemName(it)} ${it.rate}`).join(' ')}` };
+}
+const prodText = x => (x.items.length ? `${x.items.slice(0, 2).map(it => `${itemName(it)} @ ${amt(it.rate)}`).join(', ')}${x.items.length > 2 ? ` +${x.items.length - 2} more` : ''}` : '—');
+
+/* type-to-search order box: a wide list with order no., id, party, client PO / PO no., date, products with rate and value */
+function OrderPicker({ value, list, onPick }) {
+  const [q, setQ] = useState(value || '');
+  const [open, setOpen] = useState(false);
+  const [idx, setIdx] = useState(0);
+  const ref = React.useRef(null);
+  useEffect(() => { setQ(value || ''); }, [value]);
+  useEffect(() => {
+    if (!open) return;
+    const down = e => { if (!ref.current?.contains(e.target)) { setOpen(false); setQ(value || ''); } };
+    document.addEventListener('mousedown', down); return () => document.removeEventListener('mousedown', down);
+  }, [open, value]);
+  const w = words(open ? q : '');
+  const shown = list.filter(x => hit(x.text, w)).slice(0, 80);
+  const pick = x => { onPick(x); setQ(x.label); setOpen(false); };
+  const key = e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setIdx(i => Math.min(shown.length - 1, i + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(0, i - 1)); }
+    else if (e.key === 'Enter' && open && shown[idx]) { e.preventDefault(); pick(shown[idx]); }
+    else if (e.key === 'Escape') { setOpen(false); setQ(value || ''); }
+  };
+  return (
+    <div className="jo-pk" ref={ref}>
+      <input value={q} placeholder="Search order no., client / vendor, client PO, product, rate…" aria-label="Order" autoComplete="off"
+        onFocus={() => { setOpen(true); setIdx(0); }} onChange={e => { setQ(e.target.value); setOpen(true); setIdx(0); }} onKeyDown={key} />
+      {open && (
+        <div className="jo-list" role="listbox">
+          {!shown.length ? <div className="jo-none">No order matches.</div> : (
+            <table><thead><tr><th>Type</th><th>Order No.</th><th>Order ID</th><th>Client / Vendor</th><th>Client PO / Ref.</th><th>Date</th><th>Products @ rate</th><th className="r">Value ₹</th></tr></thead>
+              <tbody>{shown.map((x, i) => (
+                <tr key={x.key} role="option" aria-selected={i === idx} className={`${i === idx ? 'on' : ''}${x.mine ? ' mine' : ''}`} onMouseEnter={() => setIdx(i)} onMouseDown={e => { e.preventDefault(); pick(x); }}>
+                  <td><span className={`jo-k ${x.kind}`}>{x.kind}</span></td><td className="b">{x.no}</td><td>{x.id}</td>
+                  <td>{x.party || '—'}{x.mine && <small> · in the entries</small>}</td><td>{x.ref || '—'}{x.file && <small> · SO {x.file}</small>}</td>
+                  <td className="nw">{dmy(x.date) || '—'}</td><td className="pr">{prodText(x)}</td><td className="r nw">{amt(x.value)}</td>
+                </tr>))}</tbody></table>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* the linked order in full: header details and every product with qty, rate, GST and amount */
+function OrderCard({ x }) {
+  const o = x.o, so = x.kind === 'SO';
+  const kv = [['Order No.', x.no], ['Order ID', x.id], [so ? 'Client' : 'Vendor', x.party], [so ? 'Client PO' : 'Vendor ref.', x.ref],
+    [so ? 'Client PO date' : 'Sales order', so ? dmy(o.poDate) : x.file], [so ? 'Order date' : 'PO date', dmy(x.date)], ['Status', String(o.status || '').toUpperCase()], ['Order value ₹', amt(x.value)]].filter(r => r[1]);
+  return (
+    <div className="sf-card">
+      <div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>{so ? 'Sales order' : 'Purchase order'} {x.no}</b><span className="grow" /><span style={{ fontSize: 11.5 }}>{x.items.length} product{x.items.length === 1 ? '' : 's'}</span></div>
+      <div className="jo-kv">{kv.map(([k, val]) => <div key={k}><small>{k}</small><b>{val}</b></div>)}</div>
+      <table className="ac-lines jo-it"><thead><tr><th style={{ width: 34 }}>#</th><th>Product</th><th>HSN</th><th className="r">Qty</th><th>Unit</th><th className="r">Rate ₹</th><th className="r">GST %</th><th className="r">Amount ₹</th></tr></thead>
+        <tbody>{x.items.length ? x.items.map((it, i) => (
+          <tr key={i}><td style={{ textAlign: 'center', color: '#667085' }}>{i + 1}</td><td>{itemName(it)}{it.description && it.itemName && it.description !== it.itemName && <small style={{ display: 'block', color: '#667085' }}>{it.description}</small>}</td>
+            <td>{it.hsnCode || '—'}</td><td className="r">{it.qty}</td><td>{it.unit || ''}</td><td className="r">{amt(it.rate)}</td><td className="r">{it.gstPercent ?? it.gst ?? ''}</td><td className="r">{amt(itemAmt(it))}</td></tr>))
+          : <tr><td colSpan={8} style={{ textAlign: 'center', color: '#98A2B3', padding: 10 }}>No products on this order.</td></tr>}</tbody>
+        <tfoot><tr><td /><td colSpan={6} style={{ textAlign: 'right' }}>Taxable {amt(x.items.reduce((t, it) => t + itemAmt(it), 0))} · GST {amt(o.totalGST)} · Order value</td><td className="r">{amt(x.value)}</td></tr></tfoot>
+      </table>
+    </div>
+  );
+}
+
 function JournalForm({ companyId, edit, onSaved, onCancel }) {
   const e0 = edit || {};
   const [v, setV] = useState(() => ({ date: e0.date || today(), type: e0.type || 'office', refNo: e0.refNo || '', narration: e0.narration || '',
@@ -162,20 +251,17 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
   const setLine = (k, f, x) => setLines(ls => ls.map(l => (l.k !== k ? l : f === 'dr' ? { ...l, dr: x, cr: x ? '' : l.cr } : f === 'cr' ? { ...l, cr: x, dr: x ? '' : l.dr } : { ...l, [f]: x })));
   const dr = r2(lines.reduce((t, l) => t + (Number(l.dr) || 0), 0)), cr = r2(lines.reduce((t, l) => t + (Number(l.cr) || 0), 0));
   const diff = r2(dr - cr), balanced = Math.abs(diff) < 0.01 && dr > 0;
-  /* orders to link: the orders of the client / vendor typed in the lines come first (e.g. TDS the client cut → that client's sales orders) */
+  /* orders to link (with party, client PO / PO no., date, products) — the orders of the client / vendor in the entries come first */
   const partyKey = lines.map(l => pnorm(l.ledger)).filter(Boolean).join('|');
-  const orderGroups = useMemo(() => {
+  const orderList = useMemo(() => {
     const parties = new Set(partyKey.split('|').filter(Boolean));
-    const so = orders.so.filter(o => o.status !== 'cancelled').map(o => ({ key: `SO:${o.orderId}`, label: String(o.orderNo || '').trim() || `SO ${o.orderId}`, sub: [o.customerName, o.customerPO && `Client PO ${o.customerPO}`].filter(Boolean).join(' · '), party: o.customerName || '', no: String(o.orderNo || '').trim() || String(o.orderId) }));
-    const po = orders.po.filter(o => o.status !== 'cancelled').map(o => ({ key: `PO:${o.orderId}`, label: o.poNo || o.poNumber || `PO ${o.orderId}`, sub: o.vendorName || '', party: o.vendorName || '', no: o.poNo || o.poNumber || String(o.orderId) }));
-    const mine = x => parties.has(pnorm(x.party));
-    return [
-      { group: 'Orders of the party in the entries', items: [...so, ...po].filter(mine) },
-      { group: 'Sales Orders', items: so.filter(x => !mine(x)) },
-      { group: 'Purchase Orders', items: po.filter(x => !mine(x)) },
-    ].filter(g => g.items.length);
+    const soNo = {}; orders.so.forEach(o => { soNo[String(o.orderId)] = String(o.orderNo || '').trim(); });
+    const so = orders.so.filter(o => o.status !== 'cancelled').map(o => orderRow('SO', o));
+    const po = orders.po.filter(o => o.status !== 'cancelled').map(o => ({ ...orderRow('PO', o), file: soNo[String(o.linkedSalesOrderId)] || '' }));
+    return [...so, ...po].map(x => ({ ...x, mine: parties.has(pnorm(x.party)) }))
+      .sort((p, q) => (q.mine - p.mine) || String(q.date || '').localeCompare(String(p.date || '')));
   }, [orders, partyKey]);
-  const order = orderGroups.flatMap(g => g.items).find(o => o.key === v.orderKey) || (v.orderKey && e0.orderId ? { key: v.orderKey, label: e0.orderNo, no: e0.orderNo } : null);
+  const order = orderList.find(o => o.key === v.orderKey) || (v.orderKey && e0.orderId ? { key: v.orderKey, label: e0.orderNo, no: e0.orderNo, kind: v.orderKey.split(':')[0], items: [] } : null);
 
   const save = async status => {
     if (!v.date || !v.narration.trim()) return setMsg({ k: 'err', t: 'Enter the date and the narration.' });
@@ -205,14 +291,15 @@ function JournalForm({ companyId, edit, onSaved, onCancel }) {
           <table className="sf-kv"><tbody>
             <tr><th>Date <i>*</i></th><td><input type="date" value={v.date} onChange={set('date')} /></td></tr>
             <tr><th>Type</th><td><select value={v.type} onChange={e => { const t = e.target.value; setV(o => ({ ...o, type: t, orderKey: t === 'order' ? o.orderKey : '' })); setMsg(null); }}>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td></tr>
-            <tr><th>Order {v.type === 'order' && <i>*</i>}</th><td><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><div style={{ flex: 1 }}><Picker value={order ? order.label : ''} groups={orderGroups} placeholder="Search SO / PO no., client or vendor…" ariaLabel="Order" onPick={o => { setV(x => ({ ...x, orderKey: o.key, type: 'order' })); setMsg(null); }} /></div>
+            <tr><th>Order {v.type === 'order' && <i>*</i>}</th><td><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><div style={{ flex: 1 }}><OrderPicker value={order ? order.label : ''} list={orderList} onPick={o => { setV(x => ({ ...x, orderKey: o.key, type: 'order' })); setMsg(null); }} /></div>
               {order && <button type="button" className="ac-x" title="Remove the order link" aria-label="Remove the order link" onClick={() => setV(x => ({ ...x, orderKey: '', type: x.type === 'order' ? 'office' : x.type }))}>×</button>}</div>
-              {order && order.sub && <small style={{ color: '#667085' }}>{order.key.startsWith('SO:') ? 'Sales order' : 'Purchase order'} · {order.sub}{order.key.startsWith('SO:') ? ' — counts as received on this order' : ''}</small>}</td></tr>
+              {order && <small style={{ color: '#667085' }}>{order.kind === 'SO' ? 'Sales order — counts as received on this order' : 'Purchase order — counts as paid on this PO'}</small>}</td></tr>
             <tr><th>Ref. No.</th><td><input value={v.refNo} onChange={set('refNo')} placeholder="Optional" /></td></tr>
           </tbody></table></div>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="info" size={13} /></span><b>Narration <i style={{ color: '#fff' }}>*</i></b></div>
           <div style={{ padding: 8 }}><textarea className="ac-ta" style={{ minHeight: 96 }} value={v.narration} onChange={set('narration')} placeholder="e.g. Being TDS deducted on contractor bill…" autoFocus={!edit} /></div></div>
       </div>
+      {order && order.o && <OrderCard x={order} />}
       <div className="sf-card">
         <div className="sf-ch"><span className="ico"><Svg name="swap" size={13} /></span><b>Entries</b><span className="grow" />
           <span className="ac-bal" style={{ background: balanced ? '#ECFDF3' : '#FEF3F2', color: balanced ? '#067647' : '#B42318' }}>{balanced ? '✓ Balanced' : dr || cr ? `Difference ₹ ${amt(Math.abs(diff))}` : 'Not balanced'}</span>

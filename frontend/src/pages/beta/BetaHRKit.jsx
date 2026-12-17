@@ -7,8 +7,7 @@ import { openPreview } from './printKit';
    (Expense rights) have it — the same people who had the classic HR page. */
 export const hrCan = (user, action) => {
   if (!user) return false;
-  if (user.role === 'admin' || user.permissions == null || user.permissions.hr) return can(user, 'hr', action);
-  return can(user, 'accExpense', action === 'delete' ? 'edit' : action);
+  return can(user, 'hr', action);   // only the HR permission (Expense no longer opens HR)
 };
 
 export const EMP_STATUS = ['Active', 'On notice', 'Left'];

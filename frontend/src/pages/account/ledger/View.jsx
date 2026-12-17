@@ -131,6 +131,60 @@ export const printNarration = (e) => {
 /* Print individual ledger statements (one per page) — same format as the Sales Order print:
    one outer box whose sections share their borders, section headers, "Label : Value" rows,
    then the statement (column lines only), totals row, "End of Statement" and printed-by line. */
+/* runs inside the printed ledger: splits each statement into A4 pages by the row heights — every page is closed
+   with "Closing Balance c/f" (debit / credit so far and the balance) and the next page opens with "Opening Balance b/f"
+   and the column heads, each page in its own box; the total and closing lines come on the last page */
+const LEDGER_PAGER = `(function(){
+  function split(){
+    var MM = 96 / 25.4, PH = Math.floor(281 * MM) - 18;
+    var pgs = document.querySelectorAll('.page');
+    for (var p = 0; p < pgs.length; p++) {
+      var pg = pgs[p]; if (pg.getAttribute('data-paged')) continue; pg.setAttribute('data-paged', '1');
+      var outer = pg.querySelector('table.outer'), flow = outer && outer.querySelector('tr.flow'), stmt = flow && flow.querySelector('table.stmt');
+      if (!stmt || !stmt.tBodies[0]) continue;
+      var body = stmt.tBodies[0], rows = [].slice.call(body.rows), thead = stmt.tHead, tfoot = stmt.tFoot;
+      var H = function (el) { return el ? el.getBoundingClientRect().height : 0; };
+      var top = pg.getBoundingClientRect().top, y0 = thead.getBoundingClientRect().bottom - top, thH = H(thead);
+      var hs = rows.map(H), after = [], n = flow.nextElementSibling;
+      while (n) { after.push(n); n = n.nextElementSibling; }
+      var tail = H(tfoot) + after.reduce(function (t, e) { return t + H(e); }, 0) + 4, cfH = Math.max(24, hs[0] || 24) + 2;
+      var chunks = [], cur = [], used = 0, avail = PH - y0;
+      for (var i = 0; i < rows.length; i++) {
+        var need = hs[i] + (i === rows.length - 1 ? tail : cfH);
+        if (cur.length && used + need > avail) { chunks.push(cur); cur = []; used = 0; avail = PH - 2 - thH - cfH; }
+        cur.push(rows[i]); used += hs[i];
+      }
+      if (cur.length && used + tail > avail) { chunks.push(cur); cur = []; }
+      chunks.push(cur);
+      if (chunks.length < 2) continue;
+      var line = function (label, r) {
+        var tr = document.createElement('tr'); tr.className = 'cf';
+        tr.innerHTML = '<td colspan="5" style="text-align:right">' + label + '</td><td class="num">' + r.getAttribute('data-dr') + '</td><td class="num">' + r.getAttribute('data-cr') + '</td><td class="num">' + r.getAttribute('data-bal') + '</td>';
+        return tr;
+      };
+      var last = function (c) { return c[c.length - 1]; };
+      var prevLast = last(chunks[0]);
+      for (var k = 1; k < chunks.length; k++) chunks[k].forEach(function (r) { r.parentNode.removeChild(r); });
+      body.appendChild(line('Closing Balance c/f (page 1 → 2)', prevLast));
+      if (tfoot) tfoot.parentNode.removeChild(tfoot);
+      after.forEach(function (e) { e.parentNode.removeChild(e); });
+      for (var c = 1; c < chunks.length; c++) {
+        var box = document.createElement('div'); box.className = 'cont';
+        box.innerHTML = '<table class="outer"><tbody><tr class="flow"><td colspan="2" style="padding:0"><table class="stmt"><tbody></tbody></table></td></tr></tbody></table>';
+        var st = box.querySelector('table.stmt'), tb = st.tBodies[0], ob = box.querySelector('table.outer').tBodies[0];
+        st.insertBefore(thead.cloneNode(true), tb);
+        tb.appendChild(line('Opening Balance b/f (from page ' + c + ')', prevLast));
+        chunks[c].forEach(function (r) { tb.appendChild(r); });
+        if (c < chunks.length - 1) { prevLast = last(chunks[c]); tb.appendChild(line('Closing Balance c/f (page ' + (c + 1) + ' → ' + (c + 2) + ')', prevLast)); }
+        else { if (tfoot) st.appendChild(tfoot); after.forEach(function (e) { ob.appendChild(e); }); }
+        pg.appendChild(box);
+      }
+    }
+  }
+  function go(){ try { split(); } catch (e) { /* leave the statement as one table */ } }
+  if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
+})();`;
+
 export const ledgerStatementsHtml = (selected, company, user, { button = true } = {}) => {
   const pt  = now();
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
@@ -158,10 +212,10 @@ export const ledgerStatementsHtml = (selected, company, user, { button = true } 
     const sumDr   = entries.reduce((t,e)=>t+(e.debit||0), 0);
     const sumCr   = entries.reduce((t,e)=>t+(e.credit||0), 0);
     const drcr    = v => (v >= 0 ? 'Dr' : 'Cr');
-    let running = opening;
+    let running = opening, cumDr = 0, cumCr = 0;
     const trows = entries.map((e,i) => {
-      running += (e.debit||0)-(e.credit||0);
-      return `<tr>
+      running += (e.debit||0)-(e.credit||0); cumDr += e.debit||0; cumCr += e.credit||0;
+      return `<tr data-dr="${fmt2(cumDr)}" data-cr="${fmt2(cumCr)}" data-bal="${fmt2(Math.abs(running))} ${running>=0?'Dr':'Cr'}">
         <td style="text-align:center">${i+1}</td>
         <td style="white-space:nowrap">${fmtD(e.date)}</td>
         <td style="white-space:nowrap">${e.fileNo ? esc(e.fileNo) : '—'}</td>
@@ -179,7 +233,7 @@ export const ledgerStatementsHtml = (selected, company, user, { button = true } 
             <th>Narration / Description</th><th style="width:82px">Transaction Type</th>
             <th style="width:84px">Debit (₹)</th><th style="width:84px">Credit (₹)</th><th style="width:100px">Closing Bal. (₹)</th>
           </tr></thead>
-          <tbody><tr>
+          <tbody><tr data-dr="${fmt2(0)}" data-cr="${fmt2(0)}" data-bal="${fmt2(Math.abs(opening))} ${drcr(opening)}">
             <td></td><td style="white-space:nowrap">${from ? fmtD(from) : ''}</td><td></td>
             <td style="font-weight:bold">Opening Balance</td><td></td><td></td><td></td>
             <td class="num" style="font-weight:bold">${fmt2(Math.abs(opening))} ${drcr(opening)}</td>
@@ -265,13 +319,17 @@ export const ledgerStatementsHtml = (selected, company, user, { button = true } 
     .stmt tr > :first-child{border-left:none}
     .stmt tr > :last-child{border-right:none}
     .num{text-align:right;white-space:nowrap}
+    .page{width:194mm;margin:0 auto}
+    .stmt tr.cf td{font-weight:bold;background:#f3f3f3;border-top:1px solid #000;border-bottom:1px solid #000}
+    .cont{margin-top:14px;page-break-before:always;break-before:page}
     .btn{background:#133d80;color:#fff;border:none;padding:8px 20px;border-radius:5px;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:14px}
-    @media print{.btn{display:none}body{padding:0}@page{margin:8mm;size:A4 portrait}tr{page-break-inside:avoid;break-inside:avoid}.outer > tbody > tr.flow{page-break-inside:auto;break-inside:auto}.stmt tfoot{display:table-row-group}}
+    @media print{.btn{display:none}body{padding:0}.cont{margin-top:0}@page{margin:8mm;size:A4 portrait}tr{page-break-inside:avoid;break-inside:avoid}.outer > tbody > tr.flow{page-break-inside:auto;break-inside:auto}.stmt tfoot{display:table-row-group}}
   `;
   const title = selected.length === 1 ? `Ledger ${esc(selected[0].ledger)}` : 'Ledger Statements';
   return withPrintFont(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${title}</title><style>${css}</style></head><body>
   ${button ? '<button class="btn" onclick="window.print()">🖨️ Print / Save as PDF</button>' : ''}
   ${pages.join('')}
+  <script>${LEDGER_PAGER}</script>
   </body></html>`);
 };
 const printSelectedLedgers = (selected, company, user, win) => {

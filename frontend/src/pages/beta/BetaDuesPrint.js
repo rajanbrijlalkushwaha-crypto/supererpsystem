@@ -25,22 +25,23 @@ const PAY = { paid: 'Cleared', part: 'Part Paid', unpaid: 'Unpaid' };
 export const cnCounts = cn => cn && !['cancelled', 'deleted', 'rejected'].includes(String(cn.status || '').toLowerCase());
 export const cnOrderOf = (cn, billOrder) => String(cn.orderId || billOrder[String(cn.linkedBillId || '')] || '');
 
-/* order journals on a sales order (e.g. TDS the client cut) count as received — posted or awaiting approval, like receipts.
- * Amount = what the client's ledger is credited in it; if the client's ledger is not in it, the journal total.
- * jvByOrder(journals, orders) → { orderId: { amount, pending, list } } */
-const nm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-export const jvCounts = j => !!(j && j.type === 'order' && String(j.orderLinkType || '').toUpperCase() === 'SO' && j.orderId && ['posted', 'pending'].includes(j.status));
-export const jvAmtFor = (j, party) => {
-  const p = nm(party), mine = p ? (j.entries || []).filter(e => nm(e.ledger) === p) : [];
-  if (mine.length) return Math.max(0, Math.round(mine.reduce((s, e) => s + n(e.credit) - n(e.debit), 0) * 100) / 100);
-  return Math.min(n(j.totalDebit), n(j.totalCredit));
+/* order journals (TDS cut, LD deduction, round off … linked to an order in Journal) count against that order —
+ * on a sales order as received, on a purchase order as paid; posted or awaiting approval, like receipts / payments.
+ * Amount = the journal total (debit = credit). kind 'SO' | 'PO' (an old journal with no link type is a PO one).
+ * jvByOrder(journals, orders, kind) → { orderId: { amount, pending, list } } */
+const jvKind = j => String(j.orderLinkType || 'PO').toUpperCase();
+export const jvCounts = (j, kind = 'SO') => !!(j && j.type === 'order' && j.orderId && jvKind(j) === kind && ['posted', 'pending'].includes(j.status));
+export const jvAmtFor = j => {
+  const e = j.entries || [];
+  const dr = n(j.totalDebit) || e.reduce((s, x) => s + n(x.debit), 0), cr = n(j.totalCredit) || e.reduce((s, x) => s + n(x.credit), 0);
+  return Math.round(Math.min(dr, cr) * 100) / 100;
 };
-export const jvByOrder = (journals, orders) => {
-  const party = {}; (orders || []).forEach(o => { party[String(o.orderId)] = o.customerName || o.clientName || o.party || ''; });
+export const jvByOrder = (journals, orders, kind = 'SO') => {
+  const ids = new Set((orders || []).map(o => String(o.orderId)));
   const m = {};
-  (journals || []).filter(jvCounts).forEach(j => {
-    const k = String(j.orderId), a = jvAmtFor(j, party[k]);
-    if (!(k in party) || a <= 0) return;
+  (journals || []).filter(j => jvCounts(j, kind)).forEach(j => {
+    const k = String(j.orderId), a = jvAmtFor(j);
+    if (!ids.has(k) || a <= 0) return;
     const x = m[k] = m[k] || { amount: 0, pending: 0, list: [] };
     x.amount = Math.round((x.amount + a) * 100) / 100; if (j.status === 'pending') x.pending = Math.round((x.pending + a) * 100) / 100;
     x.list.push({ journalId: j.journalId, date: j.date, amount: a, status: j.status, narration: j.narration || '' });
@@ -453,7 +454,7 @@ export async function printPoAdvice({ r, so, payments, vendor, company, user, ba
       <td class="r">${amt(a)}</td><td class="c">${g ? num(g) + '%' : '—'}</td><td class="r">${amt(a * g / 100)}</td><td class="r">${amt(a + a * g / 100)}</td></tr>`;
   }).join('');
   const pays = payments.map((x, i) => `<tr class="pr"><td class="c">${i + 1}</td><td class="c">${d(x.transactionDate || x.date)}</td><td>${esc(x.paymentId)}${x.status === 'pending' ? ' <i>(awaiting approval)</i>' : ''}</td><td>${esc(x.paymentMode || '')}</td>
-    <td>${esc(x.referenceNo || x.reference || '')}</td><td>${esc(bankName(x.bankId))}</td><td class="r">${amt(x.forPo)}</td></tr>`).join('');
+    <td>${esc(x.referenceNo || x.reference || '')}</td><td>${x.paymentMode === 'Journal' ? '—' : esc(bankName(x.bankId))}</td><td class="r">${amt(x.forPo)}</td></tr>`).join('');
   const vName = p.vendorName || v.vendorName || '';
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(p.vendorName)}<title>PO Advice ${esc(poNo)}</title>

@@ -75,10 +75,12 @@ export const MODULES = [
 
   /* Communication */
   { key:'communication',   label:'Communication Logs',       group:'Communication',  navKey:'communication', actions:['view','create','edit','delete'] },
+  { key:'whatsapp',        label:'WhatsApp',                 group:'Communication',  navKey:'communication', actions:['view','create'] },
 
   /* Other */
   { key:'approvals',       label:'Approvals',                group:'Other',          navKey:'approvals',     actions:['view','approve'] },
   { key:'passwords',       label:'Password Manager',         group:'Other',          navKey:'passwords',     actions:['view','create','edit','delete'] },
+  { key:'office',          label:'Office Suite (Word / Excel / Letterheads)', group:'Other', navKey:'office', actions:['view','create','edit','delete'] },
   { key:'tally',           label:'Tally Import',             group:'Other',          navKey:'finance',       actions:['view','create'] },
 
   /* Admin */

@@ -107,20 +107,20 @@ const EXTRA_PAGES = [
 ];
 /* side nav buttons — added one by one as decided */
 const SIDE_NAV = [
-  { key: 'so', label: 'Sales Order', icon: 'file', perm: 'salesOrder',
+  { key: 'so', label: 'Sales Order', icon: 'file', perms: ['client', 'salesOrder', 'salesBill', 'accReceipt', 'accDeposit', 'accDues'],
     sub: [
-      { label: 'Client', path: '/beta/client' },
-      { label: 'Order', path: '/beta/order' }, { label: 'Proforma Invoice', path: '/beta/proforma' }, { label: 'Receipt', path: '/beta/receipt' }, { label: 'Sales', path: '/beta/sales' }, { label: 'Delivery Challan', path: '/beta/delivery-challan' }, { label: 'Return Note', path: '/beta/return-note' },
-      { label: 'Warranty Certificate', path: '/beta/warranty' }, { label: 'Completion Certificate', path: '/beta/completion' }, { label: 'BG / FD / SD', path: '/beta/bank-guarantee', perm: 'accDeposit' }, { label: 'Dues', path: '/beta/dues' },
+      { label: 'Client', path: '/beta/client', perm: 'client' },
+      { label: 'Order', path: '/beta/order', perm: 'salesOrder' }, { label: 'Proforma Invoice', path: '/beta/proforma', perm: 'salesOrder' }, { label: 'Receipt', path: '/beta/receipt', perm: 'accReceipt' }, { label: 'Sales', path: '/beta/sales', perm: 'salesBill' }, { label: 'Delivery Challan', path: '/beta/delivery-challan', perm: 'salesBill' }, { label: 'Return Note', path: '/beta/return-note', perm: 'salesBill' },
+      { label: 'Warranty Certificate', path: '/beta/warranty', perm: 'salesOrder' }, { label: 'Completion Certificate', path: '/beta/completion', perm: 'salesOrder' }, { label: 'BG / FD / SD', path: '/beta/bank-guarantee', perm: 'accDeposit' }, { label: 'Dues', path: '/beta/dues', perm: 'accDues' },
     ] },
-  { key: 'po', label: 'Purchase Order', icon: 'cart', perm: 'purchaseOrder',
+  { key: 'po', label: 'Purchase Order', icon: 'cart', perms: ['vendor', 'purchaseOrder', 'purchaseBill', 'accPayment', 'accDues'],
     sub: [
-      { label: 'Vendor', path: '/beta/vendor' }, { label: 'PO', path: '/beta/po' }, { label: 'Payment', path: '/beta/payment' }, { label: 'Purchase', path: '/beta/purchase-bill' }, { label: 'Goods Receipt', path: '/beta/grn' }, { label: 'Return to Vendor', path: '/beta/return-vendor' }, { label: 'Dues', path: '/beta/purchase-dues' },
+      { label: 'Vendor', path: '/beta/vendor', perm: 'vendor' }, { label: 'PO', path: '/beta/po', perm: 'purchaseOrder' }, { label: 'Payment', path: '/beta/payment', perm: 'accPayment' }, { label: 'Purchase', path: '/beta/purchase-bill', perm: 'purchaseBill' }, { label: 'Goods Receipt', path: '/beta/grn', perm: 'purchaseOrder' }, { label: 'Return to Vendor', path: '/beta/return-vendor', perm: 'purchaseBill' }, { label: 'Dues', path: '/beta/purchase-dues', perm: 'accDues' },
     ] },
   { key: 'job', label: 'Jobcode', icon: 'folder', perm: 'project', path: '/beta/jobcode' },
   { key: 'mfg', label: 'Manufacturing', icon: 'factory', perm: 'mfgOrders',
     sub: [
-      { label: 'Job Sheet', path: '/beta/mfg/job-sheet', perm: 'jobSheets' }, { label: 'BOM', path: '/beta/mfg/bom', perm: 'mfgOrders' }, { label: 'Raw Material', path: '/beta/mfg/raw-material' },
+      { label: 'Job Sheet', path: '/beta/mfg/job-sheet', perm: 'jobSheets' }, { label: 'BOM', path: '/beta/mfg/bom', perm: 'mfgOrders' }, { label: 'Raw Material', path: '/beta/mfg/raw-material', perm: 'mfgOrders' },
       { label: 'Material Issue / Return', path: '/beta/mfg/issue', perm: 'jobSheets' }, { label: 'Planning (MRP)', path: '/beta/mfg/mrp', perm: 'mfgOrders' },
       { label: 'QC Inspection', path: '/beta/mfg/qc', perm: 'jobSheets' }, { label: 'Production Cost', path: '/beta/mfg/cost', perm: 'mfgOrders' },
     ] },
@@ -155,8 +155,8 @@ const SIDE_NAV = [
     sub: [
       { label: 'Policies', path: '/beta/insurance/policies' }, { label: 'Claims', path: '/beta/insurance/claims' },
     ] },
-  { key: 'wa', label: 'WhatsApp', icon: 'mail', path: '/beta/whatsapp' },
-  { key: 'office', label: 'Office Suite', icon: 'file',
+  { key: 'wa', label: 'WhatsApp', icon: 'mail', perm: 'whatsapp', path: '/beta/whatsapp' },
+  { key: 'office', label: 'Office Suite', icon: 'file', perm: 'office',
     sub: [
       { label: 'Documents', path: '/beta/office' }, { label: 'Word — Letter', path: '/beta/office/word' }, { label: 'Excel — Sheet', path: '/beta/office/excel' }, { label: 'Letterheads', path: '/beta/office/letterheads' },
     ] },
@@ -169,6 +169,12 @@ const SIDE_NAV = [
       { label: 'Users', path: '/beta/admin/users', perm: 'userMgmt' },
     ] },
 ];
+/* the permission a beta page needs — from the side nav (a sub page without its own uses its menu's), longest path first */
+const PATH_PERMS = SIDE_NAV.flatMap(n => [...(n.path ? [[n.path, n.perm]] : []), ...(n.sub || []).map(x => [x.path, x.perm || n.perm])])
+  .concat(EXTRA_PAGES.map(x => [x.path, x.perm]))
+  .map(([p, perm]) => [String(p || '').split('?')[0], perm]).filter(([p, perm]) => p && perm)
+  .sort((a, b) => b[0].length - a[0].length);
+const permOfPath = p => { const hit = PATH_PERMS.find(([x]) => p === x || p.startsWith(x + '/')); return hit ? hit[1] : null; };
 const allowed = (user, perm) => (perm === 'admin' ? user?.role === 'admin' : perm === 'insurance' ? insCan(user, 'view') : perm === 'hr' ? hrCan(user, 'view') : can(user, perm, 'view'));
 
 const initials = s => (s || '').replace(/^M\/s\.?\s*/i, '').split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'U';
@@ -348,7 +354,9 @@ export default function BetaShell() {
 
   const [menu, setMenu] = useState(null);   // 'co' | 'me'
   const sideNav = useMemo(() => SIDE_NAV.filter(n => (n.perms ? n.perms.some(p => allowed(user, p)) : !n.perm || allowed(user, n.perm)))
-    .map(n => (n.sub ? { ...n, sub: n.sub.filter(x => !x.perm || allowed(user, x.perm)) } : n)), [user]);
+    .map(n => (n.sub ? { ...n, sub: n.sub.filter(x => allowed(user, x.perm || n.perm)) } : n)).filter(n => !n.sub || n.sub.length), [user]);
+  /* the page open now: a page this user may not open shows a note instead (typed URL, old bookmark, shortcut) */
+  const blockedPage = useMemo(() => { const need = permOfPath(pathname); return need && !allowed(user, need) ? need : null; }, [pathname, user]);
   const [openNav, setOpenNav] = useState({});   // the one side nav button whose sub menu is open (opening one closes the others)
   const inSub = (n, p) => (n.sub || []).some(x => x.path && (p === x.path || p.startsWith(x.path + '/')));
   useEffect(() => { SIDE_NAV.forEach(n => { if (inSub(n, pathname)) setOpenNav({ [n.key]: true }); }); }, [pathname]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -552,6 +560,13 @@ export default function BetaShell() {
             </div>);
         })()}
         <div className="bx-body">
+          {blockedPage ? (
+            <div style={{ padding: 40, textAlign: 'center', color: '#475467', font: `14px ${F}` }}>
+              <div style={{ fontSize: 34, marginBottom: 8 }}>🔒</div>
+              <b style={{ display: 'block', fontSize: 16, color: '#101828', marginBottom: 4 }}>You do not have access to this page.</b>
+              Ask your admin to allow it in Admin → Users → permissions.
+            </div>
+          ) : <>
           {(pathname === '/dashboard' || pathname === '/beta' || pathname === '/beta/') && <BetaDashboard key={`dash-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/notifications') && <BetaNotifications key={`ntf-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/client') && <BetaClients key={selectedCompany?.companyId || 'none'} />}
@@ -610,6 +625,7 @@ export default function BetaShell() {
               {pathname.startsWith('/beta/admin/users') && (allowed(user, 'userMgmt') ? <AdminUsers /> : <p>You do not have access to User Management.</p>)}
             </div>
           )}
+          </>}
         </div>
       </div>
     </div>

@@ -600,14 +600,9 @@ router.get('/dues', (req, res) => {
     const isSoJv = j => String(j.orderLinkType || '').toUpperCase() === 'SO';
     const orderJournals  = allOrderJournals.filter(j => j.status === 'posted' && !isSoJv(j));   // PO journals
     // SO journals (TDS the client cut etc.) count as received — posted or awaiting approval, like receipts;
-    // amount = what the client's ledger is credited, else the journal total
+    // amount = the journal total
     const soJournals = allOrderJournals.filter(j => isSoJv(j) && ['posted', 'pending'].includes(j.status));
-    const pn = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const soJvAmt = (j, party) => {
-      const mine = pn(party) ? (j.entries || []).filter(e => pn(e.ledger) === pn(party)) : [];
-      if (mine.length) return Math.max(0, mine.reduce((s, e) => s + (parseFloat(e.credit) || 0) - (parseFloat(e.debit) || 0), 0));
-      return Math.min(parseFloat(j.totalDebit) || 0, parseFloat(j.totalCredit) || 0);
-    };
+    const soJvAmt = j => Math.min(parseFloat(j.totalDebit) || 0, parseFloat(j.totalCredit) || 0);   // the journal total
     const soMap = {};
     salesOrders.forEach(so => { soMap[String(so.orderId || so.id)] = so; });
 
@@ -659,8 +654,7 @@ router.get('/dues', (req, res) => {
         );
         const paymentsReceived    = linkedPayments.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
         const securityDepositAmt  = linkedSecurityDeposits.reduce((s, d) => s + (parseFloat(d.amount) || 0), 0);
-        const party               = o.customerName || o.clientName || o.party || '';
-        const linkedJournals      = soJournals.filter(j => String(j.orderId) === String(oid)).map(j => ({ journalId: j.journalId, date: j.date, status: j.status, narration: j.narration || '', amount: soJvAmt(j, party) })).filter(j => j.amount > 0);
+        const linkedJournals      = soJournals.filter(j => String(j.orderId) === String(oid)).map(j => ({ journalId: j.journalId, date: j.date, status: j.status, narration: j.narration || '', amount: soJvAmt(j) })).filter(j => j.amount > 0);
         const journalReceived     = linkedJournals.reduce((s, j) => s + j.amount, 0);
         const received            = paymentsReceived + securityDepositAmt + journalReceived;
         const creditNotesAmt      = cnByOrder[String(oid)] || 0;
