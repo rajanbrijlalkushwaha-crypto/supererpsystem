@@ -248,8 +248,8 @@ export async function printOrderAdvice({ r, receipts, company, user, banks }) {
   const credit = n(r.credit ?? credited);   // the same credit notes the Dues list took off
   const rc = receipts.map((p, i) => `<tr><td class="c">${i + 1}</td><td class="c">${d(p.transactionDate || p.date)}</td><td>${esc(p.paymentId)}</td><td>${esc(p.paymentMode || '')}</td>
     <td>${esc(p.referenceNo || p.reference || '')}</td><td>${esc(bankName(p.bankId))}</td><td class="r">${amt(p.amount)}</td></tr>`).join('')
-    + (r.jvList || []).map((j, i) => `<tr><td class="c">${receipts.length + i + 1}</td><td class="c">${d(j.date)}</td><td>JV #${esc(j.journalId)}</td><td>Journal${j.status === 'pending' ? ' (awaiting approval)' : ''}</td>
-    <td>${esc(j.narration)}</td><td>—</td><td class="r">${amt(j.amount)}</td></tr>`).join('');
+    + (r.jvList || []).map((j, i) => `<tr><td class="c">${receipts.length + i + 1}</td><td class="c">${d(j.date)}</td><td>JV #${esc(j.journalId)}</td><td>Journal</td>
+    <td>${esc(j.narration)}</td><td>TDS</td><td class="r">${amt(j.amount)}</td></tr>`).join('');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(o.customerName || o.party)}<title>Order Advice ${esc(o.orderNo || o.orderId)}</title>
 <style>${ADV_CSS}${OA_CSS}</style></head><body>
@@ -453,8 +453,8 @@ export async function printPoAdvice({ r, so, payments, vendor, company, user, ba
     return `<tr class="it"><td></td><td>${esc(c.chargeType || 'Charge')}${c.description ? ` — ${esc(c.description)}` : ''}</td><td></td><td></td><td></td>
       <td class="r">${amt(a)}</td><td class="c">${g ? num(g) + '%' : '—'}</td><td class="r">${amt(a * g / 100)}</td><td class="r">${amt(a + a * g / 100)}</td></tr>`;
   }).join('');
-  const pays = payments.map((x, i) => `<tr class="pr"><td class="c">${i + 1}</td><td class="c">${d(x.transactionDate || x.date)}</td><td>${esc(x.paymentId)}${x.status === 'pending' ? ' <i>(awaiting approval)</i>' : ''}</td><td>${esc(x.paymentMode || '')}</td>
-    <td>${esc(x.referenceNo || x.reference || '')}</td><td>${x.paymentMode === 'Journal' ? '—' : esc(bankName(x.bankId))}</td><td class="r">${amt(x.forPo)}</td></tr>`).join('');
+  const pays = payments.map((x, i) => `<tr class="pr"><td class="c">${i + 1}</td><td class="c">${d(x.transactionDate || x.date)}</td><td>${esc(x.paymentId)}</td><td>${esc(x.paymentMode || '')}</td>
+    <td>${esc(x.referenceNo || x.reference || '')}</td><td>${x.paymentMode === 'Journal' ? 'TDS' : esc(bankName(x.bankId))}</td><td class="r">${amt(x.forPo)}</td></tr>`).join('');
   const vName = p.vendorName || v.vendorName || '';
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(p.vendorName)}<title>PO Advice ${esc(poNo)}</title>

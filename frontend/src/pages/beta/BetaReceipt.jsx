@@ -496,7 +496,7 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
                     <td className="r">{amt(r.value)}</td>
                     <td>{r.pis.length ? <div className="rc-pis">{r.pis.map(p => <span key={p.piId}><b>{p.piNo || p.piId}</b> · {dash(p.milestone)} · {amt(p.amount)}</span>)}</div> : <span className="rc-mut">No PI</span>}</td>
                     <td className="r">{r.pis.length ? amt(r.piTotal) : '—'}</td>
-                    <td className="r">{amt(r.received)}{r.jv.amount > 0.005 && <small className="rc-mut" style={{ display: 'block' }} title={r.jv.list.map(x => `JV #${x.journalId} ₹ ${amt(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}>incl. TDS / JV {amt(r.jv.amount)}</small>}</td>
+                    <td className="r">{amt(r.received)}{r.jv.amount > 0.005 && <small className="rc-mut" style={{ display: 'block' }} title={r.jv.list.map(x => `JV #${x.journalId} ₹ ${amt(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}>incl. TDS Rs. {amt(r.jv.amount)}</small>}</td>
                     <td className={`r${r.piDue > 0 ? ' rc-due' : ''}`}>{r.pis.length ? amt(r.piDue) : '—'}</td>
                     <td className="r">{amt(r.bal)}</td>
                     <td className="r">

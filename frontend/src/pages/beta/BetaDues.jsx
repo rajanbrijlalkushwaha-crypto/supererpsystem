@@ -308,7 +308,7 @@ export default function BetaDues() {
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); setNote(null); setRcFor(r.o.orderId); } }}>
                               {num(r.received)}
                             </button>
-                            {r.jv > 0.005 && <div className="du-cn" title={`Included in received — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS / JV {num(r.jv)}</div>}
+                            {r.jv > 0.005 && <div className="du-cn" style={{ whiteSpace: 'normal' }} title={`Included in received — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS Rs. {num(r.jv)}</div>}
                             {r.credit > 0.005 && <div className="du-cn" title="Credit notes of this order — taken off the dues">CN −{num(r.credit)}</div>}
                           </td>
                           <td rowSpan={span} className={`r ${r.dues > 0.5 ? 'due' : 'clear'}`}>{num(r.dues)}</td>

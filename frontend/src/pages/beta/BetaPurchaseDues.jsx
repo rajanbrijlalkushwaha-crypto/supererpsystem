@@ -203,7 +203,7 @@ export default function BetaPurchaseDues() {
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openPay(r.p.orderId); } }}>
                               {num(r.paid)}
                             </button>
-                            {r.jv > 0.005 && <div className="du-cn" title={`Included in paid — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS / JV {num(r.jv)}</div>}
+                            {r.jv > 0.005 && <div className="du-cn" style={{ whiteSpace: 'normal' }} title={`Included in paid — order journals (TDS etc.): ${r.jvList.map(x => `JV #${x.journalId} ₹ ${num(x.amount)}${x.status === 'pending' ? ' (awaiting approval)' : ''}`).join(', ')}`}>incl. TDS Rs. {num(r.jv)}</div>}
                           </td>
                           <td rowSpan={span} className={`top r ${r.dues > 0.5 ? 'due' : 'clear'}`}>{num(r.dues)}</td>
                           <td rowSpan={span} className="top c"><span className="du-dot" style={{ background: dot[1] }} title={dot[2]}>{dot[0]}</span></td>
