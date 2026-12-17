@@ -160,8 +160,42 @@ router.get('/me', (req, res) => {
    Also update login to include permissions in response
 ─────────────────────────────────────────────────────────────────────── */
 router.get('/users', needLogin, (req, res) => {
-  const users = ensureUsers(req.cid).map(({ password, ...rest }) => rest);
+  // each user: the companies where the same username has an account (the company switch shows only those)
+  const all = T.companyIds().map(cid => ({ cid, name: T.companyName(cid), users: ensureUsers(cid) }));
+  const users = ensureUsers(req.cid).map(({ password, ...rest }) => ({ ...rest,
+    companies: all.map(c => { const x = c.users.find(u => u.username === rest.username); return { companyId: c.cid, companyName: c.name, has: !!x, ok: okUser(x), current: c.cid === req.cid }; }) }));
   res.json(users);
+});
+
+/* ── POST /api/auth/users/:id/companies { to: [companyId] } ──
+   gives this user the same login in other companies (same username + password, role, permissions), so the company
+   switch shows them. Only an admin who is also admin in the other company can do it. */
+router.post('/users/:id/companies', needLogin, (req, res) => {
+  const users = ensureUsers(req.cid);
+  const me = users.find(u => u.username === req.authUser.username);
+  if (!me || me.role !== 'admin') return res.status(403).json({ error: 'Only an admin can give access to other companies.' });
+  const src = users.find(u => u.id == req.params.id);
+  if (!src) return res.status(404).json({ error: 'User not found.' });
+  const to = (Array.isArray(req.body?.to) ? req.body.to : [req.body?.to]).map(T.safeCid).filter(c => c && c !== req.cid && T.companyIds().includes(c));
+  if (!to.length) return res.status(400).json({ error: 'Choose the company.' });
+  const done = [], errors = [];
+  for (const cid of to) {
+    const list = ensureUsers(cid);
+    const adminThere = list.find(u => u.username === me.username && u.role === 'admin' && okUser(u));
+    if (!adminThere) { errors.push(`${T.companyName(cid)}: you are not an admin there`); continue; }
+    const { id: _id, companies: _c, ...copy } = src;
+    const i = list.findIndex(u => u.username === src.username);
+    if (i >= 0) {
+      if (list[i].email && src.email && list[i].email.toLowerCase() !== src.email.toLowerCase()) { errors.push(`${T.companyName(cid)}: the username ${src.username} there belongs to ${list[i].email}`); continue; }
+      list[i] = { ...list[i], ...copy, id: list[i].id, suspended: false, updatedAt: new Date().toISOString() };   // turned on again with this company's login
+    } else {
+      let id = Number(src.id) || Date.now(); while (list.some(u => u.id == id)) id++;
+      list.push({ ...copy, id, createdAt: new Date().toISOString(), addedFrom: req.cid });
+    }
+    saveUsers(cid, list); done.push(T.companyName(cid));
+  }
+  if (!done.length) return res.status(400).json({ error: errors.join(' · ') || 'Nothing was changed.' });
+  res.json({ success: true, done, errors });
 });
 
 /* ── POST /api/auth/users ─────────────────────── */
@@ -618,6 +652,13 @@ router.post('/accept-invite', (req, res) => {
   users[idx].activatedAt = new Date().toISOString();
   saveUsers(cid, users);
   saveTokens(cid, 'invite', invites.filter(t => t.token !== token));
+  // the same invited user given to other companies (still waiting for a password there): activated there too
+  for (const oc of T.companyIds().filter(c => c !== cid)) {
+    const ol = ensureUsers(oc), j = ol.findIndex(u => u.username === users[idx].username && !u.password && u.status === 'pending');
+    if (j < 0) continue;
+    ol[j] = { ...ol[j], password: users[idx].password, active: true, status: 'active', activatedAt: users[idx].activatedAt };
+    saveUsers(oc, ol);
+  }
 
   res.json({ success: true, message: 'Account activated! You can now log in.' });
 });

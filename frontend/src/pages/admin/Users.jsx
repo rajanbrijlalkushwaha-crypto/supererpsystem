@@ -254,6 +254,16 @@ export default function AdminUsers() {
     } catch(e) { showMsg(e.response?.data?.error || e.message, false); }
   };
 
+  /* the company switch shows a user only the companies where the same user ID has a login: give it in the other company */
+  const giveCompany = async (u, c) => {
+    if (!window.confirm(`Give ${u.name || u.username} the same login (user ID ${u.username}, same password, role and permissions) in ${c.companyName}?`)) return;
+    try {
+      const r = await axios.post(`/api/auth/users/${u.id}/companies`, { to: [c.companyId] });
+      showMsg(`${u.name || u.username} can now open ${r.data.done.join(', ')} (Switch company).${r.data.errors?.length ? ' ' + r.data.errors.join(' · ') : ''}`, true); fetchUsers();
+    } catch(e) { showMsg(e.response?.data?.error || e.message, false); }
+  };
+  const multiCo = users.some(u => (u.companies || []).length > 1);
+
   const resendInvite = async (u) => {
     try {
       const r = await axios.post(`/api/auth/users/${u.id}/resend-invite`);
@@ -337,16 +347,16 @@ export default function AdminUsers() {
         <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5, fontFamily:F }}>
           <thead>
             <tr style={{ background:'#f8faff', borderBottom:`2px solid ${BD}` }}>
-              {['#','Name','User ID','Email / Phone','Role','Status','Permissions',''].map((h,i)=>(
+              {['#','Name','User ID','Email / Phone','Role','Status',...(multiCo ? ['Companies'] : []),'Permissions',''].map((h,i)=>(
                 <th key={i} style={{ padding:'9px 10px', textAlign:'left', fontSize:10.5, fontWeight:700, color:'#374151', borderBottom:`1px solid ${BD}` }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={8} style={{ padding:32, textAlign:'center', color:'#9ca3af' }}>Loading…</td></tr>
+              <tr><td colSpan={multiCo ? 9 : 8} style={{ padding:32, textAlign:'center', color:'#9ca3af' }}>Loading…</td></tr>
             ) : filtered.length===0 ? (
-              <tr><td colSpan={8} style={{ padding:32, textAlign:'center', color:'#9ca3af' }}>No users found.</td></tr>
+              <tr><td colSpan={multiCo ? 9 : 8} style={{ padding:32, textAlign:'center', color:'#9ca3af' }}>No users found.</td></tr>
             ) : filtered.map((u,i) => {
               const st = statusBadge(u);
               const rc = roleBadge(u.role);
@@ -379,6 +389,23 @@ export default function AdminUsers() {
                     <span style={{ background:st.bg, color:st.color, border:`1px solid ${st.border}`,
                       borderRadius:5, padding:'2px 8px', fontSize:10.5, fontWeight:700 }}>{st.label}</span>
                   </td>
+                  {multiCo && (
+                    <td style={{ padding:'8px 10px' }}>
+                      <div style={{ display:'flex', flexDirection:'column', gap:3 }}>
+                        {(u.companies || []).map(c => c.has && (c.ok || c.current) ? (
+                          <span key={c.companyId} title={c.current ? 'This company' : 'Has a login here — shown in Switch company'}
+                            style={{ fontSize:10.5, color:'#15803d', fontWeight:600, whiteSpace:'nowrap' }}>✓ {c.companyName}</span>
+                        ) : isAdmin ? (
+                          <button key={c.companyId} onClick={()=>giveCompany(u, c)} title={c.has ? 'The login there is suspended / expired / pending — turn it on' : 'No login in this company — give one'}
+                            style={{ padding:'2px 8px', background:'#fff7ed', border:'1px solid #fed7aa', borderRadius:5, color:'#c2410c', fontSize:10.5, fontWeight:600, cursor:'pointer', fontFamily:F, textAlign:'left', whiteSpace:'nowrap' }}>
+                            + {c.companyName}
+                          </button>
+                        ) : (
+                          <span key={c.companyId} style={{ fontSize:10.5, color:'#9ca3af', whiteSpace:'nowrap' }}>✕ {c.companyName}</span>
+                        ))}
+                      </div>
+                    </td>
+                  )}
                   <td style={{ padding:'8px 10px', color:'#6b7280', fontSize:11 }}>
                     {u.role==='admin' ? (
                       <span style={{ color:'#15803d', fontWeight:600 }}>Full Access</span>

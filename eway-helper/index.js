@@ -277,6 +277,23 @@ async function login(cfg, browser, page, job, step) {
   await page.goto(job.portal, { waitUntil: 'domcontentloaded', timeout: 60000 });
   const onLogin = async () => { try { return /login\.aspx/i.test(page.url()) || !!(await page.$('#txt_username')); } catch { return true; } };
   if (!(await onLogin())) return;
+  /* a login starts like a fresh browser: cookies left in this Chrome profile by earlier runs (an old portal
+     session) are cleared, then the login page is opened again — the portal ties the login key to the session */
+  const fresh = async () => {
+    try {
+      const s = await page.target().createCDPSession();
+      await s.send('Network.clearBrowserCookies'); await s.detach().catch(() => {});
+    } catch (e) { log('could not clear the old portal cookies:', e.message); }
+    await page.goto(job.portal, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    await sleep(800);
+  };
+  await fresh();
+  if (!(await onLogin())) return;
+  // what the login key request answered (logged when the portal still says the login is wrong)
+  let keyNote = 'the portal was not asked for the login key';
+  const onResp = r => { try { if (/GetKey/i.test(r.url())) keyNote = `login key request: HTTP ${r.status()}`; } catch { /* page gone */ } };
+  page.on('response', onResp);
+  let triedAgain = false;
   /* user id / password: the box is emptied (a value left by the browser or the last try is never kept) and the text
      is typed key by key, like a person — the portal's own script runs on the typing */
   const typeIn = async (sel, val) => {
@@ -291,7 +308,8 @@ async function login(cfg, browser, page, job, step) {
   /* a space before / after the user id or password (copied with it into the Password Manager) is never part of a portal
      login — it made the portal say "Invalid Login Credentials" while the same login typed by hand worked */
   const USER = String(job.username || '').trim(), PASS = String(job.password || '').trim();
-  const pwNote = `the saved password has ${PASS.length} characters${String(job.password || '') !== PASS ? ' (a space before / after it was left out)' : ''}`;
+  const cnt = rx => (PASS.match(rx) || []).length;   // only how many of each kind — never the characters themselves
+  const pwNote = `the saved password has ${PASS.length} characters (${cnt(/[A-Z]/g)} capital, ${cnt(/[a-z]/g)} small, ${cnt(/[0-9]/g)} digits, ${cnt(/[^A-Za-z0-9]/g)} symbols)${String(job.password || '') !== PASS ? ' — a space before / after it was left out' : ''}`;
   log('e-way login: user id', JSON.stringify(USER), '·', pwNote);
   /* the boxes hold exactly the login (the portal turns the password into a hash on Login — a hash left from an
      earlier try would be hashed again) */
@@ -331,11 +349,15 @@ async function login(cfg, browser, page, job, step) {
       const a = await askCaptcha(cfg, job, img, seq, note || 'Type the captcha of the e-way portal login and press Login.', async () => !(await onLogin()));
       if (a.done) break;
       if (a.refresh) {
-        const clicked = await safe(page, () => {
-          const b = [...document.querySelectorAll('button, a, i, span, img, input[type=image]')].find(e => e.getClientRects().length && /refresh|reload|new\s*captcha/i.test(`${e.id} ${e.className} ${e.title || ''} ${e.getAttribute('alt') || ''} ${e.getAttribute('onclick') || ''}`));
-          if (b) { (b.closest('button, a') || b).click(); return true; } return false;
+        /* a new captcha picture only — the portal's refresh button posts the whole login form (with the password
+           turned into a hash), so it is not clicked */
+        const swapped = await safe(page, () => {
+          const im = [...document.querySelectorAll('img')].find(e => e.getClientRects().length && /captcha/i.test(`${e.id} ${e.getAttribute('src') || ''}`));
+          if (!im) return false;
+          const src = (im.getAttribute('src') || '').split('?')[0];
+          im.setAttribute('src', `${src}?r=${Date.now()}`); return true;
         });
-        if (!clicked) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+        if (!swapped) await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
         await sleep(1500); await fill(true);
         img = (await captchaImage(page)) || img; note = ''; continue;
       }
@@ -352,7 +374,13 @@ async function login(cfg, browser, page, job, step) {
         await sleep(1000);
         if (!(await onLogin())) break;
         const bad = await loginError();
-        if (bad) { const m = `E-way portal says: "${bad}" — the login tried was user id "${USER}" from the Password Manager (the e-way entry edited last); ${pwNote}. Check that entry's password there (Edit → type it again → Save) and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
+        if (bad && !triedAgain) {   // once more from a clean session (new cookies, new key, new captcha) before saying it is wrong
+          triedAgain = true;
+          log('e-way portal said:', bad, '·', keyNote, '— trying once more from a clean session');
+          await fresh(); await fill(true);
+          img = (await captchaImage(page)) || img; note = 'The portal did not accept the login — trying once more. Type the new captcha.'; break;
+        }
+        if (bad) { log('e-way portal said again:', bad, '·', keyNote); const m = `E-way portal says: "${bad}" — tried 2 times from a clean session with user id "${USER}" from the Password Manager (the e-way entry edited last); ${pwNote}. Check that entry's password there (Edit → type it again → Save) and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
         const now = await captchaImage(page);
         if (captchaWrong() || (now && now !== before)) { img = now || (await captchaImage(page)) || img; await fill(true); note = 'That captcha was wrong — type the new one.'; break; }
       }
@@ -1433,4 +1461,4 @@ if (require.main === module) {
 }
 
 module.exports.printPageHtml = printPageHtml; module.exports.printPagePdf = printPagePdf;   // used by the tests
-module.exports.openBulk = openBulk;   // used by the tests
+module.exports.openBulk = openBulk; module.exports.login = login;   // used by the tests
