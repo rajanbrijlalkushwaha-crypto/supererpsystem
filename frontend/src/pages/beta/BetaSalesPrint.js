@@ -148,9 +148,42 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
       <td class="r nw">${amt(li.rate)}</td><td class="c nw">${esc(li.unit || '')}</td><td></td>
       <td class="r nw"><b>${amt(li.taxable)}</b></td></tr>${mine.map((x, j) => aoRow(x.a, `${no}.${j + 1}`, true)).join('')}`;
   }).join('') + ads.filter(x => x.fi < 0).map(x => { sl += 1; return aoRow(x.a, sl, false); }).join('');
+  /* GST rate of each line (older bills: the bill's own rate) and the HSN / SAC-wise tax summary */
+  const taxTotal = intra ? n(b.totalCGST) + n(b.totalSGST) : n(b.totalIGST);
+  const allTaxable = items.reduce((t, li) => t + n(li.taxable), 0);
+  const billRate = allTaxable ? Math.round(taxTotal * 10000 / allTaxable) / 100 : 0;
+  const rateOf = li => (li.gstPct != null && li.gstPct !== '' ? n(li.gstPct) : billRate);
+  const rates = [...new Set(items.filter(li => n(li.taxable)).map(rateOf))];
+  const pct = r => `${QTY.format(r)}%`;
+  const one = rates.length === 1 ? rates[0] : null;   // one rate on the whole bill: it goes next to CGST / SGST / IGST
+  const hsnRows = (() => {
+    const g = new Map();
+    items.filter(li => n(li.taxable)).forEach(li => {
+      const h = String(li.hsnCode || '').trim() || mainHsn || '—', r = rateOf(li), k = `${h}|${r}`;
+      const x = g.get(k) || { h, r, taxable: 0, tax: 0 };
+      x.taxable += n(li.taxable); x.tax += li.gstAmt != null && li.gstAmt !== '' ? n(li.gstAmt) : n(li.taxable) * r / 100;
+      g.set(k, x);
+    });
+    const list = [...g.values()];
+    // the summary adds up to the bill's own tax (a paisa of rounding goes to the biggest line)
+    const diff = Math.round((taxTotal - list.reduce((t, x) => t + x.tax, 0)) * 100) / 100;
+    if (list.length && Math.abs(diff) < 1) list.sort((a, c) => c.tax - a.tax)[0].tax += diff;
+    return list;
+  })();
+  const half = v => Math.round(v * 50) / 100;   // CGST = SGST = half the tax
+  const hsnTable = !hsnRows.length || !taxTotal ? '' : `<table class="hs"><colgroup><col><col style="width:84px">${intra ? '<col style="width:44px"><col style="width:74px"><col style="width:44px"><col style="width:74px">' : '<col style="width:48px"><col style="width:84px">'}<col style="width:84px"></colgroup>
+  <thead><tr><th rowspan="2">HSN/SAC</th><th rowspan="2">Taxable<br>Value</th>${intra ? '<th colspan="2">Central Tax (CGST)</th><th colspan="2">State Tax (SGST)</th>' : '<th colspan="2">Integrated Tax (IGST)</th>'}<th rowspan="2">Total<br>Tax Amount</th></tr>
+    <tr>${intra ? '<th>Rate</th><th>Amount</th><th>Rate</th><th>Amount</th>' : '<th>Rate</th><th>Amount</th>'}</tr></thead>
+  <tbody>${hsnRows.map(x => `<tr><td>${esc(x.h)}</td><td class="r">${amt(x.taxable)}</td>${intra
+    ? `<td class="c">${pct(x.r / 2)}</td><td class="r">${amt(half(x.tax))}</td><td class="c">${pct(x.r / 2)}</td><td class="r">${amt(x.tax - half(x.tax))}</td>`
+    : `<td class="c">${pct(x.r)}</td><td class="r">${amt(x.tax)}</td>`}<td class="r">${amt(x.tax)}</td></tr>`).join('')}
+  <tr class="ht"><td class="r">Total</td><td class="r">${amt(hsnRows.reduce((t, x) => t + x.taxable, 0))}</td>${intra
+    ? `<td></td><td class="r">${amt(n(b.totalCGST))}</td><td></td><td class="r">${amt(n(b.totalSGST))}</td>`
+    : `<td></td><td class="r">${amt(n(b.totalIGST))}</td>`}<td class="r">${amt(taxTotal)}</td></tr></tbody></table>
+<div class="tw">Tax Amount (in words) : <b>INR ${esc(String(inWords(Math.round(taxTotal * 100) / 100)).replace(/^(INR|Rupees)\s*/i, ''))}</b></div>`;
   const taxLine = (label, v, hsn = '') => `<tr class="it tx"><td></td><td class="r"><b><i>${label}</i></b></td><td class="c">${esc(hsn)}</td><td></td><td class="r"></td><td></td><td></td><td class="r"><b>${amt(v)}</b></td></tr>`;
   const chargeRows = charges.map(li => taxLine(`${esc(li.description)}${li.chargePct ? ` (${QTY.format(li.chargePct)}%)` : ''}`, li.taxable, String(li.hsnCode || '').trim() || mainHsn)).join('');
-  const taxRows = (intra ? taxLine('CGST', b.totalCGST) + taxLine('SGST', b.totalSGST) : taxLine('IGST', b.totalIGST))
+  const taxRows = (intra ? taxLine(`CGST${one != null ? ` @ ${pct(one / 2)}` : ''}`, b.totalCGST) + taxLine(`SGST${one != null ? ` @ ${pct(one / 2)}` : ''}`, b.totalSGST) : taxLine(`IGST${one != null ? ` @ ${pct(one)}` : ''}`, b.totalIGST))
     + (Math.abs(roundOff) >= 0.005 ? taxLine('Round Off', roundOff) : '');
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8">${partyMeta(b.billToName || b.partyName)}<title>Tax Invoice ${esc(b.billNo || b.billId)}</title>
@@ -166,7 +199,8 @@ td, th, div, b, span { overflow-wrap:anywhere; word-break:break-word; }
 .c { text-align:center; } .r { text-align:right; }
 .nw { white-space:nowrap; }
 .top { display:flex; align-items:flex-start; gap:8px; padding:5px 6px 6px; border-bottom:var(--ln) solid #000; }
-.top .l { flex:1; min-width:0; } .top .ttl { text-align:center; font-size:12.5pt; font-weight:bold; letter-spacing:.5px; margin:0 0 6px; }
+.top .l { flex:1; min-width:0; } .top .ttl { position:relative; text-align:center; font-size:14pt; font-weight:bold; letter-spacing:2px; margin:0 0 6px; }
+.top .ttl .cp { position:absolute; right:0; top:3px; font-size:7.4pt; font-weight:bold; letter-spacing:.3px; font-style:italic; }
 .top .q { width:30mm; flex-shrink:0; text-align:center; font-size:7.8pt; font-weight:bold; }
 .top .q img { width:30mm; height:30mm; image-rendering:pixelated; display:block; margin-top:2px; }
 .irn { table-layout:auto; } .irn td { padding:0 4px 1px 0; vertical-align:top; } .irn td:first-child { width:52px; white-space:nowrap; } .irn b { word-break:break-all; }
@@ -180,10 +214,10 @@ td, th, div, b, span { overflow-wrap:anywhere; word-break:break-word; }
 .kv { table-layout:auto; } .kv td { padding:0 4px 0 0; vertical-align:top; } .kv td:first-child { width:62px; white-space:nowrap; }
 .rt td { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; padding:3px 6px 4px; vertical-align:top; width:50%; }
 .rt tr > td:first-child { border-left:0; } .rt tr:last-child td { border-bottom:0; }
-.rt .k { font-size:7.6pt; color:#222; } .rt .v { font-weight:bold; min-height:11px; }
+.rt .k { font-size:7.6pt; color:#222; } .rt .v { font-weight:bold; min-height:11px; } .rt .big { font-size:9.6pt; }
 .rt .en { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:6px; } .rt .en span { font-size:7.6pt; color:#222; }
 .it-t { border-top:var(--ln) solid #000; }
-.it-t th { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; font-weight:normal; font-size:7.8pt; padding:3px 3px; text-align:center; vertical-align:middle; }
+.it-t th { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; font-weight:bold; font-size:7.8pt; padding:4px 3px; text-align:center; vertical-align:middle; background:#F0F0F0; }
 .it-t td { border-left:var(--ln) solid #000; padding:2px 5px; vertical-align:top; }
 .it-t th:first-child, .it-t td:first-child { border-left:0; }
 tr.it td { padding-top:3px; padding-bottom:3px; } .ds { font-style:italic; font-size:7.8pt; padding-left:10px; } td.sb { padding-left:16px !important; }
@@ -192,6 +226,11 @@ tr.fill td { height:8mm; }
 tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; } tr.tot td.gt { font-size:10pt; white-space:nowrap; }
 .wd { display:flex; justify-content:space-between; gap:10px; border-top:var(--ln) solid #000; padding:4px 6px 5px; }
 .wd b { display:block; font-size:8.8pt; } .wd i { white-space:nowrap; }
+.hs { border-top:var(--ln) solid #000; font-size:7.8pt; }
+.hs th { border-left:var(--ln) solid #000; border-bottom:var(--ln) solid #000; font-weight:bold; padding:2px 3px; text-align:center; background:#F0F0F0; }
+.hs td { border-left:var(--ln) solid #000; padding:2px 5px; } .hs th:first-child, .hs td:first-child { border-left:0; }
+.hs tr.ht td { border-top:var(--ln) solid #000; font-weight:bold; }
+.tw { border-top:var(--ln) solid #000; padding:3px 6px 4px; }
 .bt { border-top:var(--ln) solid #000; }
 .bt > tbody > tr > td { border-left:var(--ln) solid #000; vertical-align:top; padding:4px 6px; }
 .bt > tbody > tr > td:first-child { border-left:0; }
@@ -204,12 +243,12 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
 .bk { table-layout:auto; } .bk td { padding:0 4px 0 0; vertical-align:top; } .bk td:first-child { width:96px; white-space:nowrap; }
 .dc u { text-decoration:underline; }
 .foot { text-align:center; padding:4px 0 5px; font-size:8pt; line-height:1.55; border-top:var(--ln) solid #000; }
-.pby { display:flex; justify-content:space-between; font-size:7pt; color:#555; margin-top:3px; }
+.pby { display:flex; justify-content:space-between; gap:10px; font-size:7.8pt; font-weight:bold; color:#000; margin-top:4px; padding-top:3px; border-top:0.6pt solid #000; letter-spacing:.1px; }
 @media print { @page { margin:8mm; size:A4 portrait; } tr { break-inside:avoid; } }
 </style></head><body>
 <div class="doc"><div class="frame">
 <div class="top">
-  <div class="l"><div class="ttl">Tax Invoice</div>
+  <div class="l"><div class="ttl">TAX INVOICE<span class="cp">(ORIGINAL FOR RECIPIENT)</span></div>
     ${b.irnNo || b.acknNo ? `<table class="irn"><tr><td>IRN</td><td>: <b>${esc(b.irnNo || '')}</b></td></tr><tr><td>Ack No.</td><td>: <b>${esc(b.acknNo || '')}</b></td></tr><tr><td>Ack Date</td><td>: <b>${d(b.acknDate)}</b></td></tr></table>` : ''}</div>
   ${b.einvoiceQr ? `<div class="q">e-Invoice<img src="${b.einvoiceQr}" alt=""></div>` : ''}
 </div>
@@ -223,11 +262,11 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
     ${party('Buyer (Bill to)', b.billToName || b.partyName, billAddr, b.partyGstin, b.partyState)}
   </td>
   <td><table class="rt"><tbody>
-    <tr><td><div class="en"><span>Invoice No.</span><span>e-Way Bill No.</span></div><div class="en"><b>${esc(b.billNo || b.billId)}</b><b>${esc(ewb.no || '')}</b></div></td>${cell('Dated', d(b.billDate))}</tr>
-    <tr>${cell('Delivery Note', esc(dcNos))}${cell('Mode/Terms of Payment', esc(o.paymentTerms || ''))}</tr>
-    <tr>${cell('Other References', esc(b.orderNo || ''), ' colspan="2"')}</tr>
+    <tr>${cell('Invoice No.', `<span class="big">${esc(b.billNo || b.billId)}</span>`)}${cell('Dated', `<span class="big">${d(b.billDate)}</span>`)}</tr>
+    <tr>${cell('e-Way Bill No.', esc(ewb.no || ''))}${cell('e-Way Bill Date', ewb.date ? d(ewb.date) : '')}</tr>
+    <tr>${cell('Delivery Note (DC No.)', esc(dcNos))}${cell('Delivery Note Date', dcDate)}</tr>
     <tr>${cell('Buyer’s Order No.', esc(o.customerPO || ''))}${cell('Dated', o.poDate ? d(o.poDate) : '')}</tr>
-    <tr>${cell('Dispatch Doc No.', esc(dcNos))}${cell('Delivery Note Date', dcDate)}</tr>
+    <tr>${cell('Other References (Our Order)', esc(b.orderNo || ''))}${cell('Mode/Terms of Payment', esc(o.paymentTerms || ''))}</tr>
     <tr>${cell('Dispatched through', esc(through))}${cell('Destination', esc(String(own ? b.shipToCity || '' : b.shipToCity || b.billToCity || '').toUpperCase()))}</tr>
     <tr>${cell('Bill of Lading/LR-RR No.', esc(b.lrNo || ''))}${cell('Motor Vehicle No.', esc(ewb.vehicle || ''))}</tr>
     <tr><td colspan="2" style="height:12mm"><div class="k">Terms of Delivery</div><div class="v">${[ct.delivery, ct.freight && `Freight: ${ct.freight}`].filter(Boolean).map(esc).join('<br>')}</div></td></tr>
@@ -243,6 +282,7 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
     <tr class="tot"><td></td><td class="r">Total</td><td></td><td class="r">${QTY.format(goods.reduce((t, li) => t + n(li.qty), 0))}</td><td></td><td></td><td></td><td class="r gt">₹ ${amt(payable)}</td></tr>
   </tbody></table>
 <div class="wd"><div>Amount Chargeable (in words)<b>INR ${esc(String(inWords(payable)).replace(/^(INR|Rupees)\s*/i, ''))}</b></div><i>E. &amp; O.E</i></div>
+${hsnTable}
 <table class="bt"><colgroup><col style="width:50%"><col></colgroup><tbody>
 <tr>
   <td class="dc">${co.pan ? `<div>Company’s PAN : <b>${esc(co.pan)}</b></div>` : ''}<div style="margin-top:${co.pan ? 4 : 0}px"><u>Declaration</u></div>

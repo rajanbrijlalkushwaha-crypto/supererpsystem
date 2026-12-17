@@ -288,9 +288,21 @@ async function login(cfg, browser, page, job, step) {
       await safe(page, s => { const e = document.querySelector(s); if (e) { e.dispatchEvent(new Event('change', { bubbles: true })); e.blur(); } }, sel);
     } finally { await h.dispose().catch(() => {}); }
   };
+  /* a space before / after the user id or password (copied with it into the Password Manager) is never part of a portal
+     login — it made the portal say "Invalid Login Credentials" while the same login typed by hand worked */
+  const USER = String(job.username || '').trim(), PASS = String(job.password || '').trim();
+  const pwNote = `the saved password has ${PASS.length} characters${String(job.password || '') !== PASS ? ' (a space before / after it was left out)' : ''}`;
+  log('e-way login: user id', JSON.stringify(USER), '·', pwNote);
+  /* the boxes hold exactly the login (the portal turns the password into a hash on Login — a hash left from an
+     earlier try would be hashed again) */
+  const boxesRight = () => safe(page, (u, p) => { const a = document.getElementById('txt_username'), b = document.getElementById('txt_password'); return !!a && !!b && a.value === u && b.value === p; }, USER, PASS);
   const fill = async again => {
-    await typeIn('#txt_username', String(job.username || '').trim());
-    await typeIn('#txt_password', job.password);
+    for (let i = 0; i < 3; i++) {
+      await typeIn('#txt_username', USER);
+      await typeIn('#txt_password', PASS);
+      if (await boxesRight()) break;
+      log('login boxes did not take the typed text — typing again');
+    }
     await safe(page, () => { const c = document.getElementById('txtCaptcha'); if (c) c.focus(); });
     await banner(page, again ? 'Type the captcha again and click Login.' : 'User id and password are filled. Type the captcha and click Login.');
   };
@@ -330,10 +342,9 @@ async function login(cfg, browser, page, job, step) {
       const before = img;
       page.__lastDialog = '';
       await fill(true);
-      await safe(page, ans => {
-        const c = document.getElementById('txtCaptcha'); if (c) c.value = ans;
-        const b = document.getElementById('btnLogin'); if (b) b.click();
-      }, a.answer);
+      await safe(page, ans => { const c = document.getElementById('txtCaptcha'); if (c) c.value = ans; }, a.answer);
+      if (!(await boxesRight())) await fill(true);   // nothing may change the boxes between the typing and the click
+      await safe(page, () => { const b = document.getElementById('btnLogin'); if (b) b.click(); });
       await step('login', 'Logging in to the e-way portal…');
       // logged in, wrong user/password, or a new captcha (the last one was wrong)
       const t1 = Date.now(); note = '';
@@ -341,7 +352,7 @@ async function login(cfg, browser, page, job, step) {
         await sleep(1000);
         if (!(await onLogin())) break;
         const bad = await loginError();
-        if (bad) { const m = `E-way portal says: "${bad}" — the login tried was user id "${String(job.username || '').trim()}" from the Password Manager (the e-way entry edited last). Check that entry's user id and password there and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
+        if (bad) { const m = `E-way portal says: "${bad}" — the login tried was user id "${USER}" from the Password Manager (the e-way entry edited last); ${pwNote}. Check that entry's password there (Edit → type it again → Save) and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
         const now = await captchaImage(page);
         if (captchaWrong() || (now && now !== before)) { img = now || (await captchaImage(page)) || img; await fill(true); note = 'That captcha was wrong — type the new one.'; break; }
       }
