@@ -325,6 +325,26 @@ async function login(cfg, browser, page, job, step) {
     await safe(page, () => { const c = document.getElementById('txtCaptcha'); if (c) c.focus(); });
     await banner(page, again ? 'Type the captcha again and click Login.' : 'User id and password are filled. Type the captcha and click Login.');
   };
+  const clickLogin = async () => {
+    try { await page.click('#btnLogin', { delay: 60 }); }
+    catch { await safe(page, () => { const b = document.getElementById('btnLogin'); if (b) b.click(); }); }
+  };
+  /* the portal refuses the FIRST login of a new session with "Invalid Login Credentials" even when the user id and
+     password are right (a person who logs in by hand has nearly always had a try or a page load before). So every
+     login starts with one try with a wrong captcha on purpose — the portal stops at the captcha, the password is not
+     checked (no lock-out risk) — and the real login is the second try of the session. Tested on the portal: the
+     same user id / password failed as the first try and logged in as the second. */
+  const warm = async () => {
+    await fill(false);
+    await typeIn('#txtCaptcha', 'ZZZZZ');
+    page.__lastDialog = '';
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {}), clickLogin()]);
+    await sleep(2000);
+    log('e-way login: warm-up try with a wrong captcha on purpose —', String(page.__lastDialog || 'no pop-up').slice(0, 80));
+    page.__lastDialog = '';
+    await dismissPopups(page);
+  };
+  if (await onLogin()) await warm();
   await fill(false);
   await dismissPopups(page);
 
@@ -371,9 +391,9 @@ async function login(cfg, browser, page, job, step) {
         log('e-way login: user id / password typed in the ERP — user id', JSON.stringify(USER), '·', pwNote());
       }
       await fill(true);
-      await safe(page, ans => { const c = document.getElementById('txtCaptcha'); if (c) c.value = ans; }, a.answer);
-      if (!(await boxesRight())) await fill(true);   // nothing may change the boxes between the typing and the click
-      await safe(page, () => { const b = document.getElementById('btnLogin'); if (b) b.click(); });
+      await typeIn('#txtCaptcha', a.answer);
+      if (!(await boxesRight())) { await fill(true); await typeIn('#txtCaptcha', a.answer); }   // nothing may change the boxes between the typing and the click
+      await clickLogin();
       await step('login', 'Logging in to the e-way portal…');
       // logged in, wrong user/password, or a new captcha (the last one was wrong)
       const t1 = Date.now(); note = '';
@@ -384,7 +404,7 @@ async function login(cfg, browser, page, job, step) {
         if (bad && !triedAgain) {   // once more from a clean session (new cookies, new key, new captcha) before saying it is wrong
           triedAgain = true;
           log('e-way portal said:', bad, '·', keyNote, '— trying once more from a clean session');
-          await fresh(); await fill(true);
+          await fresh(); if (await onLogin()) await warm(); await fill(true);
           img = (await captchaImage(page)) || img; note = 'The portal did not accept the login — trying once more. Check the user id / password below (Change to type another), then type the new captcha.'; break;
         }
         if (bad) { log('e-way portal said again:', bad, '·', keyNote); const m = `E-way portal says: "${bad}" — tried 2 times from a clean session with user id "${USER}" ${typedInErp ? 'typed in the ERP' : 'from the Password Manager (the e-way entry edited last)'}; ${pwNote()}. ${typedInErp ? 'Check the user id / password and try again.' : 'Type the right password in the login box (Change) or correct that entry in the Password Manager, and try again.'}`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
