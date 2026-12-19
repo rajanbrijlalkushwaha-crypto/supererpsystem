@@ -613,7 +613,7 @@ ${party && party.name && party2 && party2.name ? `<table><colgroup><col style="w
   : (party && party.name) || (party2 && party2.name) ? `<table><tbody><tr><td>${pBox(party && party.name ? party : party2)}</td></tr></tbody></table>` : ''}
 ${heads.length ? `<table><colgroup>${heads.map(h => `<col${h[1] ? ` style="width:${h[1]}"` : ''}>`).join('')}</colgroup>
 <thead><tr>${heads.map(h => `<th>${esc(h[0])}</th>`).join('')}</tr></thead>
-<tbody>${rows.map(r => `<tr class="it">${r.map((v, i) => `<td class="${al(heads[i] && heads[i][2])}">${esc(v)}</td>`).join('')}</tr>`).join('')}
+<tbody>${rows.map(r => `<tr class="it">${r.map((v, i) => `<td class="${al(heads[i] && heads[i][2])}">${nl(v)}</td>`).join('')}</tr>`).join('')}
 <tr class="end" data-fill>${heads.map(() => '<td></td>').join('')}</tr>
 ${totals.map(([k, v]) => `<tr class="tot"><td colspan="${heads.length - 1}" class="r">${esc(k)}</td><td class="r">${esc(v)}</td></tr>`).join('')}</tbody></table>` : ''}
 ${words ? `<table><tbody><tr><td><b>Amount in words:</b> ${esc(words)}</td></tr></tbody></table>` : ''}

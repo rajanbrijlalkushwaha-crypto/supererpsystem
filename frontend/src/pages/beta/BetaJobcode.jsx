@@ -45,6 +45,7 @@ const CSS = `
 .jw th.g.po, .jw th.g.mf, .jw th.g.ex, .jw th.g.st { background:#C3E1E5; }
 .jw .dsp { display:inline-block; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; background:#F4F3FF; color:#5925DC; }
 .jw .dsp.part { background:#FFFAEB; color:#B54708; }
+.jw .dsp.dlv { background:#ECFDF3; color:#067647; }
 .jw th.r, .jw td.r { text-align:right; }
 .jw td { padding:0 9px; height:26px; vertical-align:middle; white-space:nowrap; background:#fff; border-right:1px solid #D5E3E5; }
 .jw .s1 { border-left:1px solid #9FC3C8; }                  /* start of a block: Sales order | Purchase order | Expense | Status */
@@ -127,7 +128,9 @@ function buildJobs({ so, po, cd, vd, ex, pay, pb, sb, dc = [], js = [] }) {
     });
     // per order line: qty sent on DCs vs ordered → "Dispatched"
     const disp = {};
-    try { const dp = dispatchOf(o, dcBy[id] || [], []); dp.lines.forEach(l => { disp[l.idx] = { sent: n(l.sent), ordered: n(l.ordered) }; }); (dp.addons || []).forEach(x => { disp[`a${x.i}`] = { sent: n(x.sent), ordered: n(x.ordered) }; }); } catch { /* an odd order — no dispatch info */ }
+    try { const dp = dispatchOf(o, dcBy[id] || [], []); dp.lines.forEach(l => { disp[l.idx] = { sent: n(l.sent), ordered: n(l.ordered), dlv: 0 }; }); (dp.addons || []).forEach(x => { disp[`a${x.i}`] = { sent: n(x.sent), ordered: n(x.ordered), dlv: 0 }; }); } catch { /* an odd order — no dispatch info */ }
+    // the same on the DCs marked delivered → "Delivered"
+    try { const dv = (dcBy[id] || []).filter(d => d.delivered); if (dv.length) { const dp = dispatchOf(o, dv, []); dp.lines.forEach(l => { if (disp[l.idx]) disp[l.idx].dlv = n(l.sent); }); (dp.addons || []).forEach(x => { if (disp[`a${x.i}`]) disp[`a${x.i}`].dlv = n(x.sent); }); } } catch { /* shown as dispatched */ }
     const mfList = (jsBy[id] || []).sort((a, b) => n(a.id) - n(b.id)).map(x => {
       const out = (x.outputItems || []).length ? x.outputItems : [{ itemName: x.itemName, mfgQty: x.qtyRequired, uom: x.uom }];
       return { js: x, no: x.jobNo || `JS-${x.id}`, loc: x.locationName || '', status: x.status, produced: n(x.qtyProduced),
@@ -233,9 +236,9 @@ const poAmt = it => { const b = n(it.qty || it.quantity) * n(it.rate), d = it.di
 const nm = it => it.description || it.itemName || it.name || '';
 const q3 = v => { const x = Math.round(n(v) * 1000) / 1000; return String(x); };
 /* "Dispatched" (all of the line sent on DCs), "3 of 5" (part), "" (nothing yet) */
-const dispText = (j, i) => { const d = (j.disp || {})[i]; if (!d || !d.ordered) return ''; return d.sent >= d.ordered - 1e-9 ? 'Dispatched' : d.sent > 0 ? `${q3(d.sent)} of ${q3(d.ordered)} sent` : ''; };
+const dispText = (j, i) => { const d = (j.disp || {})[i]; if (!d || !d.ordered) return ''; const full = d.ordered - 1e-9; return d.dlv >= full ? 'Delivered' : d.sent >= full ? (d.dlv > 0 ? `Dispatched, ${q3(d.dlv)} of ${q3(d.ordered)} delivered` : 'Dispatched') : d.sent > 0 ? `${q3(d.sent)} of ${q3(d.ordered)} sent${d.dlv > 0 ? `, ${q3(d.dlv)} delivered` : ''}` : ''; };
 const adPrice = a => (a.includedInPrice === false ? 'Not in price' : 'Included in price');
-const dispCell = (j, k) => { const t = dispText(j, k); return t ? <span className={`dsp${t === 'Dispatched' ? '' : ' part'}`}>{t === 'Dispatched' ? '✓ Dispatched' : t}</span> : <span style={{ color: '#98A2B3' }}>—</span>; };
+const dispCell = (j, k) => { const t = dispText(j, k); return t ? <span className={`dsp${t === 'Dispatched' ? '' : t === 'Delivered' ? ' dlv' : ' part'}`}>{t === 'Dispatched' || t === 'Delivered' ? `✓ ${t}` : t}</span> : <span style={{ color: '#98A2B3' }}>—</span>; };
 /* the 6 Sales-order cells of a line in Excel: product, qty, dispatched, rate, amount, GST */
 const soCells = (j, ln) => (ln.ad ? [`Add-on: ${ln.ad.description}${ln.whole ? ' (with the order)' : ''}`, n(ln.ad.qty) || 1, dispText(j, ln.dk), adPrice(ln.ad), '', '']
   : ln.so ? [nm(ln.so), n(ln.so.qty || ln.so.quantity), dispText(j, ln.dk), n(ln.so.rate), r(soAmt(ln.so)), n(ln.so.gst || ln.so.gstPercent)] : ['', '', '', '', '', '']);

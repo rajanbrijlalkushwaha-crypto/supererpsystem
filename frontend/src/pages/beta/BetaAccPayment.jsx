@@ -88,23 +88,34 @@ function LedgerPay() {
       {cur === 'create'
         ? <div className="sb-body"><PayForm key={editing ? editing.paymentId : 'new'} companyId={companyId} edit={editing} pays={pays || []} expenses={expenses} ledgers={ledgers} vendors={vendors} banks={banks}
             onCancel={() => go('list')} onSaved={t => { setReload(x => x + 1); setNote(t); go('list'); }} /></div>
-        : <PayList rows={rows} banks={banks} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={p => { setNote(null); setEditing(p); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
+        : <PayList rows={rows} expenses={expenses} banks={banks} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={p => { setNote(null); setEditing(p); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
     </div>
   );
 }
 
 const expList = p => (p.linkedExpenses || []).map(x => x.expNo || `EXP-${x.expenseId}`).join(', ');
-const printPay = (p, banks, company, user) => printVoucher({
+// one particulars cell per expense: its no. and date, then category / invoice, what it was for and the order it was for
+const expLine = (x, expenses = []) => {
+  const e = expenses.find(y => String(y.expenseId) === String(x.expenseId)) || {};
+  return [
+    `Against ${x.expNo || `EXP-${x.expenseId}`}${e.date ? ` dt. ${dmy(e.date)}` : ''}`,
+    [e.expenseCategory || e.category, e.invoiceNo && `Invoice No. ${e.invoiceNo}`].filter(Boolean).join('  |  '),
+    e.description,
+    [e.orderNo && `Order ${e.orderNo}`, e.clientName].filter(Boolean).join(' - '),
+    e.notes && e.notes !== e.description ? e.notes : '',
+  ].map(v => String(v || '').trim()).filter(Boolean).join('\n');
+};
+const printPay = (p, banks, company, user, expenses) => printVoucher({
   title: 'PAYMENT VOUCHER', sub: 'Ledger / expense payment', company, user,
   kv: [['Payment No.', String(p.paymentId)], ['Date', dmy(p.date)], ['Mode', p.paymentMode], ['Bank', bankName(banks, p.bankId)], ['Ref / UTR', p.referenceNo], ['Status', String(p.status || '').toUpperCase()]],
   party: { label: 'Paid to', name: p.entityName || p.party, lines: [vendorCode(p) && `Vendor Code: ${vendorCode(p)}`] },
   heads: [['Sl', '30px', 'c'], ['Particulars'], ['Amount ₹', '130px', 'r']],
-  rows: (p.linkedExpenses || []).length ? p.linkedExpenses.map((x, i) => [String(i + 1), `Against ${x.expNo || `EXP-${x.expenseId}`}`, amt(x.amount)]) : [['1', p.purpose || p.notes || 'On account', amt(p.amount)]],
+  rows: (p.linkedExpenses || []).length ? p.linkedExpenses.map((x, i) => [String(i + 1), expLine(x, expenses), amt(x.amount)]) : [['1', p.purpose || p.notes || 'On account', amt(p.amount)]],
   totals: [['Total paid', amt(p.amount)]], words: inWords(Number(p.amount) || 0), narration: p.notes || p.purpose,
   signs: ['Received by', `For ${company?.companyName || ''}`],
 });
 
-function PayList({ rows, banks, company, user, slot, companyId, onEdit, onChanged }) {
+function PayList({ rows, expenses, banks, company, user, slot, companyId, onEdit, onChanged }) {
   const [q, setQ] = useState('');
   const [st, setSt] = useState('');
   const [selId, setSelId] = useState(null);
@@ -135,7 +146,7 @@ function PayList({ rows, banks, company, user, slot, companyId, onEdit, onChange
           rows: list.map(p => [String(p.paymentId), dmy(p.date), withCode(p.entityName || p.party, vendorCode(p)), expList(p), p.purpose || p.notes, p.paymentMode, bankName(banks, p.bankId), p.referenceNo, amt(p.amount), p.status]) })}><Svg name="file" size={13} />Print list</button>
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <b>{sel.paymentId}</b> : 'Select a payment'}</span>
-          <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printPay(sel, banks, company, user)}><Svg name="file" size={13} />Print</button>
+          <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printPay(sel, banks, company, user, expenses)}><Svg name="file" size={13} />Print</button>
           {canAppr && <button type="button" className="sb-tbtn" disabled={!sel || sel.status !== 'pending'} onClick={() => act(sel, 'approve')}><Svg name="check" size={13} />Approve</button>}
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>}
           {canDel && <button type="button" className="sb-tbtn del" disabled={!sel} onClick={() => setAsk(sel)}><Svg name="x" size={13} />Delete</button>}

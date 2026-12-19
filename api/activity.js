@@ -43,7 +43,7 @@ const MODS = [
   { url: 'accounts/credit-notes', type: 'Credit Note', kind: 'client', folders: ['CreditNotes'], id: ['cnId'], no: ['cnNo'], party: ['party', 'partyName'], amt: ['grandTotal', 'amount'] },
   { url: 'accounts/debit-notes', type: 'Debit Note', kind: 'vendor', folders: ['DebitNotes'], id: ['dnId'], no: ['dnNo'], party: ['party', 'partyName'], amt: ['grandTotal', 'amount'] },
   { url: 'accounts/journals', type: 'Journal', kind: '', folders: ['Journals'], id: ['journalId'], no: ['refNo', 'journalId'], party: ['narration'], amt: ['totalDebit'] },
-  { url: 'accounts/expenses', type: 'Expense', kind: '', folders: ['Expenses'], id: ['expenseId'], no: ['expenseId'], party: ['party', 'vendorName'], amt: ['amount', 'totalAmount'] },
+  { url: 'accounts/expenses', type: 'Expense', kind: '', folders: ['Expenses'], id: ['expenseId'], no: ['expenseId'], party: ['vendorName', 'ledgerName', 'party', 'vendor'], amt: ['grandTotal', 'amount', 'totalAmount'] },
 ];
 /* approvals.js module keys → the module above */
 const APR = { salesorder: 'sales-orders', purchaseorder: 'purchase-orders', salesbill: 'bills', purchasebill: 'bills', payment: 'accounts/payments',
@@ -104,6 +104,13 @@ const recordOf = (cid, mod, id) => {
     const base = path.join(T.coDir(cid), f);
     const a = readJSON(path.join(base, String(id), `${id}.json`)) || readJSON(path.join(base, `${id}.json`));
     if (a) return a;
+    // clients / vendors are saved as <id>/<id>-<name>.json
+    try {
+      const dir = path.join(base, String(id));
+      const f = fs.readdirSync(dir).find(x => x.endsWith('.json') && x.startsWith(`${id}-`));
+      const b = f && readJSON(path.join(dir, f));
+      if (b) return b;
+    } catch { /* not there */ }
   }
   return null;
 };
@@ -131,13 +138,18 @@ function append(cid, entries) {
   fs.writeFileSync(f, JSON.stringify(list.length > KEEP ? list.slice(-KEEP) : list));   // one line per save: the file stays small
 }
 
+/* the client / vendor of an entry; a journal names its ledgers (not the narration) */
+const partyOf = (mod, r) => (mod.url === 'accounts/journals'
+  ? [...new Set((Array.isArray(r.entries) ? r.entries : []).map(e => String((e && e.ledger) || '').trim()).filter(Boolean))].join(', ')
+  : String(first(r, mod.party) || '')).slice(0, 160);
+
 function lineFor(mod, { action, rec, by, recId, status, changes }) {
   const r = rec || {};
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     at: new Date().toISOString(),
     action, mod: mod.url, type: val(mod.type, r), recId: recId != null ? String(recId) : String(first(r, mod.id) || ''),
-    no: String(first(r, mod.no) || recId || ''), party: String(first(r, mod.party) || '').slice(0, 160), partyKind: val(mod.kind, r) || '',
+    no: String(first(r, mod.no) || recId || ''), party: partyOf(mod, r) || (mod.url === 'accounts/journals' ? '' : String(first(r, mod.party) || '').slice(0, 160)), partyKind: val(mod.kind, r) || '',
     amount: mod.amt.length ? n(first(r, mod.amt)) : null, status: String(status || r.status || ''),
     by: by ? (by.name || by.username || '') : 'System', byId: by ? String(by.userId || '') : '',
     ...(changes && changes.length ? { changes } : {}),
@@ -221,6 +233,15 @@ router.get('/', (req, res) => {
   if (req.query.mod) list = list.filter(x => x.mod === req.query.mod);
   if (req.query.recId) list = list.filter(x => String(x.recId) === String(req.query.recId));
   list = list.slice(-limit).reverse();
+  // lines saved without the party name (vendor / client files were not found then) or a journal that showed its narration: read the record now
+  const seen = new Map();
+  list = list.map(x => {
+    const mod = MODS.find(m => m.url === x.mod);
+    if (!mod || (x.party && mod.url !== 'accounts/journals') || !x.recId) return x;
+    const k = `${x.mod}|${x.recId}`;
+    if (!seen.has(k)) { const r = recordOf(cid, mod, x.recId); seen.set(k, r ? partyOf(mod, r) : ''); }
+    return seen.get(k) ? { ...x, party: seen.get(k) } : x;
+  });
   // the approval id (APR00012) of the record, when it has one
   try {
     const reg = require('./approvals').registryOf(cid) || {}, ids = new Map();
