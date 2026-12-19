@@ -449,7 +449,7 @@ async function runJob(cfg, job) {
   if (gstJob) fs.mkdirSync(gstRoot, { recursive: true });
   const profile = gstJob ? fs.mkdtempSync(path.join(gstRoot, 'epsilon-gst-')) : path.join(HOME, 'browser-profile');
   const launch = () => puppeteer.launch({ executablePath: exe, headless: headless ? 'new' : false, defaultViewport: headless ? { width: 1366, height: 900 } : null,
-    args: [...(headless ? [] : place), ...(gstJob ? ['--no-first-run', '--no-default-browser-check'] : []), ...(job.portal ? [job.portal] : [])], userDataDir: profile });
+    args: [...(headless ? ['--disable-blink-features=AutomationControlled', '--lang=en-IN'] : place), ...(gstJob ? ['--no-first-run', '--no-default-browser-check'] : []), ...(job.portal ? [job.portal] : [])], userDataDir: profile });
   if (!gstJob) freeProfile(profile);   // a Chrome left over from an earlier run (e.g. the ERP restarted mid-job) still holds this profile
   let browser;
   try { browser = await launch(); }
@@ -465,7 +465,13 @@ async function runJob(cfg, job) {
     .then(r => { if (r.cancelled) { log('job', job.id, 'cancelled in the ERP — closing its Chrome'); clearInterval(cancelWatch); browser.close().catch(() => {}); } }).catch(() => {}), 1000);
   try {
     const page = (await browser.pages())[0] || await browser.newPage();
-    if (SERVER_MODE) { try { await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome')); } catch { /* keep the default */ } }
+    if (SERVER_MODE) {
+      // the headless Chrome on the server looks like the user's own Chrome to the portal: no "HeadlessChrome" in its name,
+      // no automation flag (navigator.webdriver), the usual language — the PC helper (a normal window) worked where it failed
+      try { await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome')); } catch { /* keep the default */ }
+      try { await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-IN,en;q=0.9' }); } catch { /* keep the default */ }
+      try { await page.evaluateOnNewDocument(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); }); } catch { /* keep the default */ }
+    }
     browser.on('targetcreated', async t => { const p = await t.page().catch(() => null); if (p) p.on('dialog', d => { p.__lastDialog = d.message(); d.accept().catch(() => {}); }); });
     // the portal tells a wrong password / captcha in a pop-up: keep its text (it is accepted at once, so nothing waits on it)
     page.on('dialog', d => { page.__lastDialog = d.message(); log('portal pop-up:', d.message()); d.accept().catch(() => {}); });
