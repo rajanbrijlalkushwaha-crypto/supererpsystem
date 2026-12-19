@@ -48,13 +48,29 @@ html.erp-app, html.erp-app body { font-size:15px; -webkit-text-size-adjust:100%;
 /* form grids with two or more columns → one column */
 .erp-app .ph-1 { grid-template-columns:minmax(0,1fr) !important; }
 .erp-app .ph-1 > * { grid-column:1 / -1 !important; }   /* a field that spanned 2 desktop columns must not add a hidden column */
-.erp-app .ph-fit { grid-template-columns:repeat(auto-fill, minmax(118px, 1fr)) !important; grid-auto-flow:row !important; height:auto !important; }
-.erp-app .ph-wrap { flex-wrap:wrap !important; height:auto !important; }
-.erp-app .ph-wrap > * { min-width:0; }
+/* read-only details in such a grid (Client, PO, Value…) stay two to a line */
+.erp-app .ph-1:has(> .ph-ro) { grid-template-columns:repeat(2, minmax(0,1fr)) !important; }
+.erp-app .ph-1 > .ph-ro { grid-column:auto !important; min-width:0; overflow-wrap:anywhere; }
+.erp-app .ph-fit { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)) !important; grid-auto-flow:row !important; height:auto !important; }
+.erp-app .ph-wrap { flex-wrap:wrap !important; height:auto !important; overflow-x:visible !important; max-width:100% !important; }
+.erp-app .ph-wrap > * { min-width:0; max-width:100%; }
+.erp-app .ph-wrap > input[class*="search"], .erp-app .ph-wrap > input[type="search"] { flex:1 1 200px !important; width:auto !important; }
+/* figures strip (orders, value, dues…): two to a line, the figure wraps under its name when it does not fit */
+.erp-app .ph-fit > * { min-width:0 !important; flex-wrap:wrap; row-gap:0; overflow:hidden; }
+.erp-app .ph-fit > * > * { min-width:0; max-width:100%; }
+/* the bottom Save / Submit bar */
+.erp-app .ph-foot { flex-wrap:wrap !important; gap:8px !important; height:auto !important; padding:8px 10px calc(8px + env(safe-area-inset-bottom)) !important; box-shadow:0 -4px 12px rgba(3,68,79,.08); }
+.erp-app .ph-foot > :empty { display:none !important; }
+.erp-app .ph-foot > :not(button):not(a):not(:has(button)) { flex:1 1 100% !important; max-width:100% !important; order:-1; margin:0 !important; font-size:13px; line-height:1.35; }
+.erp-app .ph-foot > button, .erp-app .ph-foot > a, .erp-app .ph-foot > :has(button) { flex:1 1 0 !important; min-width:0 !important; margin:0 !important; }
+.erp-app .ph-foot button { white-space:normal; line-height:1.15; min-height:46px; padding-left:8px !important; padding-right:8px !important; }
 .erp-app .ph-full { width:100% !important; max-width:100% !important; min-width:0 !important; }
 /* label | value tables → the label above its field */
 .erp-app table.ph-kv, .erp-app table.ph-kv > tbody, .erp-app table.ph-kv > tbody > tr { display:block !important; width:100% !important; }
 .erp-app table.ph-kv > tbody > tr { padding:2px 0 6px; border:0 !important; }
+.erp-app table.ph-kv > tbody:has(> tr.ph-ro) { display:grid !important; grid-template-columns:repeat(2, minmax(0,1fr)); }
+.erp-app table.ph-kv > tbody > tr { grid-column:1 / -1; min-width:0; }
+.erp-app table.ph-kv > tbody > tr.ph-ro { grid-column:auto; width:auto !important; overflow-wrap:anywhere; }
 .erp-app table.ph-kv > tbody > tr > th, .erp-app table.ph-kv > tbody > tr > td { display:block !important; width:auto !important; max-width:none !important;
   border:0 !important; background:none !important; text-align:left !important; white-space:normal !important; }
 .erp-app table.ph-kv > tbody > tr > th { padding:8px 12px 3px !important; font-size:13px !important; color:#4f6670 !important; font-weight:600; height:auto !important; }
@@ -64,36 +80,63 @@ html.erp-app, html.erp-app body { font-size:15px; -webkit-text-size-adjust:100%;
 .erp-app table.ph-cards { display:block !important; width:100% !important; min-width:0 !important; border:0 !important; background:none !important; }
 .erp-app table.ph-cards > thead { display:none !important; }
 .erp-app table.ph-cards > tbody, .erp-app table.ph-cards > tfoot { display:block !important; }
-.erp-app table.ph-cards > * > tr { display:block !important; margin:10px 10px; padding:8px 4px; border:1px solid #cfdfe2 !important; border-radius:14px;
+.erp-app table.ph-cards > * > tr { display:grid !important; grid-template-columns:repeat(2, minmax(0,1fr)); column-gap:14px; row-gap:4px; align-items:start;
+  margin:8px 10px; padding:10px 12px; border:1px solid #cfdfe2 !important; border-radius:14px;
   background:#fff !important; box-shadow:0 2px 6px rgba(3,68,79,.06); height:auto !important; position:relative; }
-.erp-app table.ph-cards > tbody > tr { content-visibility:auto; contain-intrinsic-size:auto 320px; }   /* cards off screen are drawn only when scrolled to */
+.erp-app table.ph-cards > tbody > tr { content-visibility:auto; contain-intrinsic-size:auto 200px; }
+@media (min-width:640px) { .erp-app table.ph-cards > * > tr { grid-template-columns:repeat(4, minmax(0,1fr)); } }   /* cards off screen are drawn only when scrolled to */
 /* records with several rows (an order with several products): the whole group is one card */
-.erp-app table.ph-groups > tbody { display:block !important; margin:10px; padding:4px 0; border:1px solid #cfdfe2; border-radius:14px; background:#fff; box-shadow:0 2px 6px rgba(3,68,79,.06);
-  content-visibility:auto; contain-intrinsic-size:auto 360px; }
+.erp-app table.ph-groups > tbody { display:block !important; margin:8px 10px; padding:2px 0; border:1px solid #cfdfe2; border-radius:14px; background:#fff; box-shadow:0 2px 6px rgba(3,68,79,.06);
+  content-visibility:auto; contain-intrinsic-size:auto 240px; }
 .erp-app table.ph-groups > tbody > tr { margin:0 !important; border:0 !important; border-radius:0; box-shadow:none !important; content-visibility:visible; background:transparent !important; }
 .erp-app table.ph-groups > tbody > tr.ph-more { border-top:1px dashed #cfdfe2 !important; }
 .erp-app table.ph-groups > tbody > tr.ph-more > td:first-child { font-weight:600; font-size:15px; }
 .erp-app table.ph-groups > tbody.sel, .erp-app table.ph-groups > tbody.on, .erp-app table.ph-groups > tbody.selected, .erp-app table.ph-groups > tbody.active,
 .erp-app table.ph-groups > tbody[aria-selected="true"] { border-color:#0B6E7C !important; box-shadow:0 0 0 2px #0B6E7C; background:#F3FAFA !important; }
 .erp-app table.ph-cards > * > tr.ph-sel, .erp-app table.ph-cards > * > tr[aria-selected="true"], .erp-app table.ph-cards > * > tr.sel, .erp-app table.ph-cards > * > tr.on, .erp-app table.ph-cards > * > tr.selected, .erp-app table.ph-cards > * > tr.active { border-color:#0B6E7C !important; box-shadow:0 0 0 2px #0B6E7C; }
-.erp-app table.ph-cards > * > tr > td, .erp-app table.ph-cards > * > tr > th { display:grid !important; grid-template-columns:38% minmax(0,1fr); gap:8px; align-items:center;
-  width:auto !important; max-width:none !important; min-width:0 !important; height:auto !important; border:0 !important; padding:5px 10px !important;
-  text-align:left !important; white-space:normal !important; overflow:visible !important; text-overflow:clip !important; background:none !important; position:static !important; }
-.erp-app table.ph-cards > * > tr > td::before, .erp-app table.ph-cards > * > tr > th::before { content:attr(data-label); font-size:12.5px; color:#5d7680; font-weight:600; }
-.erp-app table.ph-cards > * > tr > td.ph-nolabel, .erp-app table.ph-cards > * > tr > th.ph-nolabel { grid-template-columns:minmax(0,1fr); }
+.erp-app table.ph-cards > * > tr > td, .erp-app table.ph-cards > * > tr > th { display:block !important;
+  width:auto !important; max-width:none !important; min-width:0 !important; height:auto !important; border:0 !important; padding:3px 0 !important;
+  text-align:left !important; white-space:normal !important; overflow:visible !important; text-overflow:clip !important; background:none !important; position:static !important;
+  font-size:14px; line-height:1.35; overflow-wrap:anywhere; }
+.erp-app table.ph-cards > * > tr > td::before, .erp-app table.ph-cards > * > tr > th::before { content:attr(data-label); display:block; margin-bottom:1px;
+  font-size:11px; line-height:1.3; letter-spacing:.03em; text-transform:uppercase; color:#6b8088; font-weight:600; font-style:normal; }
 .erp-app table.ph-cards > * > tr > td.ph-nolabel::before, .erp-app table.ph-cards > * > tr > th.ph-nolabel::before { display:none; }
-.erp-app table.ph-cards > * > tr > td.ph-empty { display:none !important; }
-.erp-app table.ph-cards > * > tr > td.ph-stack { grid-template-columns:minmax(0,1fr); gap:3px; }
-.erp-app table.ph-cards > * > tr > td:first-child { font-weight:700; font-size:15.5px; }
+.erp-app table.ph-cards > * > tr > td.ph-empty, .erp-app table.ph-cards > * > tr > td.ph-sr { display:none !important; }
+/* a long value, a cell without a column name and a big field take the whole card width */
+.erp-app table.ph-cards > * > tr > td.ph-w, .erp-app table.ph-cards > * > tr > td.ph-nolabel, .erp-app table.ph-cards > * > tr > td.ph-h { grid-column:1 / -1; }
+/* the record's number / name: the card's heading */
+.erp-app table.ph-cards > * > tr > td.ph-h { font-size:16px; font-weight:700; padding:0 40px 4px 0 !important; margin-bottom:2px; border-bottom:1px solid #eef3f4 !important; }
+.erp-app table.ph-cards > * > tr > td.ph-h::before { display:inline; margin:0 8px 0 0; }
+/* the tick box of a row sits in the card's top right corner */
+.erp-app table.ph-cards > * > tr > td.ph-chk { position:absolute !important; top:8px; right:10px; width:auto !important; padding:0 !important; z-index:1; }
+.erp-app table.ph-cards > * > tr > td.ph-chk::before { display:none; }
+.erp-app table.ph-cards > * > tr > td.ph-stack input:not([type="checkbox"]):not([type="radio"]), .erp-app table.ph-cards > * > tr > td.ph-stack select { margin-top:2px; }
 .erp-app table.ph-cards > * > tr > td > * { min-width:0; max-width:100%; }
 .erp-app table.ph-cards > * > tr > td input:not([type="checkbox"]):not([type="radio"]), .erp-app table.ph-cards > * > tr > td select, .erp-app table.ph-cards > * > tr > td textarea { width:100% !important; }
 .erp-app .ph-scroll { overflow-x:hidden !important; }
 /* tabs: one line that scrolls sideways; the page toolbar (search, Edit, Print…) gets its own line */
-[class$="-tabs"], [class*="-tabs "] { flex-wrap:wrap !important; height:auto !important; }
-[class$="-tabs"] > button, [class*="-tabs "] > button { min-height:44px; font-size:14px !important; }
-.sb-slot { flex:1 1 100% !important; min-height:44px; overflow-x:auto; overflow-y:visible; border-top:1px solid #B9D0D3; }
+/* the page tabs share one line in equal parts (a long name wraps inside its tab); search / tools below them */
+.erp-app [class$="-tabs"], .erp-app [class*="-tabs "] { flex-wrap:wrap !important; height:auto !important; align-items:stretch !important; }
+.erp-app [class$="-tabs"] > button, .erp-app [class*="-tabs "] > button { flex:1 1 0 !important; min-width:max(76px, 22%) !important; max-width:none !important;
+  min-height:46px; height:auto !important; font-size:13.5px !important; line-height:1.2 !important; white-space:normal !important;
+  text-align:center; justify-content:center !important; padding:6px 8px !important; }
+.erp-app [class$="-tabs"] > span:empty, .erp-app [class*="-tabs "] > span:empty { display:none !important; }
+.erp-app [class$="-tabs"] > :not(button):not(a), .erp-app [class*="-tabs "] > :not(button):not(a) { flex:1 1 100% !important; max-width:100% !important; }
+.sb-slot { flex:1 1 100% !important; min-height:44px; flex-wrap:wrap !important; overflow:visible !important; border-top:1px solid #B9D0D3; }
+/* the Print / Approve / Edit / Delete buttons: an even grid, the "Tap a … to select" note on its own line above them */
+.erp-app .sb-slot > .sb-tools, .erp-app [class$="-tools"] { display:grid !important; grid-template-columns:repeat(auto-fit, minmax(88px, 1fr)); gap:0;
+  flex:1 1 100% !important; width:100%; max-width:100% !important; height:auto !important; }
+.erp-app [class$="-tools"] > * { min-width:0 !important; width:auto !important; margin:0 !important; }
+.erp-app [class$="-tools"] > :not(button):not(:has(button)) { grid-column:1 / -1; padding:6px 12px 4px !important; }
+.erp-app .sb-slot > button { flex:1 1 auto !important; justify-content:center; }
+/* a section heading with a switch in it (Single / Multiple payments): the switch on its own line under the heading, both halves equal */
+.erp-app [class$="-ch"]:has(> div > button) { flex-wrap:wrap !important; height:auto !important; row-gap:8px; }
+.erp-app [class$="-ch"] > div:has(> button) { order:9; flex:1 1 100% !important; height:auto !important; margin:0 !important; flex-wrap:nowrap !important; }
+.erp-app [class$="-ch"] > div:has(> button) > button { flex:1 1 0 !important; min-width:0; }
+.erp-app [class$="-tools"] button { width:100%; justify-content:center; white-space:normal; line-height:1.15; padding-left:6px !important; padding-right:6px !important; }
 .sb-slot:empty { display:none !important; }
 .sb-slot input { min-width:0 !important; flex:1 1 140px !important; }
+.sb-slot input[class*="search"] { flex:1 1 220px !important; }
 /* pop-ups use the whole screen */
 .erp-app [role="dialog"] { max-width:100vw !important; max-height:100vh !important; }
 .erp-app .ph-pop { width:100vw !important; max-width:100vw !important; left:0 !important; right:0 !important; border-radius:0 !important; }
@@ -200,7 +243,6 @@ function headLabels(table) {
   [...head.cells].forEach(c => { const t = c.textContent.replace(/\s+/g, ' ').trim(); for (let i = 0; i < (c.colSpan || 1); i++) out.push(t); });
   return out;
 }
-const CTRL = 'input, select, textarea, button, img, svg';
 function phoneTable(t) {
   if (t.closest('.cpv, .cpv-ov') || t.dataset.ph === 'skip') return;
   if (!t.dataset.phKind) {
@@ -211,10 +253,17 @@ function phoneTable(t) {
     if (kv) t.classList.add('ph-kv');
     if (t.dataset.phKind === 'cards') { t.classList.add('ph-cards'); if (t.parentElement) t.parentElement.classList.add('ph-scroll'); }
   }
+  // label | value lines that only show a value (Client, PO, Order Value…): two to a line
+  if (t.dataset.phKind === 'kv' && !/tot/.test(t.className)) {
+    [...t.rows].forEach(r => r.classList.toggle('ph-ro', r.cells.length === 2 && r.cells[0].tagName === 'TH' && !r.cells[1].querySelector(FORM + ', button, table')
+      && r.cells[1].textContent.trim().length < 30 && (r.cells[1].colSpan || 1) === 1));
+  }
   if (t.dataset.phKind !== 'cards') return;
   const labels = headLabels(t);
   // one record = one tbody (several product rows) → the tbody is the card
-  if (t.tBodies.length > 1) t.classList.add('ph-groups');
+  const groups = t.tBodies.length > 1;
+  const entry = !!t.querySelector(FORM);   // a table to fill in (items of a form): no card heading
+  if (groups) t.classList.add('ph-groups');
   [...t.tBodies, ...(t.tFoot ? [t.tFoot] : [])].forEach(b => {
     const sig = [...b.rows].map(r => r.cells.length).join(',');
     if (b.dataset.phDone === sig) return;
@@ -223,7 +272,7 @@ function phoneTable(t) {
     const busy = [];   // busy[col] = rows still covered
     [...b.rows].forEach((r, ri) => {
       r.dataset.phDone = '1';
-      let col = 0;
+      let col = 0, head = null;
       [...r.cells].forEach(c => {
         while (busy[col] > 0) col++;
         const lab = (labels && labels[col]) || '';
@@ -234,9 +283,18 @@ function phoneTable(t) {
         if (named) c.dataset.label = lab;
         // only DOM reads that need no layout (textContent, querySelector), then class changes
         const field = !!c.querySelector(FORM);
-        const empty = !field && !c.querySelector(CTRL) && !c.textContent.trim();
-        c.className = [...c.classList].filter(x => !/^ph-(nolabel|empty|stack)$/.test(x)).concat(named ? [] : ['ph-nolabel'], empty ? ['ph-empty'] : [], field ? ['ph-stack'] : []).join(' ');
+        const text = c.textContent.replace(/\s+/g, ' ').trim();
+        const tick = !field && !text && !!c.querySelector('input[type="checkbox"], input[type="radio"]') && !c.querySelector('button, a');
+        const empty = !field && !tick && (!text || /^[—–-]$/.test(text)) && !c.querySelector('button, a, img, svg, input');
+        const sr = !field && /^(sr|sl|s\.? ?no\.?|sr\.? ?no\.?|#)$/i.test(lab) && /^\d{1,5}\.?$/.test(text);
+        // a long value or a big field: the whole card width; short ones two to a line
+        const wide = !tick && ((!field && text.length > 24) || !!c.querySelector('textarea') || (field && /desc|product|item|name|particular|narration|remark|address|note/i.test(lab)));
+        const cls = [...c.classList].filter(x => !/^ph-(nolabel|empty|stack|chk|sr|w|h)$/.test(x))
+          .concat(named || tick ? [] : ['ph-nolabel'], empty ? ['ph-empty'] : [], field ? ['ph-stack'] : [], tick ? ['ph-chk'] : [], sr ? ['ph-sr'] : [], wide ? ['ph-w'] : []);
+        c.className = cls.join(' ');
+        if (!head && !entry && (ri === 0 || !groups) && !tick && !empty && !sr && !field && span < 3) head = c;
       });
+      if (head) head.classList.add('ph-h');
       for (let k = 0; k < busy.length; k++) if (busy[k] > 0) busy[k]--;
       r.classList.toggle('ph-more', ri > 0);
     });
@@ -247,22 +305,31 @@ function phoneLayout(root) {
   root.querySelectorAll('table').forEach(phoneTable);
   const W = window.innerWidth;
   // 1) measure everything new, 2) then change classes — mixing the two makes the phone re-measure the page each time
-  const els = [...root.querySelectorAll('div:not([data-ph-seen]), form:not([data-ph-seen]), section:not([data-ph-seen]), fieldset:not([data-ph-seen])')]
+  const els = [...root.querySelectorAll('div:not([data-ph-seen]), form:not([data-ph-seen]), section:not([data-ph-seen]), fieldset:not([data-ph-seen]), span[class]:not([data-ph-seen]), label[class]:not([data-ph-seen])')]
     .filter(el => !el.closest('.cpv, .cpv-ov, table.ph-cards'));
   const todo = els.map(el => {
     const cs = getComputedStyle(el), add = [];
+    let ro = [];
     const bx = /(^|\s)bx/.test(el.className);
     if (cs.display === 'grid' || cs.display === 'inline-grid') {
       const n = cs.gridTemplateColumns.split(' ').filter(Boolean).length;
-      if (n > 1 && el.querySelector(FORM)) add.push('ph-1');
+      if (n > 1 && el.querySelector(FORM)) {
+        add.push('ph-1');
+        ro = [...el.children].filter(ch => !ch.matches(FORM) && !ch.querySelector(FORM) && !ch.querySelector('table, button, textarea') && !/^(label)$/i.test(ch.tagName) && ch.children.length > 0 && ch.textContent.trim().length < 40);
+      }
       else if (n > 2 && !bx && el.scrollWidth > el.clientWidth + 4) add.push('ph-fit');
-    } else if ((cs.display === 'flex' || cs.display === 'inline-flex') && cs.flexDirection.startsWith('row') && !bx
-      && el.offsetHeight < 160 && el.scrollWidth > el.clientWidth + 4) add.push('ph-wrap');   // a row of fields/buttons, not the page frame
-    if (!bx && cs.position !== 'fixed' && el.offsetWidth > W + 2) add.push('ph-full');
+    }
+    const row = (cs.display === 'flex' || cs.display === 'inline-flex') && cs.flexDirection.startsWith('row') && !bx && !/-tabs(\s|$)/.test(el.className);
+    const wide = !bx && cs.position !== 'fixed' && el.offsetWidth > W + 2;
+    // a row of fields / buttons / figures running off the right edge (also one that scrolls sideways): it wraps instead
+    if (row && el.offsetHeight < 160 && (el.scrollWidth > el.clientWidth + 4 || wide) && !el.querySelector('table')) add.push('ph-wrap');
+    if (wide) add.push('ph-full');
+    // the Save / Submit bar stuck to the bottom: its note on a line of its own, the buttons in one row below
+    if (row && (cs.position === 'sticky' || cs.position === 'fixed') && cs.bottom === '0px' && el.offsetHeight < 220 && el.querySelector('button')) add.push('ph-foot');
     if (cs.position === 'fixed' && el.offsetWidth > W * 0.7 && el.offsetHeight > 120 && el.querySelector('button')) add.push('ph-pop');
-    return [el, add];
+    return [el, add, ro];
   });
-  todo.forEach(([el, add]) => { if (add.length) el.classList.add(...add); el.dataset.phSeen = '1'; });
+  todo.forEach(([el, add, ro]) => { if (add.length) el.classList.add(...add); ro.forEach(ch => ch.classList.add('ph-ro')); el.dataset.phSeen = '1'; });
 }
 /* desktop words → phone words in hints and placeholders ("Click to select" → "Tap to select") */
 const WORDS = [[/\bdouble-click/gi, 'double-tap'], [/\bDouble-click/g, 'Double-tap'], [/\bClick\b/g, 'Tap'], [/\bclick\b/g, 'tap'], [/\bclicks\b/g, 'taps']];

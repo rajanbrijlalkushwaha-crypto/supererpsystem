@@ -2,6 +2,7 @@ import axios from 'axios';
 
 /* A sales order keeps a copy of the client's details from the day it was saved. For printing and viewing,
    the latest details from the client master are used instead, so an edit there shows up on the order and its PIs.
+   - When the order's buyer / ship-to was changed on the order after the master's last edit, the order's copy is kept.
    - Values come from the master only when the master has them (a blank in the master never wipes the order's value).
    - Ship-to follows the master only when it was the same as bill-to (a separate delivery address is kept).
    - The order file itself is not changed. Tax invoices are not built from this: they keep what was billed. */
@@ -14,6 +15,9 @@ export async function latestClientPatch(order, companyId) {
   let c;
   try { c = (await axios.get(`/api/clients/${encodeURIComponent(id)}`, { params: { companyId } })).data; } catch { return {}; }
   if (!c || String(c.clientId ?? c.id ?? '') !== id) return {};
+  // the buyer / ship-to was typed or changed on the order after the client master's last edit: the order's own copy is the latest
+  const t = x => { const d = Date.parse(x || ''); return Number.isFinite(d) ? d : 0; };
+  if (s(order.clientDetailsAt) && t(c.updatedAt) <= t(order.clientDetailsAt)) return {};
 
   // bill-to / ship-to set to another party on the order: keep what the order has
   const billOther = s(order.billPartyId) && s(order.billPartyId) !== id;

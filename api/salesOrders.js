@@ -310,6 +310,7 @@ router.post('/', soUploadFields, async (req, res) => {
     }
 
     saveJson(soJsonPath(companyId, orderId), { ...data, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      clientDetailsAt: new Date().toISOString(),   // the buyer / ship-to typed on this order (see utils/latestClient)
       audit: [auditEntry(req, 'created')] });
 
     const fmtAmt = n => Number(n || 0).toLocaleString('en-IN');
@@ -441,6 +442,11 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
         [status, data.orderNo, data.orderDate || null, data.orderType, data.customerName, data.customerCode, data.customerGstin, data.customerState, data.customerPO, data.poDate || null, data.deliveryDate || null, data.paymentTerms, data.grandTotal, JSON.stringify(data), orderId, companyId]
       );
     }
+
+    /* buyer / ship-to details changed on this order: from now the order's own copy is printed, until the client master is edited later */
+    const CLIENT_KEYS = ['billToName', 'address', 'customerCity', 'customerState', 'customerPincode', 'customerGstin', 'shipToName', 'shipToAddress',
+      'shipToCity', 'shipToState', 'shipToPincode', 'shipToGstin', 'contactPerson', 'mobile', 'billToContact', 'billToMobile', 'shipToContact', 'shipToMobile'];
+    data.clientDetailsAt = CLIENT_KEYS.some(k => String(data[k] ?? '').trim() !== String(ex[k] ?? '').trim()) ? new Date().toISOString() : (ex.clientDetailsAt || '');
 
     const oldStatus = ex.status;
     const newStatus = data.status;
