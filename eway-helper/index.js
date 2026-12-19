@@ -264,7 +264,7 @@ async function askCaptcha(cfg, job, img, seq, message, check) {
     if (Date.now() - t0 > WAIT_LOGIN_MS) throw new Error('The captcha was not typed within 5 minutes');
     const r = await api(cfg, 'GET', `/helper/jobs/${job.id}/captcha?seq=${seq}`).catch(() => ({}));
     if (r.cancelled) throw new Error('Cancelled in the ERP');
-    if (r.answer) return { answer: r.answer };
+    if (r.answer) return { answer: r.answer, login: r.login || null };
     if (r.refresh) return { refresh: true };
     const d = check ? await check() : null;
     if (d) return { done: d };
@@ -307,10 +307,11 @@ async function login(cfg, browser, page, job, step) {
   };
   /* a space before / after the user id or password (copied with it into the Password Manager) is never part of a portal
      login — it made the portal say "Invalid Login Credentials" while the same login typed by hand worked */
-  const USER = String(job.username || '').trim(), PASS = String(job.password || '').trim();
+  let USER = String(job.username || '').trim(), PASS = String(job.password || '').trim();
+  let typedInErp = false;   // the user typed another user id / password in the ERP's login box
   const cnt = rx => (PASS.match(rx) || []).length;   // only how many of each kind — never the characters themselves
-  const pwNote = `the saved password has ${PASS.length} characters (${cnt(/[A-Z]/g)} capital, ${cnt(/[a-z]/g)} small, ${cnt(/[0-9]/g)} digits, ${cnt(/[^A-Za-z0-9]/g)} symbols)${String(job.password || '') !== PASS ? ' — a space before / after it was left out' : ''}`;
-  log('e-way login: user id', JSON.stringify(USER), '·', pwNote);
+  const pwNote = () => `the ${typedInErp ? 'password typed in the ERP' : 'saved password'} has ${PASS.length} characters (${cnt(/[A-Z]/g)} capital, ${cnt(/[a-z]/g)} small, ${cnt(/[0-9]/g)} digits, ${cnt(/[^A-Za-z0-9]/g)} symbols)${!typedInErp && String(job.password || '') !== PASS ? ' — a space before / after it was left out' : ''}`;
+  log('e-way login: user id', JSON.stringify(USER), '·', pwNote());
   /* the boxes hold exactly the login (the portal turns the password into a hash on Login — a hash left from an
      earlier try would be hashed again) */
   const boxesRight = () => safe(page, (u, p) => { const a = document.getElementById('txt_username'), b = document.getElementById('txt_password'); return !!a && !!b && a.value === u && b.value === p; }, USER, PASS);
@@ -363,6 +364,12 @@ async function login(cfg, browser, page, job, step) {
       }
       const before = img;
       page.__lastDialog = '';
+      if (a.login && (String(a.login.username || '').trim() || a.login.password)) {   // typed in the ERP's login box: this try uses it
+        if (String(a.login.username || '').trim()) USER = String(a.login.username).trim();
+        if (a.login.password) PASS = String(a.login.password).trim();
+        typedInErp = true; triedAgain = false;
+        log('e-way login: user id / password typed in the ERP — user id', JSON.stringify(USER), '·', pwNote());
+      }
       await fill(true);
       await safe(page, ans => { const c = document.getElementById('txtCaptcha'); if (c) c.value = ans; }, a.answer);
       if (!(await boxesRight())) await fill(true);   // nothing may change the boxes between the typing and the click
@@ -378,9 +385,9 @@ async function login(cfg, browser, page, job, step) {
           triedAgain = true;
           log('e-way portal said:', bad, '·', keyNote, '— trying once more from a clean session');
           await fresh(); await fill(true);
-          img = (await captchaImage(page)) || img; note = 'The portal did not accept the login — trying once more. Type the new captcha.'; break;
+          img = (await captchaImage(page)) || img; note = 'The portal did not accept the login — trying once more. Check the user id / password below (Change to type another), then type the new captcha.'; break;
         }
-        if (bad) { log('e-way portal said again:', bad, '·', keyNote); const m = `E-way portal says: "${bad}" — tried 2 times from a clean session with user id "${USER}" from the Password Manager (the e-way entry edited last); ${pwNote}. Check that entry's password there (Edit → type it again → Save) and try again.`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
+        if (bad) { log('e-way portal said again:', bad, '·', keyNote); const m = `E-way portal says: "${bad}" — tried 2 times from a clean session with user id "${USER}" ${typedInErp ? 'typed in the ERP' : 'from the Password Manager (the e-way entry edited last)'}; ${pwNote()}. ${typedInErp ? 'Check the user id / password and try again.' : 'Type the right password in the login box (Change) or correct that entry in the Password Manager, and try again.'}`; if (!SERVER_MODE) await needUser(page, m); throw new Error(m); }
         const now = await captchaImage(page);
         if (captchaWrong() || (now && now !== before)) { img = now || (await captchaImage(page)) || img; await fill(true); note = 'That captcha was wrong — type the new one.'; break; }
       }

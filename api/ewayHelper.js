@@ -322,13 +322,27 @@ router.post('/helper/jobs/:id/progress', needHelper, (req, res) => {
   }
   res.json({ ok: true, cancelled: j.status === 'failed' });
 });
+/* a user id / password typed in the ERP's login box for this try (instead of the Password Manager's): kept in memory
+   only — never written to jobs.json — and handed to the helper once */
+const loginTyped = new Map();   // job id → { username, password }
+/* the e-way login box in the ERP: the user id and password the helper logs in with (the password only for a user who
+   may see the Password Manager) */
+router.get('/jobs/:id/login', needUser, (req, res) => {
+  const j = jobs.find(x => x.id === req.params.id && x.userId === req.erpUser.id && (!x.companyId || x.companyId === req.erpUser.companyId));
+  if (!j || !PORTAL_OF(j) || PORTAL_OF(j) !== 'eway') return res.status(404).json({ error: 'Not found' });
+  const lg = passwords.findLogin(j.companyId, 'ewaybillgst.gov.in');
+  const see = passwords.allowed(req.erpUser, 'view');
+  res.json({ username: lg?.username || '', password: see ? lg?.password || '' : '', canSee: see, site: lg?.siteName || '' });
+});
 /* the helper waits here for what the user typed for captcha no. <seq> */
 router.get('/helper/jobs/:id/captcha', needHelper, (req, res) => {
   const j = jobs.find(x => x.id === req.params.id && x.helperId === req.helper.id);
   if (!j) return res.status(404).json({ error: 'Not found' });
   const a = j.captchaAnswer;
   const mine = a && a.seq === parseInt(req.query.seq, 10);
-  res.json({ cancelled: j.status === 'failed', ...(mine && a.text ? { answer: a.text } : {}), ...(mine && a.refresh ? { refresh: true } : {}) });
+  const typed = mine && a.text ? loginTyped.get(j.id) : null;
+  if (typed) loginTyped.delete(j.id);
+  res.json({ cancelled: j.status === 'failed', ...(mine && a.text ? { answer: a.text } : {}), ...(mine && a.refresh ? { refresh: true } : {}), ...(typed ? { login: typed } : {}) });
 });
 /* ERP: the user typed the captcha (or wants a new picture) */
 router.post('/jobs/:id/captcha', needUser, (req, res) => {
@@ -340,6 +354,9 @@ router.post('/jobs/:id/captcha', needUser, (req, res) => {
   const text = String(req.body?.answer || '').trim().slice(0, 20);
   if (!req.body?.refresh && !text) return res.status(400).json({ error: j.ask === 'otp' ? 'Type the OTP.' : 'Type the captcha.' });
   j.captchaAnswer = req.body?.refresh ? { seq, refresh: true } : { seq, text };
+  // another user id / password typed in the login box for this try
+  const tu = String(req.body?.username ?? '').slice(0, 60), tp = String(req.body?.password ?? '').slice(0, 100);
+  if (!req.body?.refresh && (tu.trim() || tp)) loginTyped.set(j.id, { username: tu, password: tp });
   j.message = req.body?.refresh ? 'Getting a new captcha…' : j.kind === 'gstret' ? (j.ask === 'otp' ? 'Checking the OTP…' : 'Logging in to the GST portal…') : 'Searching on the GST portal…';
   j.updatedAt = now(); saveJobs();
   res.json({ ok: true });

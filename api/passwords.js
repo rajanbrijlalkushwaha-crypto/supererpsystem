@@ -194,6 +194,7 @@ router.delete('/:id', guard('delete'), (req, res) => {
    More than one (an old password kept, a copy …): the one edited last — that is the one the user corrected. */
 const newest = list => list.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
 router.findLoginBy = (cid, test) => newest(read(cid).filter(p => !p.unreadable && p.password && test(String(p.url || '').toLowerCase())));
+router.allowed = allowed;   // the e-way login box shows the saved password only to users who may see passwords
 router.findLogin = (cid, host) => router.findLoginBy(cid, u => u.includes(String(host).toLowerCase()));
 
 module.exports = router;

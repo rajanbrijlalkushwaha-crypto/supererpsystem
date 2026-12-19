@@ -1360,8 +1360,39 @@ export function EwayProgress({ job, onCancel }) {
   );
 }
 
+/* the user id / password the helper logs in with, shown above the captcha: the password behind Show (only for users who
+   may see the Password Manager); Change → type another user id / password, used for this login */
+function EwayLoginBox({ job, lg, setLg }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let off = false;
+    axios.get(`/api/eway-helper/jobs/${job.id}/login`).then(r => { if (!off) setLg(o => (o && o.edit ? o : { ...r.data, edit: false, u: r.data.username || '', p: r.data.password || '' })); }).catch(() => {});
+    return () => { off = true; };
+  }, [job.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!lg) return null;
+  const st = { display: 'grid', gridTemplateColumns: '78px minmax(0,1fr) auto', gap: '6px 8px', alignItems: 'center', fontSize: 13, margin: '2px 0 8px', padding: '8px 10px', border: '1px solid #D0E3E6', borderRadius: 8, background: '#F6FAFB' };
+  const inSt = { width: '100%', minWidth: 0, height: 32, padding: '0 8px', border: '1px solid #B9D0D3', borderRadius: 6, fontSize: 13, fontFamily: 'inherit' };
+  const btn = { height: 30, padding: '0 10px', border: '1px solid #B9D0D3', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#03444F', whiteSpace: 'nowrap' };
+  const dots = lg.canSee || lg.edit ? '•'.repeat(Math.max(4, String(lg.p || '').length)) : '•••••••• (saved)';
+  return (
+    <div style={st}>
+      <span style={{ color: '#4F6670', fontWeight: 600 }}>User id</span>
+      {lg.edit ? <input style={inSt} value={lg.u} onChange={e => setLg(o => ({ ...o, u: e.target.value }))} autoComplete="off" aria-label="Portal user id" />
+        : <b style={{ overflowWrap: 'anywhere' }}>{lg.username || '—'}</b>}
+      {lg.edit ? <button type="button" style={btn} onClick={() => setLg(o => ({ ...o, edit: false, u: o.username || '', p: o.password || '' }))}>Use saved</button>
+        : <button type="button" style={btn} onClick={() => setLg(o => ({ ...o, edit: true, u: o.username || '', p: o.canSee ? o.password || '' : '' }))}>Change</button>}
+      <span style={{ color: '#4F6670', fontWeight: 600 }}>Password</span>
+      {lg.edit ? <input style={inSt} type={show ? 'text' : 'password'} value={lg.p} onChange={e => setLg(o => ({ ...o, p: e.target.value }))} autoComplete="new-password" placeholder="Type the portal password" aria-label="Portal password" />
+        : <b style={{ fontFamily: show ? 'ui-monospace, Consolas, monospace' : 'inherit', overflowWrap: 'anywhere' }}>{show && lg.canSee ? lg.p || '—' : dots}</b>}
+      {(lg.canSee || lg.edit) ? <button type="button" style={btn} onClick={() => setShow(x => !x)}>{show ? 'Hide' : 'Show'}</button> : <span />}
+      {lg.edit && <span style={{ gridColumn: '1 / -1', color: '#4F6670', fontSize: 12 }}>This user id / password is used for this login only — the Password Manager is not changed.</span>}
+    </div>
+  );
+}
+
 /* the e-way portal login captcha, typed here: the helper on this PC sends its picture, fills what is typed and logs in */
 export function EwayCaptcha({ job, onStop, inline }) {
+  const [lg, setLg] = useState(null);   // the login shown / typed above the captcha
   const [val, setVal] = useState('');
   const [sent, setSent] = useState(null);   // the captcha no. already answered
   const [err, setErr] = useState('');
@@ -1371,14 +1402,17 @@ export function EwayCaptcha({ job, onStop, inline }) {
   const send = async refresh => {
     if (sent === seq || (!refresh && !val.trim())) return;
     setSent(seq); setErr('');
-    try { await axios.post(`/api/eway-helper/jobs/${job.id}/captcha`, refresh ? { seq, refresh: true } : { seq, answer: val.trim() }); }
+    const typed = lg && lg.edit && (lg.u.trim() !== (lg.username || '') || lg.p !== (lg.password || '')) ? { username: lg.u.trim(), password: lg.p } : {};
+    if (!refresh && lg && lg.edit && !lg.p) { setSent(null); setErr('Type the password, or press Use saved.'); return; }
+    try { await axios.post(`/api/eway-helper/jobs/${job.id}/captcha`, refresh ? { seq, refresh: true } : { seq, answer: val.trim(), ...typed }); }
     catch (e) { setSent(null); setErr(e.response?.data?.error || 'Could not send — try again.'); }
   };
   const busy = sent === seq;
-  const warn = /not accepted|again/i.test(job.message || '');
+  const warn = /not accept|again/i.test(job.message || '');
   if (inline) return (
     <form className="ec-in" onSubmit={e => { e.preventDefault(); send(false); }}>
-      <div className="ec-lb">User id and password are filled from the Password Manager. Type the characters in the picture.</div>
+      <div className="ec-lb">The helper logs in with this user id and password. Type the characters in the picture.</div>
+      <EwayLoginBox job={job} lg={lg} setLg={setLg} />
       <div className="ec-img">
         <img src={job.captchaImg} alt="Captcha from the e-way portal" />
         <button type="button" className="ec-new" disabled={busy} onClick={() => send(true)}><Svg name="refresh" size={14} />New picture</button>
@@ -1395,7 +1429,8 @@ export function EwayCaptcha({ job, onStop, inline }) {
       <form className="hb ec" role="dialog" aria-modal="true" aria-labelledby="ec-t" onSubmit={e => { e.preventDefault(); send(false); }}>
         <div className="hb-hd"><b id="ec-t">E-way portal login</b><span className="ec-pc">{job.machine || ''}</span></div>
         <div className="hb-bd">
-          <div className="ec-lb">User id and password are filled from the Password Manager. Type the characters in the picture.</div>
+          <div className="ec-lb">The helper logs in with this user id and password. Type the characters in the picture.</div>
+          <EwayLoginBox job={job} lg={lg} setLg={setLg} />
           <div className="ec-img">
             <img src={job.captchaImg} alt="Captcha from the e-way portal" />
             <button type="button" className="ec-new" disabled={busy} onClick={() => send(true)}><Svg name="refresh" size={14} />New picture</button>
