@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
+const { auditEntry, pushAudit, approvingNow, selfApprovalError } = require('./helpers');
 
 const DB = path.join(__dirname, '..', 'Database', 'Companies');
 
@@ -81,7 +82,9 @@ router.post('/quotes', (req, res) => {
     ...data,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
+    audit: [auditEntry(req, 'created')],
   };
+  if (quote.status === 'approved') quote.status = 'pending';   // maker-checker: another user approves it
   ensureDir(quoteDir(companyId, quoteId));
   writeJSON(quoteFile(companyId, quoteId), quote);
   res.json(quote);
@@ -94,7 +97,9 @@ router.put('/quotes/:quoteId', (req, res) => {
   const file = quoteFile(companyId, req.params.quoteId);
   const existing = readJSON(file);
   if (!existing) return res.status(404).json({ error: 'Quote not found' });
-  const updated = { ...existing, ...data, updatedAt: new Date().toISOString() };
+  const own = approvingNow(existing.status, data.status || existing.status) ? selfApprovalError(req, existing) : null;
+  if (own) return res.status(403).json({ error: own, selfApproval: true });
+  const updated = { ...existing, ...data, updatedAt: new Date().toISOString(), audit: pushAudit(existing, req, 'edited') };
   writeJSON(file, updated);
   res.json(updated);
 });
@@ -106,7 +111,9 @@ router.put('/quotes/:quoteId/status', (req, res) => {
   const file = quoteFile(companyId, req.params.quoteId);
   const existing = readJSON(file);
   if (!existing) return res.status(404).json({ error: 'Quote not found' });
-  const patch = { status, updatedAt: new Date().toISOString() };
+  const own = approvingNow(existing.status, status) ? selfApprovalError(req, existing) : null;   // maker-checker
+  if (own) return res.status(403).json({ error: own, selfApproval: true });
+  const patch = { status, updatedAt: new Date().toISOString(), audit: pushAudit(existing, req, status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'status_changed') };
   if (status === 'approved') { patch.approvedBy = approvedBy || 'Admin'; patch.approvedAt = new Date().toISOString(); }
   if (status === 'rejected') { patch.rejectedReason = rejectedReason || ''; patch.rejectedAt = new Date().toISOString(); }
   if (status === 'sent') { patch.sentAt = new Date().toISOString(); }

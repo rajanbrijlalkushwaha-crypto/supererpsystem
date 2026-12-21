@@ -585,7 +585,8 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
           <span className="info">{client ? <>{clientName(client)} · {used.length} order{used.length === 1 ? '' : 's'} · <b>₹ {amt(total)}</b>{editing && <> · was ₹ {amt(editing.reduce((s, p) => s + n(p.amount), 0))}</>}</> : 'Choose the client'}</span>
           {editing && <button type="button" className="rc-b ghost" disabled={busy} onClick={cancelEdit}>Cancel</button>}
           <button type="button" className="rc-b ghost" disabled={busy} onClick={() => save('draft')}>Save as Draft</button>
-          <button type="button" className="rc-b mid" disabled={busy} onClick={() => save('confirmed')}>Save</button>
+          {/* one person enters, another approves: a new receipt goes for approval; "Save" only keeps an approved receipt approved after an edit */}
+          {editing && editing.every(p => p.status === 'confirmed') && <button type="button" className="rc-b mid" disabled={busy} onClick={() => save('confirmed')}>Save</button>}
           <button type="button" className="rc-b pri" disabled={busy} onClick={() => save('pending')}>{busy ? 'Saving…' : 'Send for Approval'}</button>
         </div>
       </div>

@@ -191,7 +191,8 @@ function logger(req, res, next) {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       if (ap) {
         const verb = ap[1] === 'reject' || (ap[1] === 'bulk' && body.action === 'reject') ? 'Rejected' : 'Approved';
-        const items = ap[1] === 'bulk' ? (Array.isArray(body.items) ? body.items : []) : [{ module: body.module, refId: body.refId }];
+        // bulk: only the ones done (one refused — e.g. entered by the same user — is not approved)
+        const items = ap[1] === 'bulk' ? (Array.isArray(answer && answer.done) ? answer.done : Array.isArray(body.items) && !(answer && answer.failedCount) ? body.items : []) : [{ module: body.module, refId: body.refId }];
         append(cid, items.filter(it => it && APR[it.module]).map(it => {
           const m = MODS.find(x => x.url === APR[it.module]);
           return lineFor(m, { action: verb, rec: recordOf(cid, m, it.refId) || {}, by, recId: it.refId });

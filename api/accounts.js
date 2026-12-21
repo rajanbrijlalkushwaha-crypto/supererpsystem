@@ -6,7 +6,13 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const { ROOT, saveJson, auditEntry, pushAudit, upload, saveUploadedFiles, resolveUser } = require('./helpers');
+const { ROOT, saveJson, auditEntry, pushAudit, upload, saveUploadedFiles, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
+/* maker-checker: a new entry is never saved approved (another user approves it); an approval by the person who entered it is refused */
+const asEntered = rec => { if (isApprovedStatus(rec.status)) rec.status = 'pending'; return rec; };
+const ownApproval = (req, existing, newStatus) => (approvingNow(existing.status, newStatus) ? selfApprovalError(req, existing) : null);
+const auditFor = (req, existing, newStatus) => pushAudit(existing, req,
+  newStatus !== existing.status ? (approvingNow(existing.status, newStatus) ? 'approved' : newStatus === 'rejected' ? 'rejected' : 'status_changed') : 'edited',
+  newStatus !== existing.status ? { from: existing.status, to: newStatus } : {});
 const sqlite = require('./sqlite');
 const { addSystemLog } = require('./communication');
 const { notifyApprovers } = require('./notifications');
@@ -211,8 +217,8 @@ router.post('/payments', (req, res) => {
     ensureDir(dir);
     const paymentId = nextId(dir, 800001);
     const now = new Date().toISOString();
-    const rec = { paymentId, ...req.body, companyId, status: req.body.status || 'pending', createdAt: now, updatedAt: now,
-      audit: [auditEntry(req, 'created')] };
+    const rec = asEntered({ paymentId, ...req.body, companyId, status: req.body.status || 'pending', createdAt: now, updatedAt: now,
+      audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'Payments', paymentId), rec);
 
     if (rec.type === 'receipt' && rec.orderId) {
@@ -247,6 +253,8 @@ router.put('/payments/:id', (req, res) => {
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
     const newStatus = req.body.status || existing.status;
+    const own = ownApproval(req, existing, newStatus);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const oldStatus = existing.status;
     const action = newStatus !== oldStatus
       ? (newStatus === 'confirmed' ? 'approved' : newStatus === 'rejected' ? 'rejected' : 'status_changed')
@@ -321,7 +329,7 @@ router.post('/journals', (req, res) => {
     ensureDir(dir);
     const journalId = nextId(dir, 900001);
     const now = new Date().toISOString();
-    const rec = { journalId, ...req.body, companyId, createdAt: now, updatedAt: now };
+    const rec = asEntered({ journalId, ...req.body, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'Journals', journalId), rec);
 
     if (rec.status === 'pending') {
@@ -353,7 +361,9 @@ router.put('/journals/:id', (req, res) => {
     const fp = coFile(cid(req), 'Journals', req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
-    const updated  = { ...existing, ...req.body, journalId: existing.journalId, updatedAt: new Date().toISOString() };
+    const own = ownApproval(req, existing, req.body.status || existing.status);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
+    const updated  = { ...existing, ...req.body, journalId: existing.journalId, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
     saveJson(fp, updated);
 
     if (updated.status === 'pending' && existing.status !== 'pending') {
@@ -913,7 +923,7 @@ router.post('/expenses', (req, res) => {
     }
     grandTotal = parseFloat(grandTotal.toFixed(2));
     const now = new Date().toISOString();
-    const rec = { expenseId, ...req.body, grandTotal, companyId, createdAt: now, updatedAt: now };
+    const rec = asEntered({ expenseId, ...req.body, grandTotal, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'Expenses', expenseId), rec);
 
     if (rec.status === 'pending') {
@@ -946,6 +956,8 @@ router.put('/expenses/:id', (req, res) => {
     const fp = coFile(companyId, 'Expenses', req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    const own = ownApproval(req, existing, req.body.status || existing.status);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const expItems = Array.isArray(req.body.items) ? req.body.items : (existing.items || []);
     let grandTotal = 0;
     if (expItems.length > 0) {
@@ -958,7 +970,7 @@ router.put('/expenses/:id', (req, res) => {
       grandTotal = am + am * (parseFloat(req.body.taxRate || existing.taxRate)||0) / 100;
     }
     grandTotal = parseFloat(grandTotal.toFixed(2));
-    const rec = { ...existing, ...req.body, grandTotal, updatedAt: new Date().toISOString() };
+    const rec = { ...existing, ...req.body, grandTotal, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
     saveJson(fp, rec);
 
     if (rec.status === 'pending' && existing.status !== 'pending') {
@@ -1384,7 +1396,7 @@ router.post('/debit-notes', (req, res) => {
     const dnNo = `DN-${currentFY()}-${dnId}`;
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items);
     const now = new Date().toISOString();
-    const rec = { dnId, dnNo, ...req.body, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now };
+    const rec = asEntered({ dnId, dnNo, ...req.body, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'DebitNotes', dnId), rec);
 
     if (rec.status === 'pending') {
@@ -1415,8 +1427,10 @@ router.put('/debit-notes/:id', (req, res) => {
     const fp = coFile(companyId, 'DebitNotes', req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    const own = ownApproval(req, existing, req.body.status || existing.status);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items || existing.items);
-    const updated = { ...existing, ...req.body, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString() };
+    const updated = { ...existing, ...req.body, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
     saveJson(fp, updated);
     if (String(existing.returnId || '') !== String(updated.returnId || '')) require('./returnCredit').linkFromCredit(companyId, updated, existing.returnId);
 
@@ -1460,7 +1474,7 @@ router.post('/credit-notes', (req, res) => {
     const cnNo = `CN-${currentFY()}-${cnId}`;
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items);
     const now = new Date().toISOString();
-    const rec = { cnId, cnNo, ...req.body, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now };
+    const rec = asEntered({ cnId, cnNo, ...req.body, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'CreditNotes', cnId), rec);
     require('./returnCredit').linkFromCredit(companyId, rec, '');   // goods back on a Return Note: tie the two
 
@@ -1492,8 +1506,10 @@ router.put('/credit-notes/:id', (req, res) => {
     const fp = coFile(companyId, 'CreditNotes', req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    const own = ownApproval(req, existing, req.body.status || existing.status);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items || existing.items);
-    const updated = { ...existing, ...req.body, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString() };
+    const updated = { ...existing, ...req.body, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
     saveJson(fp, updated);
 
     if (updated.status === 'pending' && existing.status !== 'pending') {

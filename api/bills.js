@@ -2,7 +2,7 @@ const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
 const multer  = require('multer');
-const { ROOT, auditEntry, pushAudit, resolveUser } = require('./helpers');
+const { ROOT, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const { extractQrs } = require('./pdf-qr');
 const { addSystemLog } = require('./communication');
 const { notifyApprovers } = require('./notifications');
@@ -247,6 +247,7 @@ router.post('/', (req, res) => {
     const bill = { ...req.body, billId, companyId, createdAt: new Date().toISOString(),
       audit: [auditEntry(req, 'created')] };
     if (type === 'purchase' && !bill.status) bill.status = 'draft';
+    if (isApprovedStatus(bill.status)) bill.status = 'pending';   // a new bill is approved by another user
 
     const bDir = path.join(dir, billId);
     fs.mkdirSync(bDir, { recursive: true });
@@ -346,6 +347,10 @@ router.put('/:billId', (req, res) => {
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(file, 'utf-8'));
     const newStatus = req.body.status || existing.status;
+    if (approvingNow(existing.status, newStatus)) {   // maker-checker: the person who entered it may not approve it
+      const own = selfApprovalError(req, existing);
+      if (own) return res.status(403).json({ error: own, selfApproval: true });
+    }
     const oldStatus = existing.status;
     const action = newStatus !== oldStatus
       ? ((newStatus === 'approved' || newStatus === 'posted') ? 'approved' : newStatus === 'rejected' ? 'rejected' : 'status_changed')

@@ -1,7 +1,7 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const jstore  = require('./json-store');
 const { notifyApprovers } = require('./notifications');
 
@@ -165,7 +165,7 @@ router.post('/', poUploadFields, async (req, res) => {
     specMeta = [...specMeta, ...fromSo.spec];
 
     const data = {
-      orderId, status: str('status') || 'draft',
+      orderId, status: isApprovedStatus(str('status')) ? 'pending' : (str('status') || 'draft'),   // a new PO is approved by another user
       vendorId: str('vendorId'), vendorName: str('vendorName'), vendorGstin: str('vendorGstin'),
       vendorCode: str('vendorCode'), vendorState: str('vendorState'), vendorAddress: str('vendorAddress'),
       vendorCity: str('vendorCity'), vendorPincode: str('vendorPincode'),
@@ -253,6 +253,10 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
     }
 
     const str = k => (Array.isArray(b[k]) ? b[k][0] : b[k]) || '';
+    if (approvingNow(ex.status, str('status') || ex.status)) {   // maker-checker: the person who entered it may not approve it
+      const own = selfApprovalError(req, ex);
+      if (own) return res.status(403).json({ error: own, selfApproval: true });
+    }
     const num = k => parseFloat(str(k)) || 0;
     const jp  = (k, fb) => { try { const v = str(k); return v ? JSON.parse(v) : fb; } catch { return fb; } };
 

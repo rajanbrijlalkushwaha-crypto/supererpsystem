@@ -110,4 +110,37 @@ const pushAudit = (existing, req, action, extra = {}) => {
   return trail;
 };
 
-module.exports = { ROOT, upload, getCompanyPath, saveUploadedFiles, generateSequentialId, readAllRecords, saveJson, deleteJson, resolveUser, auditEntry, pushAudit };
+/* ── Maker-checker: one person enters, another approves ──
+   Whoever entered a record (created it, edited it or sent it for approval — from its audit trail, or its
+   createdBy / submittedBy) may not approve it, whatever their role. */
+const APPROVED_ST = new Set(['approved', 'confirmed', 'posted', 'active']);
+const BEFORE_APPROVAL = new Set(['', 'draft', 'pending', 'pending_approval', 'submitted', 'rejected']);
+const isApprovedStatus = st => APPROVED_ST.has(String(st || '').trim().toLowerCase());
+/* this change approves the record: from draft / pending / rejected to an approved status */
+const approvingNow = (oldSt, newSt) => isApprovedStatus(newSt) && BEFORE_APPROVAL.has(String(oldSt || '').trim().toLowerCase());
+const NOT_ENTRY = /approv|reject|cancel|print|mail|whatsapp|share|view|download|delet|extended|deliver|sign/i;
+const low = v => String(v ?? '').trim().toLowerCase();
+function makersOf(rec) {
+  const out = [];
+  (Array.isArray(rec && rec.audit) ? rec.audit : []).forEach(a => { if (a && a.by && typeof a.by === 'object' && !NOT_ENTRY.test(a.action || '')) out.push(a.by); });
+  ['createdBy', 'submittedBy', 'enteredBy', 'preparedBy'].forEach(k => {
+    const v = rec && rec[k];
+    if (v && typeof v === 'object') out.push(v);
+    else if (v && low(v) !== 'system') out.push({ name: String(v) });
+  });
+  return out;
+}
+/* the message to send back when this login entered the record (null: may approve) */
+function selfApprovalError(req, rec) {
+  const u = resolveUser(req);
+  if (!u || !rec) return null;
+  const mine = makersOf(rec).some(m => {
+    if (m.id != null && u.id != null) return String(m.id) === String(u.id);   // the user id decides when both have it
+    if (m.username) return low(m.username) === low(u.username) || low(m.username) === low(u.name);
+    return !!m.name && low(m.name) !== 'system' && (low(m.name) === low(u.name) || low(m.name) === low(u.username));
+  });
+  return mine ? 'You entered this entry, so you cannot approve it. Another user must approve it (one person enters, another approves).' : null;
+}
+
+module.exports = { ROOT, upload, getCompanyPath, saveUploadedFiles, generateSequentialId, readAllRecords, saveJson, deleteJson, resolveUser, auditEntry, pushAudit,
+  isApprovedStatus, approvingNow, selfApprovalError };

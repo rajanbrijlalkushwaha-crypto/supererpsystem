@@ -2,7 +2,7 @@ const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
 const multer  = require('multer');
-const { ROOT, resolveUser } = require('./helpers');
+const { ROOT, resolveUser, auditEntry, pushAudit, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const { notifyApprovers } = require('./notifications');
 
 const router = express.Router();
@@ -78,7 +78,8 @@ router.post('/', (req, res) => {
       ? Math.max(...existing.map(d => parseInt((d.depositId||'').replace(/\D/g,''))||0))
       : 0;
     const depositId = `DEP${String(lastNum + 1).padStart(6, '0')}`;
-    const deposit = { ...req.body, depositId, companyId, createdAt: new Date().toISOString() };
+    const deposit = { ...req.body, depositId, companyId, createdAt: new Date().toISOString(), audit: [auditEntry(req, 'created')] };
+    if (isApprovedStatus(deposit.status)) deposit.status = 'pending';   // maker-checker: another user approves a new BG / deposit
     const dDir = path.join(dir, depositId);
     fs.mkdirSync(dDir, { recursive: true });
     fs.writeFileSync(path.join(dDir, `${depositId}.json`), JSON.stringify(deposit, null, 2));
@@ -105,7 +106,11 @@ router.put('/:depositId', (req, res) => {
     const file = path.join(depDir(cid(req)), req.params.depositId, `${req.params.depositId}.json`);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'Not found' });
     const existing = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    const updated = { ...existing, ...req.body, depositId: req.params.depositId, updatedAt: new Date().toISOString() };
+    const newStatus = req.body.status || existing.status;
+    const own = approvingNow(existing.status, newStatus) ? selfApprovalError(req, existing) : null;
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
+    const updated = { ...existing, ...req.body, depositId: req.params.depositId, updatedAt: new Date().toISOString(),
+      audit: pushAudit(existing, req, newStatus !== existing.status ? (approvingNow(existing.status, newStatus) ? 'approved' : 'status_changed') : 'edited') };
     fs.writeFileSync(file, JSON.stringify(updated, null, 2));
 
     if (updated.status === 'pending' && existing.status !== 'pending') {
@@ -154,6 +159,9 @@ router.put('/:depositId/approve', (req, res) => {
     const file = path.join(depDir(cid(req)), req.params.depositId, `${req.params.depositId}.json`);
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'Not found' });
     const dep = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    const own = selfApprovalError(req, dep);   // maker-checker: the person who entered it may not approve it
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
+    dep.audit = pushAudit(dep, req, 'approved');
     dep.status = 'active';
     dep.approvedAt = new Date().toISOString();
     dep.approvedBy = req.body?.approvedBy || 'Admin';

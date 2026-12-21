@@ -3,7 +3,8 @@
  *   Taxable = qty × rate (less discount) · Other = additional charges · GST = GST on items + charges
  *   PO Value = PO total · Paid = approved + pending-approval payments for this PO · Dues = PO Value − Paid
  * Cleared POs are hidden unless "Show cleared" is ticked. FY filter on the PO date.
- * Double-click "Paid" → the payment pop-up for that PO's vendor. */
+ * Double-click "Paid" → the payment pop-up for that PO's vendor. Double-click anywhere else on a PO → its details pop-up.
+ * Tick boxes pick several POs → "Print Selected" prints only those. */
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
@@ -41,7 +42,7 @@ const build = (p, paid, pending) => {
 };
 
 const COLS = [
-  ['Order No.', '8%'], ['Client', '10%'], ['Vendor', '10.5%'], ['PO Date', '5.6%'], ['PO No.', '8%'], ['Product', '13%'], ['Qty', '4.4%', 'r'], ['Rate', '5.6%', 'r'],
+  ['', '2.4%', 'c'], ['Order No.', '8%'], ['Client', '10%'], ['Vendor', '10.5%'], ['PO Date', '5.6%'], ['PO No.', '8%'], ['Product', '10.6%'], ['Qty', '4.4%', 'r'], ['Rate', '5.6%', 'r'],
   ['Taxable', '6.4%', 'r'], ['Other', '4.6%', 'r'], ['GST', '5.4%', 'r'], ['PO Value', '6.4%', 'r'], ['Paid', '5.8%', 'r'], ['Dues', '6.2%', 'r'], ['St.', '2.9%', 'c'],
 ];
 const PD_CSS = `
@@ -54,7 +55,107 @@ const PD_CSS = `
 .sb-fyi:hover { background:#F0F7F7; } .sb-fyi.on { color:#03444f; font-weight:600; }
 .sb-fyi input { width:15px; height:15px; margin:0; accent-color:#03444f; cursor:pointer; } .sb-fyi span { flex:1; } .sb-fyi small { font-size:11px; color:#98A2B3; font-weight:500; }
 .sb-fysep { height:1px; background:#EDF2F3; margin:3px 0; }
+.du-t td.ck, .du-t th.ck { text-align:center; padding-left:0; padding-right:0; }
+.du-t td.ck input, .du-t th.ck input { width:15px; height:15px; margin:0; accent-color:#03444f; cursor:pointer; vertical-align:middle; }
+.du-t tbody.og.pk { background:#F3FAFA; }
+/* PO details pop-up */
+.pd-back { position:fixed; inset:0; z-index:1600; background:rgba(2,24,28,.55); display:flex; align-items:center; justify-content:center; padding:2vh 2vw; }
+.pd { width:100%; max-width:1000px; max-height:94vh; display:flex; flex-direction:column; background:#fff; border:1px solid #9DBDC1; box-shadow:0 20px 60px rgba(0,0,0,.4); font-size:12.5px; color:#101828; }
+.pd:focus { outline:none; }
+.pd-hd { display:flex; align-items:center; gap:10px; padding:9px 12px; background:#03444f; color:#fff; flex-shrink:0; }
+.pd-hd b { font-size:14.5px; } .pd-hd .grow { flex:1; }
+.pd-hd .du-dot { width:auto; padding:0 8px; border-radius:10px; font-size:11px; }
+.pd-x { width:30px; height:30px; border:0; border-radius:4px; background:rgba(255,255,255,.15); color:#fff; font-size:18px; cursor:pointer; }
+.pd-body { overflow:auto; padding:12px 14px 14px; }
+.pd-info { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px 16px; padding-bottom:12px; border-bottom:1px solid #E4ECEE; }
+.pd-info small { display:block; font-size:10.5px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; color:#667085; margin-bottom:2px; }
+.pd-info div > span { font-weight:600; overflow-wrap:anywhere; }
+.pd h4 { margin:14px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:#03444f; }
+.pd table { width:100%; border-collapse:collapse; }
+.pd th, .pd td { padding:6px 8px; border:1px solid #DCE6E8; text-align:left; vertical-align:top; }
+.pd th { background:#E8F3F4; font-size:11px; font-weight:700; color:#344054; }
+.pd .r { text-align:right; white-space:nowrap; } .pd .c { text-align:center; } .pd .mut { color:#98A2B3; }
+.pd tfoot td { font-weight:700; background:#F7FAFA; }
+.pd-sum { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:0; margin-top:12px; border:1px solid #DCE6E8; }
+.pd-sum div { padding:8px 10px; border-right:1px solid #DCE6E8; } .pd-sum small { display:block; font-size:10.5px; font-weight:700; text-transform:uppercase; color:#667085; }
+.pd-sum b { font-size:14px; } .pd-sum .due b { color:#B42318; } .pd-sum .ok b { color:#067647; }
+.pd-ft { display:flex; gap:8px; justify-content:flex-end; padding:10px 12px; border-top:1px solid #E4ECEE; background:#F7FAFA; flex-shrink:0; flex-wrap:wrap; }
+.pd-ft button { height:34px; padding:0 14px; border:1px solid #03444f; border-radius:4px; background:#fff; color:#03444f; font:600 12.5px inherit; font-family:inherit; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+.pd-ft button.pri { background:#03444f; color:#fff; }
 `;
+
+/* PO details: the PO, its products and charges, every payment counted against it, what is still due */
+function PoDetail({ r, so, pays, onClose, onPay, onAdvice }) {
+  const p = r.p, dot = DOT[r.pay];
+  useEffect(() => {
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    document.addEventListener('keydown', key, true);
+    return () => document.removeEventListener('keydown', key, true);
+  }, [onClose]);
+  const charges = (p.charges || []).filter(c => c && n(c.amount));
+  const info = [
+    ['PO No.', p.poNo || p.poNumber || p.orderId], ['PO Date', fdate(p.poDate)], ['Vendor', <>{dash(p.vendorName)}<VCode c={vendorCode(p)} /></>],
+    ['Vendor GSTIN', dash(p.vendorGstin)], ['Against Order', so ? so.orderNo : (p.poType === 'Stock' ? 'Stock' : '—')], ['Client', dash(so?.customerName)],
+    ['Delivery Date', fdate(p.deliveryDate)], ['Payment Terms', dash(p.paymentTerms)], ['PO Status', p.status ? String(p.status).replace(/^./, c => c.toUpperCase()) : '—'],
+  ];
+  const taxable = r.items.reduce((t, it) => t + it.taxable, 0);
+  return (
+    <div className="pd-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="pd" role="dialog" aria-modal="true" aria-label={`PO ${p.poNo || p.orderId} details`} tabIndex={-1} ref={el => el && !el.contains(document.activeElement) && el.focus()}>
+        <div className="pd-hd">
+          <Svg name="file" size={15} /><b>PO {p.poNo || p.poNumber || p.orderId}</b>
+          <span className="du-dot" style={{ background: dot[1] }}>{dot[2]}</span>
+          <span className="grow" />
+          <button type="button" className="pd-x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <div className="pd-body">
+          <div className="pd-info">{info.map(([k, v]) => <div key={k}><small>{k}</small><span>{v}</span></div>)}</div>
+
+          <h4>Products</h4>
+          <table>
+            <thead><tr><th className="c" style={{ width: 34 }}>Sr</th><th>Product</th><th className="r">Qty</th><th className="r">Rate</th><th className="r">Taxable</th><th className="r">GST %</th><th className="r">GST</th></tr></thead>
+            <tbody>
+              {r.items.length ? r.items.map((it, i) => (
+                <tr key={i}><td className="c">{i + 1}</td><td>{it.name}</td><td className="r">{num(it.qty)}{it.unit ? <span className="mut"> {it.unit}</span> : ''}</td>
+                  <td className="r">{num(it.rate)}</td><td className="r">{num(it.taxable)}</td><td className="r">{num(it.gstPct)}%</td><td className="r">{num(it.gst)}</td></tr>
+              )) : <tr><td colSpan={7} className="c mut">No products on this PO.</td></tr>}
+              {charges.map((c, i) => (
+                <tr key={`c${i}`}><td className="c mut">—</td><td>{c.description || c.chargeType || 'Other charge'}</td><td /><td />
+                  <td className="r">{num(c.amount)}</td><td className="r">{num(c.gstPercent ?? c.gst)}%</td><td className="r">{num(n(c.amount) * n(c.gstPercent ?? c.gst) / 100)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="pd-sum">
+            <div><small>Taxable</small><b>₹ {num(taxable)}</b></div>
+            <div><small>Other</small><b>₹ {num(r.other)}</b></div>
+            <div><small>GST</small><b>₹ {num(r.gst)}</b></div>
+            <div><small>PO Value</small><b>₹ {num(r.value)}</b></div>
+            <div className="ok"><small>Paid</small><b>₹ {num(r.paid)}</b></div>
+            <div className={r.dues > 0.5 ? 'due' : 'ok'}><small>Dues</small><b>₹ {num(r.dues)}</b></div>
+          </div>
+
+          <h4>Payments against this PO</h4>
+          <table>
+            <thead><tr><th className="c" style={{ width: 34 }}>Sr</th><th>Date</th><th>Voucher</th><th>Mode</th><th>Reference</th><th>Status</th><th className="r">Amount</th></tr></thead>
+            <tbody>
+              {pays.length ? pays.map((x, i) => (
+                <tr key={i}><td className="c">{i + 1}</td><td>{fdate(x.transactionDate || x.date)}</td><td>{x.paymentId}</td><td>{dash(x.paymentMode)}</td>
+                  <td>{dash(x.referenceNo || x.utr || x.chequeNo)}</td><td>{x.status === 'pending' ? 'Awaiting approval' : x.status ? String(x.status).replace(/^./, c => c.toUpperCase()) : '—'}</td><td className="r">{num(x.forPo)}</td></tr>
+              )) : <tr><td colSpan={7} className="c mut">No payment made yet.</td></tr>}
+            </tbody>
+            {pays.length > 0 && <tfoot><tr><td colSpan={6}>Total paid</td><td className="r">{num(pays.reduce((t, x) => t + n(x.forPo), 0))}</td></tr></tfoot>}
+          </table>
+        </div>
+        <div className="pd-ft">
+          <button type="button" onClick={onAdvice}><Svg name="file" size={13} />PO Advice</button>
+          <button type="button" className="pri" onClick={onPay}><Svg name="wallet" size={13} />Make Payment</button>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function BetaPurchaseDues() {
   const { selectedCompany } = useCompany() || {};
@@ -70,6 +171,8 @@ export default function BetaPurchaseDues() {
   const [showCleared, setShowCleared] = useState(false);
   const [selId, setSelId] = useState(null);
   const [payFor, setPayFor] = useState(null);   // PO whose payment pop-up is open
+  const [viewId, setViewId] = useState(null);   // PO whose details pop-up is open
+  const [picked, setPicked] = useState(() => new Set());   // ticked POs → Print Selected
   const [note, setNote] = useState(null);
   const [reload, setReload] = useState(0);
   const [fySel, setFySel] = useState(() => [fyOf(new Date())]);   // current FY by default
@@ -111,34 +214,40 @@ export default function BetaPurchaseDues() {
   }, [inFy, q, showCleared, soMap]);
   const sum = k => rows.reduce((s, r) => s + r[k], 0);
   const sel = rows.find(r => String(r.p.orderId) === selId) || null;
+  const pickedRows = rows.filter(r => picked.has(String(r.p.orderId)));
+  const allPicked = rows.length > 0 && pickedRows.length === rows.length;
+  const togglePick = id => setPicked(s => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
+  const view = viewId ? all.find(r => String(r.p.orderId) === viewId) : null;
 
   useEffect(() => {
     if (!selId) return undefined;
-    const down = e => { if (!e.target.closest?.('.du-t tbody.og, .du-tools')) setSelId(null); };
-    const key = e => { if (e.key === 'Escape' && payFor == null) setSelId(null); };
+    const down = e => { if (!e.target.closest?.('.du-t tbody.og, .du-tools, .pd-back')) setSelId(null); };
+    const key = e => { if (e.key === 'Escape' && payFor == null && viewId == null) setSelId(null); };
     document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
-  }, [selId, payFor]);
+  }, [selId, payFor, viewId]);
 
   const openPay = id => { setNote(null); setPayFor(id); };
   /* the printed list: company header, totals, each PO with its items — the top bar's "Print list" prints it too */
-  const printDues = () => printDuesReport({
+  const printDues = (list = rows) => printDuesReport({
     kind: 'vendor', company: selectedCompany, user,
-    filter: [fySel.length ? [...fySel].sort().reverse().map(k => `FY ${String(k).slice(2)}-${String(+k + 1).slice(2)}`).join(', ') : 'All FY', showCleared ? 'incl. cleared' : 'with dues only', q.trim() && `“${q.trim()}”`].filter(Boolean).join(' · '),
-    rows: rows.map(r => { const so = soMap[String(r.p.linkedSalesOrderId)]; return {
+    filter: list !== rows ? `${list.length} selected PO${list.length === 1 ? '' : 's'}` : [fySel.length ? [...fySel].sort().reverse().map(k => `FY ${String(k).slice(2)}-${String(+k + 1).slice(2)}`).join(', ') : 'All FY', showCleared ? 'incl. cleared' : 'with dues only', q.trim() && `“${q.trim()}”`].filter(Boolean).join(' · '),
+    rows: list.map(r => { const so = soMap[String(r.p.linkedSalesOrderId)]; return {
       no: String(r.p.poNo || r.p.poNumber || r.p.orderId), date: fdate(r.p.poDate), party: r.p.vendorName || '—', code: vendorCode(r.p),
       ref: so ? String(so.orderNo || '').trim() : (r.p.poType === 'Stock' ? 'Stock' : ''), refSub: so ? so.customerName || '' : '',
       items: r.items.map(it => ({ name: it.name, qty: `${num(it.qty)}${it.unit ? ` ${it.unit}` : ''}`, rate: it.rate, taxable: it.taxable })),
       other: r.other, gst: r.gst, value: r.value, paid: r.paid, dues: r.dues, status: DOT[r.pay][2] }; }),
-    stats: [['POs', rows.length], ['PO value', `₹ ${BIG.format(sum('value'))}`], ['Paid', `₹ ${BIG.format(sum('paid'))}`], ['Dues', `₹ ${BIG.format(sum('dues'))}`]],
+    stats: [['POs', list.length], ...[['PO value', 'value'], ['Paid', 'paid'], ['Dues', 'dues']].map(([h, k]) => [h, `₹ ${BIG.format(list.reduce((t, r) => t + r[k], 0))}`])],
   });
-  useEffect(() => { window.__erpPagePrint = printDues; return () => { if (window.__erpPagePrint === printDues) delete window.__erpPagePrint; }; });
+  const printAll = () => printDues();
+  useEffect(() => { window.__erpPagePrint = printAll; return () => { if (window.__erpPagePrint === printAll) delete window.__erpPagePrint; }; });
   // PO Advice: the PO, every payment counted against it (amount for this PO only), balance payable
+  const paysOf = r => [...payments.filter(countsPaid).map(x => ({ ...x, forPo: paidForPo(x, r.p.orderId) })).filter(x => x.forPo > 0.005),
+    ...(r.jvList || []).map(j => ({ paymentId: `JV #${j.journalId}`, transactionDate: j.date, paymentMode: 'Journal', referenceNo: j.narration, forPo: j.amount, status: j.status }))]
+    .sort((a, b) => String(a.transactionDate || a.date || '').localeCompare(String(b.transactionDate || b.date || '')));
   const advice = r => printPoAdvice({
     r, so: soMap[String(r.p.linkedSalesOrderId)],
-    payments: [...payments.filter(countsPaid).map(x => ({ ...x, forPo: paidForPo(x, r.p.orderId) })).filter(x => x.forPo > 0.005),
-      ...(r.jvList || []).map(j => ({ paymentId: `JV #${j.journalId}`, transactionDate: j.date, paymentMode: 'Journal', referenceNo: j.narration, forPo: j.amount, status: j.status }))]
-      .sort((a, b) => String(a.transactionDate || a.date || '').localeCompare(String(b.transactionDate || b.date || ''))),
+    payments: paysOf(r),
     vendor: vendors.find(v => String(v.vendorId) === String(r.p.vendorId)), company: selectedCompany, user, banks,
   });
 
@@ -157,7 +266,9 @@ export default function BetaPurchaseDues() {
           <span className="du-picked">{sel ? <>Selected: <b>{sel.p.poNo || sel.p.orderId}</b></> : 'Click a PO to select'}</span>
           <button type="button" className="du-tbtn" disabled={!sel} onClick={() => openPay(sel.p.orderId)}><Svg name="wallet" size={13} />Make Payment</button>
           <button type="button" className="du-tbtn" disabled={!sel} onClick={() => advice(sel)}><Svg name="file" size={13} />PO Advice</button>
-          <button type="button" className="du-tbtn" disabled={!rows.length} onClick={printDues}><Svg name="file" size={13} />Print List</button>
+          <button type="button" className="du-tbtn" disabled={!pickedRows.length} onClick={() => printDues(pickedRows)} title="Tick the POs to print, then press this">
+            <Svg name="file" size={13} />Print Selected{pickedRows.length ? ` (${pickedRows.length})` : ''}</button>
+          <button type="button" className="du-tbtn" disabled={!rows.length} onClick={printAll}><Svg name="file" size={13} />Print List</button>
         </div>
       </div>
 
@@ -172,17 +283,24 @@ export default function BetaPurchaseDues() {
       <div className="du-body">
         <table className="du-t">
           <colgroup>{COLS.map(([h, w]) => <col key={h} style={{ width: w }} />)}</colgroup>
-          <thead><tr>{COLS.map(([h, , a]) => <th key={h} className={a || ''}>{h}</th>)}</tr></thead>
+          <thead><tr>{COLS.map(([h, , a], k) => (k === 0
+            ? <th key="ck" className="ck"><input type="checkbox" checked={allPicked} disabled={!rows.length} aria-label="Tick every PO shown"
+                onChange={() => setPicked(allPicked ? new Set() : new Set(rows.map(r => String(r.p.orderId))))} /></th>
+            : <th key={h} className={a || ''}>{h}</th>))}</tr></thead>
           {pos === null ? <tbody><tr><td colSpan={COLS.length} className="du-empty">Loading…</td></tr></tbody>
             : !rows.length ? <tbody><tr><td colSpan={COLS.length} className="du-empty">{q ? `No PO matches “${q}”.` : showCleared ? 'No purchase orders.' : 'No dues — every PO is fully paid. Tick “Show cleared” to see them.'}</td></tr></tbody>
               : rows.map(r => {
                 const lines = r.items.length ? r.items : [null];
                 const span = lines.length, id = String(r.p.orderId), dot = DOT[r.pay], so = soMap[String(r.p.linkedSalesOrderId)];
                 return (
-                  <tbody key={id} className={`og${selId === id ? ' sel' : ''}`} onClick={() => setSelId(id)} title="Click to select · double-click Paid to make a payment">
+                  <tbody key={id} className={`og${selId === id ? ' sel' : ''}${picked.has(id) ? ' pk' : ''}`} onClick={() => setSelId(id)}
+                    onDoubleClick={() => { setSelId(id); setViewId(id); }} title="Click to select · double-click to see the PO details · double-click Paid to make a payment">
                     {lines.map((it, i) => (
                       <tr key={i}>
                         {i === 0 && <>
+                          <td rowSpan={span} className="top ck" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+                            <input type="checkbox" checked={picked.has(id)} onChange={() => togglePick(id)} aria-label={`Tick PO ${r.p.poNo || id} to print`} />
+                          </td>
                           <td rowSpan={span} className="top no">{so ? so.orderNo : <span className="mut">—</span>}</td>
                           <td rowSpan={span} className="top">{dash(so?.customerName)}</td>
                           <td rowSpan={span} className="top cl">{dash(r.p.vendorName)}<VCode c={vendorCode(r.p)} /></td>
@@ -214,13 +332,15 @@ export default function BetaPurchaseDues() {
                 );
               })}
           {rows.length > 0 && <tfoot><tr>
-            <td colSpan={8}>Total ({rows.length} POs)</td>
+            <td colSpan={9}>Total ({rows.length} POs)</td>
             <td className="r">{num(rows.reduce((s, r) => s + r.items.reduce((t, it) => t + it.taxable, 0), 0))}</td>
             <td className="r">{num(sum('other'))}</td><td className="r">{num(sum('gst'))}</td><td className="r">{num(sum('value'))}</td>
             <td className="r">{num(sum('paid'))}</td><td className="r">{num(sum('dues'))}</td><td />
           </tr></tfoot>}
         </table>
       </div>
+      {view && <PoDetail r={view} so={soMap[String(view.p.linkedSalesOrderId)]} pays={paysOf(view)} onClose={() => setViewId(null)}
+        onPay={() => { setViewId(null); openPay(view.p.orderId); }} onAdvice={() => advice(view)} />}
       {payFor != null && <BetaPayment preset={{ poId: payFor }} onClose={() => setPayFor(null)}
         onSaved={text => { setPayFor(null); setReload(x => x + 1); setNote(text); }} />}
     </div>

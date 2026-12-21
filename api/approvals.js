@@ -9,7 +9,7 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const { ROOT } = require('./helpers');
+const { ROOT, selfApprovalError } = require('./helpers');
 const sqlite   = require('./sqlite');
 
 const router = express.Router();
@@ -288,8 +288,11 @@ router.put('/approve', (req, res) => {
     const filePath = mod.getFile(co, record);
     if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found: ' + filePath });
 
+    const current = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    const own = selfApprovalError(req, current);
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const updated = {
-      ...JSON.parse(fs.readFileSync(filePath, 'utf-8')),
+      ...current,
       status: mod.approvedStatus,
       approvedBy,
       approvedAt: new Date().toISOString(),
@@ -389,6 +392,8 @@ router.put('/bulk', (req, res) => {
 
         try {
           const current = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+          const own = action === 'approve' && selfApprovalError(req, current);
+          if (own) { failed.push({ module: moduleKey, refId, error: own, selfApproval: true }); continue; }
           const updated = action === 'approve'
             ? { ...current, status: mod.approvedStatus, approvedBy: by, approvedAt: now, updatedAt: now }
             : { ...current, status: 'rejected', rejectedBy: by, rejectedAt: now, rejectReason: reason, updatedAt: now };

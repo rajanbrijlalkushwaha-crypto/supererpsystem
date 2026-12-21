@@ -6,6 +6,7 @@ import axios from 'axios';
 import { Svg } from '../../components/ui/Icon';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
+import { enteredByMe } from '../../utils/makerChecker';
 import { can } from '../../utils/permissions';
 import { legalNoteHtml } from '../../utils/printFont';
 import { brandLine } from '../../utils/printBranding';
@@ -467,7 +468,7 @@ ${legalNoteHtml()}
         <div className="cp-hd">
           <span className="cp-dot" style={{ background: st.bg }} title={st.label}>{st.short}</span>
           <h2>{c.companyName || c.clientName}<small>ID {c.clientId}</small></h2>
-          {c.status === 'pending' && can(user, 'client', 'approve') && (
+          {c.status === 'pending' && can(user, 'client', 'approve') && !enteredByMe(c, user) && (
             <button type="button" className="cp-btn ok" onClick={() => { if (window.confirm(`Approve client ${c.companyName || c.clientName}?`)) setStatus('approved'); }} disabled={busy}>{busy ? 'Saving…' : '✓ Approve'}</button>
           )}
           <button type="button" className="cp-btn" onClick={onEdit} disabled={busy}>Edit</button>
@@ -1021,12 +1022,11 @@ function CreateClient({ companyId, onSaved, editClient, onClose }) {
         {isEdit ? <>
           <button type="button" className="cf-b ghost" disabled={busy} onClick={onClose}>Back to list</button>
           <button type="button" className="cf-b pri" disabled={busy} onClick={() => save(null)}>{busy ? 'Saving…' : 'Save Changes'}</button>
-          {canApprove && editClient.status === 'pending' && <button type="button" className="cf-b pri" style={{ background: '#16A34A' }} disabled={busy} onClick={() => save('approved')}>✓ Save &amp; Approve</button>}
+          {canApprove && editClient.status === 'pending' && !enteredByMe(editClient, user) && <button type="button" className="cf-b pri" style={{ background: '#16A34A' }} disabled={busy} onClick={() => save('approved')}>✓ Save &amp; Approve</button>}
         </> : <>
           <button type="button" className="cf-b ghost" disabled={busy} onClick={() => { reset(); setMsg(null); }}>Clear</button>
           <button type="button" className="cf-b draft" disabled={busy} onClick={() => save('draft')}>Save Draft</button>
           <button type="button" className="cf-b pri" disabled={busy} onClick={() => save('pending')}>{busy ? 'Saving…' : 'Submit for Approval'}</button>
-          {canApprove && <button type="button" className="cf-b pri" style={{ background: '#16A34A' }} disabled={busy} onClick={() => save('approved')}>✓ Save &amp; Approve</button>}
         </>}
       </div>
     </div>

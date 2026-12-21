@@ -79,6 +79,23 @@ const sqlite = require('./api/sqlite');
 sqlite.reindexAll();
 sqlite.startWatcher();
 
+/* a page that crashed in the browser (blank screen) sends its error here: Database/client-errors.log, newest last.
+   Open to everyone (a crash can happen before / without a login), so short lines only and the file is kept small. */
+app.post('/api/client-error', (req, res) => {
+  try {
+    const fs = require('fs');
+    const b = req.body || {}, cut = (v, n) => String(v == null ? '' : v).slice(0, n);
+    let who = '';
+    try { const u = require('./api/helpers').resolveUser(req); if (u) who = `${u.username || u.name} (${u.companyId || ''})`; } catch { /* not signed in */ }
+    const line = JSON.stringify({ at: new Date().toISOString(), who, url: cut(b.url, 300), message: cut(b.message, 500), stack: cut(b.stack, 2500),
+      component: cut(b.componentStack, 1500), ua: cut(req.headers['user-agent'], 200) });
+    const f = path.join(__dirname, 'Database', 'client-errors.log');
+    try { if (fs.statSync(f).size > 2e6) fs.renameSync(f, f + '.old'); } catch { /* no file yet */ }
+    fs.appendFileSync(f, line + '\n');
+  } catch (e) { console.error('client-error log:', e.message); }
+  res.json({ ok: true });
+});
+
 // ── Every /api address needs a signed-in user (except login, vendor portal and the E-Way Helper) ──
 app.use('/api', require('./api/requireLogin').requireLogin);
 // ── Activity feed: every entry made / changed / deleted / approved, with who did it (notification panel) ──

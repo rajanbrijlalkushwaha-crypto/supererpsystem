@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const db = require('../db');
 const jstore = require('./json-store');
-const { ROOT, upload, saveUploadedFiles } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, auditEntry, pushAudit, approvingNow, selfApprovalError } = require('./helpers');
 
 const router = express.Router();
 
@@ -617,10 +617,12 @@ router.post('/job-sheets', upload.array('attachmentFiles'), async (req, res) => 
       locationId, locationName, itemName, itemCode,
       qtyRequired, qtyProduced: 0, uom,
       dueDate, startDate, endDate: null,
-      status, bom, outputItems, notes,
+      status: status === 'approved' ? 'pending' : status,   // maker-checker: another user approves it
+      bom, outputItems, notes,
       specifications, workInstructions, attachments,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      audit: [auditEntry(req, 'created')],
     };
     saveJobSheetJson(companyId, id, record);
     res.json({ success: true, id, jobNo, attachments, message: `Job Sheet ${jobNo} created` });
@@ -700,8 +702,11 @@ router.put('/job-sheets/:id', upload.array('attachmentFiles'), async (req, res) 
     const fp = jsFile(companyId, id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Job sheet not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    const own = approvingNow(existing.status, status || existing.status) ? selfApprovalError(req, existing) : null;   // maker-checker
+    if (own) return res.status(403).json({ error: own, selfApproval: true });
     const updated = {
       ...existing,
+      audit: pushAudit(existing, req, 'edited'),
       soId, soNumber, customerName,
       locationId, locationName,
       itemName, itemCode,
@@ -797,6 +802,11 @@ router.patch('/job-sheets/:id/approve', async (req, res) => {
     if (!companyId) return res.status(400).json({ error: 'companyId required' });
     const approvedAt = new Date().toISOString();
     const approvedBy = req.body.approvedBy || 'Admin';
+    {   // maker-checker: the person who entered it may not approve it
+      const f0 = jsFile(companyId, req.params.id);
+      const own = fs.existsSync(f0) ? selfApprovalError(req, JSON.parse(fs.readFileSync(f0, 'utf-8'))) : null;
+      if (own) return res.status(403).json({ error: own, selfApproval: true });
+    }
 
     if (db.connected) {
       await ensureTables();
@@ -812,7 +822,7 @@ router.patch('/job-sheets/:id/approve', async (req, res) => {
     const fp = jsFile(companyId, req.params.id);
     if (!fs.existsSync(fp)) return res.status(404).json({ error: 'Job sheet not found' });
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
-    saveJobSheetJson(companyId, req.params.id, { ...existing, status: 'approved', approvedAt, approvedBy, updatedAt: approvedAt });
+    saveJobSheetJson(companyId, req.params.id, { ...existing, status: 'approved', approvedAt, approvedBy, updatedAt: approvedAt, audit: pushAudit(existing, req, 'approved') });
     res.json({ success: true, message: 'Job sheet approved' });
   } catch (e) {
     res.status(400).json({ error: e.message });

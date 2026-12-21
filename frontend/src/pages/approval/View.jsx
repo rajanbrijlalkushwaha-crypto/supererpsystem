@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { enteredByMe, SELF_APPROVAL_MSG } from '../../utils/makerChecker';
 import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
 import { useAuth } from '../../context/AuthContext';
@@ -256,7 +257,7 @@ function ChangesBox({ lc }) {
   );
 }
 
-function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove }) {
+function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, mine }) {
   const raw = item.rawData || {};
   const mc  = MODULE_COLOR[item.module] || { bg:'#f3f4f6', color:'#374151' };
   const sst = STATUS_STYLE[(item.status||'').toLowerCase()] || STATUS_STYLE.pending;
@@ -499,7 +500,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove })
             </div>
           )}
           {isPend && !canDoApprove && (
-            <div style={{ fontSize:12, color:'#9ca3af' }}>You do not have approval rights for this module</div>
+            <div style={{ fontSize:12, color: mine ? '#b42318' : '#9ca3af', fontWeight: mine ? 600 : 400, maxWidth:420 }}>{mine ? SELF_APPROVAL_MSG : 'You do not have approval rights for this module'}</div>
           )}
         </div>
       </div>
@@ -604,10 +605,11 @@ export default function ApprovalView() {
   const doApprove = async (item) => {
     setPreview(null);
     try {
+      if (enteredByMe(item.rawData, user)) { showToast(SELF_APPROVAL_MSG, false); return; }
       await axios.put(`/api/approvals/approve?companyId=${cid}`,{ module:item.module, refId:item.refId, approvedBy: user?.name||'Admin' });
       showToast(`${item.approvalId} approved ✓`);
       load();
-    } catch(e){ showToast('Error: '+e.message,false); }
+    } catch(e){ showToast('Error: '+(e.response?.data?.error || e.message),false); }
   };
 
   const doReject = async (item, reason) => {
@@ -626,7 +628,7 @@ export default function ApprovalView() {
 
   /* Only pending rows the user is allowed to approve can be selected */
   const selectableRows = useMemo(
-    () => filtered.filter(it => ['pending','draft'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),
+    () => filtered.filter(it => ['pending','draft'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),   // own entries: Reject only (Approve skips them)
     [filtered, user]
   );
 
@@ -659,7 +661,8 @@ export default function ApprovalView() {
       });
       const verb = action === 'approve' ? 'approved' : 'rejected';
       if (data.failedCount) {
-        showToast(`${data.approved} ${verb}, ${data.failedCount} failed`, false);
+        const own = (data.failed || []).filter(f => f.selfApproval).length;
+        showToast(`${data.approved} ${verb}, ${data.failedCount} failed${own ? ` — ${own} entered by you: another user must approve ${own === 1 ? 'it' : 'them'}` : ''}`, false);
       } else {
         showToast(`${data.approved} ${verb}`);
       }
@@ -777,7 +780,7 @@ export default function ApprovalView() {
                   const mc  = MODULE_COLOR[item.module]||{ bg:'#f3f4f6', color:'#374151' };
                   const sst = STATUS_STYLE[(item.status||'').toLowerCase()]||STATUS_STYLE.pending;
                   const pend = isPending(item);
-                  const canDo = canApprove(user, item.module);
+                  const canDo = canApprove(user, item.module);   // own entries can still be ticked (to reject); Approve refuses them
                   const selectable = pend && canDo;
                   const isSel = selected.has(keyOf(item));
                   const rowBg = isSel ? '#eef6ff' : (idx%2===0?'#fff':'#fafbff');
@@ -908,7 +911,8 @@ export default function ApprovalView() {
       {preview && (
         <PreviewModal
           item={preview} cid={cid}
-          canDoApprove={canApprove(user, preview.module)}
+          canDoApprove={canApprove(user, preview.module) && !enteredByMe(preview.rawData, user)}
+          mine={canApprove(user, preview.module) && enteredByMe(preview.rawData, user)}
           onClose={()=>setPreview(null)}
           onApprove={()=>doApprove(preview)}
           onReject={()=>{ setRejectFor(preview); setPreview(null); }}

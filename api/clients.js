@@ -3,7 +3,7 @@ const path     = require('path');
 const fs       = require('fs');
 const multer   = require('multer');
 const XLSX     = require('xlsx');
-const { ROOT, upload, saveUploadedFiles, saveJson, deleteJson, auditEntry, pushAudit, resolveUser } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, saveJson, deleteJson, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const { notifyApprovers } = require('./notifications');
 const jstore   = require('./json-store');
 
@@ -300,7 +300,7 @@ router.post('/', upload.array('documents'), async (req, res) => {
     const pincode     = str('pincode');
     const gstin       = str('gst')         || str('gstin');
     const gstType     = str('gstType')     || 'Regular';
-    const status      = str('status')      || 'active';
+    const status      = str('status') && isApprovedStatus(str('status')) ? 'pending' : (str('status') || 'active');   // "Save & Approve" on a new client: another user approves
     const companyId   = str('companyId');
 
     // Build contact list — new form sends flat fields; old sends JSON array
@@ -407,6 +407,13 @@ router.put('/:clientId', upload.array('newFiles'), async (req, res) => {
 
     // Preserve the existing status — don't allow edit to reset it back to pending
     const status = str('status') || existing.status || 'approved';
+    {
+      const exJ = jstore.readOne('Client', companyId, clientId) || existing;   // the file has the audit trail
+      if (approvingNow(exJ.status, status)) {   // maker-checker: the person who entered it may not approve it
+        const own = selfApprovalError(req, exJ);
+        if (own) return res.status(403).json({ error: own, selfApproval: true });
+      }
+    }
 
     // Build contact list — new form sends flat fields; old sends JSON array
     let contactList = jp('contactPersons');

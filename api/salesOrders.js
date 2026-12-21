@@ -1,7 +1,7 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const jstore  = require('./json-store');
 
 /* A suspended client must not get new sales orders (or have an order moved to it). Returns the client name when blocked. */
@@ -231,7 +231,8 @@ router.post('/', soUploadFields, async (req, res) => {
   try {
     const b = req.body;
     const companyId = req.query.companyId || (Array.isArray(b.companyId) ? b.companyId[0] : b.companyId);
-    const status    = Array.isArray(b.status) ? b.status[0] : (b.status || 'draft');
+    const status0   = Array.isArray(b.status) ? b.status[0] : (b.status || 'draft');
+    const status    = isApprovedStatus(status0) ? 'pending' : status0;   // a new order is approved by another user
     const newClient = Array.isArray(b.customerCode) ? b.customerCode[0] : b.customerCode;
     const susp = suspendedClient(companyId, newClient);
     if (susp) return res.status(400).json({ error: `Client ${susp} (${newClient}) is suspended — a sales order cannot be created for this client.` });
@@ -373,6 +374,10 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
     mergeIntoMeta(attMeta, saveUploadedFiles(attFiles2, docsPath));
 
     const status = str('status') || ex.status || 'draft';
+    if (approvingNow(ex.status, status)) {   // maker-checker: the person who entered it may not approve it
+      const own = selfApprovalError(req, ex);
+      if (own) return res.status(403).json({ error: own, selfApproval: true });
+    }
     const movedTo = str('customerCode');
     if (movedTo && String(movedTo) !== String(ex.customerCode || '')) {
       const susp = suspendedClient(companyId, movedTo);

@@ -3,7 +3,7 @@ const path    = require('path');
 const fs      = require('fs');
 const multer  = require('multer');
 const XLSX    = require('xlsx');
-const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const { notifyApprovers } = require('./notifications');
 const jstore  = require('./json-store');
 
@@ -343,6 +343,10 @@ router.put('/:vendorId', upload.array('newFiles'), async (req, res) => {
       try { return jstore.readOne('Vendor', companyId, vendorId) || {}; } catch { return {}; }
     })();
     const status = str('status') || existingRecord.status || 'approved';
+    if (approvingNow(existingRecord.status, status)) {   // maker-checker: the person who entered it may not approve it
+      const own = selfApprovalError(req, existingRecord);
+      if (own) return res.status(403).json({ error: own, selfApproval: true });
+    }
 
     let existingCreatedAt;
     if (db.connected) {

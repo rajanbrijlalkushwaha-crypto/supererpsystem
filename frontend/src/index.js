@@ -10,6 +10,13 @@ import { preloadPrintFont } from './utils/printFont';
 import { initUiScale } from './utils/uiScale';
 import { initAppBridge } from './appBridge';
 import { installPrintBusy } from './printBusy';
+import CrashGuard, { reportClientError } from './components/CrashGuard';
+
+// errors outside drawing (a click handler, a failed promise): noted in the server log too — a few per page load
+let reported = 0;
+const note = (err) => { if (reported >= 5 || /ResizeObserver loop/i.test(String((err && err.message) || err))) return; reported += 1; reportClientError(err); };
+window.addEventListener('error', e => note(e.error || e.message));
+window.addEventListener('unhandledrejection', e => { const r = e.reason; if (r && r.isAxiosError) return; note(r); });
 
 // Print clicked → a progress window until the print preview opens.
 installPrintBusy();
@@ -26,6 +33,8 @@ preloadPrintFont();
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(
   <React.StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </React.StrictMode>
 );
