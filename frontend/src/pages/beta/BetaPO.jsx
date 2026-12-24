@@ -566,7 +566,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
                       const chosen = mine && pick.items.includes(x.i);
                       return sub.map((l, li) => {
                         const head = first; first = false;
-                        const v = l && !l.factory ? lineVal(l.pl) : null;
+                        const v = l && l.pl ? lineVal(l.pl) : null;   // a PO line only (not factory / bought directly)
                         return (
                           <tr key={`${xi}-${li}`} className={chosen ? 'chosen' : ''}>
                             {li === 0 && <td rowSpan={sub.length} className="ck" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
