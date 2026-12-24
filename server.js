@@ -144,6 +144,7 @@ app.use('/api/gst-portal',        require('./api/gstPortal'));    // GSTR-1 / GS
 app.use('/api/crm',               require('./api/crm'));
 app.use('/api/deposits',          require('./api/deposits'));
 app.use('/api/approvals',         require('./api/approvals'));
+app.use('/api/interco',           require('./api/interco').router);   // Prop orders carried out by the partner company
 app.use('/api/notifications',     require('./api/notifications').router);
 app.use('/api/ledger',            require('./api/ledger'));
 app.use('/api/books',             require('./api/books'));

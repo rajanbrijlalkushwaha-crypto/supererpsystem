@@ -4,6 +4,7 @@ const fs      = require('fs');
 const { ROOT, upload, saveUploadedFiles, saveJson, auditEntry, pushAudit, resolveUser, isApprovedStatus, approvingNow, selfApprovalError } = require('./helpers');
 const jstore  = require('./json-store');
 const { notifyApprovers } = require('./notifications');
+const interco = require('./interco');   // POs to the partner company (Prop → Partnership)
 
 const poJsonPath = (companyId, orderId) =>
   path.join(ROOT, 'Database', 'Companies', companyId, 'PurchaseOrder', String(orderId), `${orderId}.json`);
@@ -199,6 +200,8 @@ router.post('/', poUploadFields, async (req, res) => {
       items: jp('items'), charges: jp('charges'), attachments: attMeta, documents: attMeta,
       specSheet: str('specSheet'), specFiles: specMeta,
     };
+    const ic = interco.cleanInterco(str('interco'), companyId);
+    if (ic) data.interco = ic;
 
     if (db.connected) {
       await db.query(
@@ -212,6 +215,7 @@ router.post('/', poUploadFields, async (req, res) => {
       audit: [auditEntry(req, 'created')] });
 
     await autoAdvanceSoToInProgress(companyId, data.linkedSalesOrderId);
+    if (data.interco) interco.markDiverted(companyId, orderId, data, req);
 
     if (data.status === 'pending') {
       const submitter = resolveUser(req);
@@ -344,6 +348,12 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
       attachments: attMeta, documents: attMeta,
       specSheet: b.specSheet !== undefined ? str('specSheet') : (ex.specSheet || ''), specFiles: specMeta,
     };
+    // to the Partnership: the form may change the margin; the link to the Partnership's order is kept
+    if ('interco' in b) { const ic = interco.cleanInterco(str('interco'), companyId); if (ic) data.interco = { ...(ex.interco || {}), ...ic, ...(ex.interco && ex.interco.divert ? { divert: ex.interco.divert } : {}) }; }
+    if (data.status === 'cancelled' && !['cancelled', 'rejected'].includes(ex.status)) {
+      const block = interco.onPoOff(companyId, ex, req, { check: true });
+      if (block) return res.status(400).json({ error: block });
+    }
 
     if (db.connected) {
       await db.query(
@@ -362,6 +372,8 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
       audit: pushAudit(ex, req, poAction, poExtra) });
 
     await autoAdvanceSoToInProgress(companyId, data.linkedSalesOrderId);
+    if (poAction === 'approved') interco.onPoApproved(companyId, orderId, req);
+    if (poAction === 'cancelled' || poAction === 'rejected') interco.onPoOff(companyId, data, req);
 
     if (poNewStatus === 'pending' && poOldStatus !== 'pending') {
       const submitter = resolveUser(req);
@@ -384,6 +396,13 @@ router.delete('/:orderId', async (req, res) => {
   try {
     const companyId = req.query.companyId;
     const orderId   = req.params.orderId;
+    const exPo = jstore.readOne('PurchaseOrder', companyId, orderId);
+    if (exPo) {
+      const block = interco.onPoOff(companyId, exPo, req, { check: true });
+      if (block) return res.status(400).json({ error: block });
+      interco.onPoOff(companyId, exPo, req);
+      interco.unmarkDiverted(companyId, exPo);
+    }
 
     if (db.connected) {
       await db.query('DELETE FROM purchase_orders WHERE id = ? AND company_id = ?', [orderId, companyId]);

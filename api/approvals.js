@@ -300,6 +300,7 @@ router.put('/approve', (req, res) => {
     };
     fs.writeFileSync(filePath, JSON.stringify(updated, null, 2));
     sqlite.indexFile(filePath);
+    if (moduleKey === 'purchaseorder') require('./interco').onPoApproved(co, refId, req);   // a PO to the Partnership → its sales order there
 
     /* Update registry */
     const reg = getRegistry(co);
@@ -341,6 +342,7 @@ router.put('/reject', (req, res) => {
     };
     fs.writeFileSync(filePath, JSON.stringify(updated, null, 2));
     sqlite.indexFile(filePath);
+    if (moduleKey === 'purchaseorder') require('./interco').onPoOff(co, updated, req);
 
     const reg = getRegistry(co);
     const key = `${moduleKey}:${refId}`;
@@ -399,6 +401,9 @@ router.put('/bulk', (req, res) => {
             : { ...current, status: 'rejected', rejectedBy: by, rejectedAt: now, rejectReason: reason, updatedAt: now };
           fs.writeFileSync(filePath, JSON.stringify(updated, null, 2));
           sqlite.indexFile(filePath);
+          if (moduleKey === 'purchaseorder') {   // a PO to the Partnership → its sales order there
+            if (action === 'approve') require('./interco').onPoApproved(co, refId, req); else require('./interco').onPoOff(co, updated, req);
+          }
 
           const key = `${moduleKey}:${refId}`;
           assignInto(reg, moduleKey, refId);

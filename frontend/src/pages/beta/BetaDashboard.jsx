@@ -347,6 +347,8 @@ export default function BetaDashboard() {
 
       {failed.length > 0 && <div className="db-warn" role="status"><Svg name="alert" size={14} />Could not load: {failed.join(', ')}. The rest is shown.</div>}
 
+      <IntercoStrip companyId={companyId} reload={reloadNo} />
+
       <OrderPipeline companyId={companyId} fy={fy} P={P} cut={fy === curFy ? monthIdx(new Date()) : 11} reload={reloadNo} />
 
       <section className="db-card db-kpis">
@@ -604,3 +606,28 @@ const CSS = `
 @media (max-width:640px) { .db { padding:14px 12px 24px; } .db-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); } .db-kpi { border-bottom:1px solid #EEF2F4; } .db-kpi:nth-child(2n) { border-right:0; } .db-kpi:nth-child(3) { border-right:1px solid #EEF2F4; }
   .db-title h1 { font-size:19px; } .db-chart { overflow-x:auto; } .db-chart svg { min-width:560px; } .db-tip { display:none; } }
 `;
+
+/* orders carried out by the partner company (Prop ↔ Partnership): what is waiting — shown only where the link is set */
+function IntercoStrip({ companyId, reload }) {
+  const [x, setX] = useState(null);
+  useEffect(() => {
+    if (!companyId) return undefined;
+    let on = true;
+    axios.get('/api/interco/summary', { params: { companyId } }).then(r => { if (on) setX(r.data || null); }).catch(() => { if (on) setX(null); });
+    return () => { on = false; };
+  }, [companyId, reload]);
+  if (!x || (!x.prop && !x.partner)) return null;
+  const p = x.prop || {}, q = x.partner || {};
+  const tiles = [
+    ...(x.prop ? [['Route not decided', p.route, '#B42318'], ['Via Partnership — in progress', (p.approval || 0) + (p.vendorpo || 0) + (p.partnerbill || 0), '#5925DC'],
+      ['Client bill pending', p.clientbill, '#B54708'], ['Advance with vendors', p.advanceAmt ? `Rs. ${Number(p.advanceAmt).toLocaleString('en-IN')}` : 0, '#93370D'], ['Changed after vendor PO', p.changed, '#B42318']] : []),
+    ...(x.partner ? [['Orders from Prop — vendor PO pending', q.vendorpo, '#B54708'], ['Bill to Prop pending', q.partnerbill, '#5925DC'], ['Prop changed an order', q.changed, '#B42318']] : []),
+  ];
+  return (
+    <section className="db-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 14px' }}>
+      <b style={{ color: '#03444f', marginRight: 6 }}>Order Tracking{x.partnerName ? ` · Partnership: ${x.partnerName}` : ''}</b>
+      {tiles.map(([t, v, c]) => <Link key={t} to="/beta/tracking" style={{ textDecoration: 'none', padding: '6px 10px', border: '1px solid #EAECF0', borderRadius: 8, color: '#344054', fontSize: 12 }}>
+        {t}: <b style={{ color: v ? c : '#98A2B3' }}>{v || 0}</b></Link>)}
+    </section>
+  );
+}

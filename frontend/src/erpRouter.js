@@ -14,7 +14,9 @@ export const currentPath = () => window.__erpPath || here();
 /* open the site afresh on the dashboard (company switch, look switch, crash screen) */
 export const openHome = () => { try { sessionStorage.setItem(KEY, '/dashboard'); } catch { /* storage blocked */ } window.location.assign('/'); };
 
-const usable = p => !!p;
+/* pages that open by their own address; any other old (classic) address opens the dashboard — only the new look is used */
+const OWN = ['/beta', '/dashboard', '/login', '/forgot-password', '/reset-password', '/set-password', '/vendor-register', '/vendor-forgot-password', '/vendor-reset-password', '/vendor-portal', '/approval', '/admin'];
+const usable = p => { const path = String(p || '').split(/[?#]/)[0]; return OWN.some(x => path === x || path.startsWith(x + '/')); };
 
 function startEntry() {
   const url = here();

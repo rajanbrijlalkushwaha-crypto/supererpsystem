@@ -90,7 +90,7 @@ export function LoginScreen({ classic = false }) {
   return (
     <AuthShell
       shakeKey={errN}
-      top={<>{classic ? 'Classic look' : 'New look'}<span style={{ opacity: .4 }}>|</span><button type="button" className="as-link" onClick={switchLook}>{classic ? 'Try the new look' : 'Switch to classic'}</button></>}
+      top={classic ? <>Classic look<span style={{ opacity: .4 }}>|</span><button type="button" className="as-link" onClick={switchLook}>Try the new look</button></> : null}
       title="Welcome Back!"
       subtitle={vendorMode ? 'Sign in to the Super ERP supplier portal' : 'Sign in to your Super ERP account'}
       mode={vendorMode ? <><Svg name="store" size={13} /> Supplier login</> : null}

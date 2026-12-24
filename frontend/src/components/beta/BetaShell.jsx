@@ -2,7 +2,6 @@
  * Used instead of the classic Header / SidebarNav / SubNav when the person signed in from the
  * new sign-in page (utils/uiVersion).
  * Top bar: search (middle) · active company · profile menu (Profile settings, Chat, Logout). */
-import { toggleUiVersion } from '../../utils/uiVersion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -63,6 +62,7 @@ import BetaHRPolicy from '../../pages/beta/BetaHRPolicy';
 import { hrCan } from '../../pages/beta/BetaHRKit';
 import BetaJobSheet from '../../pages/beta/BetaJobSheet';
 import BetaJobcode from '../../pages/beta/BetaJobcode';
+import BetaOrderTracking from '../../pages/beta/BetaOrderTracking';
 import ApprovalView from '../../pages/approval/View';
 import Companies from '../../pages/admin/Companies';
 import AdminUsers from '../../pages/admin/Users';
@@ -74,7 +74,7 @@ const LAST_VOUCHER_KEY = 'bx-last-voucher';   // the voucher screen used last �
 const typing = el => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 /* the colour of each module's icon in the side nav (white icon on a coloured tile) */
 const NAV_COLOR = {
-  so: '#2E90FA', po: '#F79009', job: '#7A5AF8', mfg: '#E9A100', stock: '#12B76A', acc: '#06AED4', books: '#6172F3',
+  so: '#2E90FA', po: '#F79009', job: '#7A5AF8', track: '#5925DC', mfg: '#E9A100', stock: '#12B76A', acc: '#06AED4', books: '#6172F3',
   hr: '#EE46BC', ins: '#F04438', pm: '#66C61C', office: '#2B579A', wa: '#25D366', admin: '#9E77ED', crm: '#0BA5EC', gst: '#DD2590', dash: '#15B79E',
 };
 /* Finacle-style menu shortcuts: type the code in the "Menu" box (top bar) and press Enter to open the page */
@@ -83,7 +83,7 @@ const SHORTCUTS = {
   '/beta/client': 'CLNT', '/beta/order': 'SO', '/beta/order?tab=create': 'SOC', '/beta/proforma': 'PI', '/beta/receipt': 'RCPT', '/beta/sales': 'SINV',
   '/beta/delivery-challan': 'DC', '/beta/return-note': 'RN', '/beta/warranty': 'WTY', '/beta/completion': 'CC', '/beta/bank-guarantee': 'BG', '/beta/dues': 'SDUE',
   '/beta/vendor': 'VEND', '/beta/po': 'PO', '/beta/payment': 'PPAY', '/beta/purchase-bill': 'PBILL', '/beta/grn': 'GRN', '/beta/return-vendor': 'RTV', '/beta/purchase-dues': 'PDUE',
-  '/beta/jobcode': 'JOB',
+  '/beta/jobcode': 'JOB', '/beta/tracking': 'TRK',
   '/beta/mfg/job-sheet': 'JS', '/beta/mfg/bom': 'BOM', '/beta/mfg/raw-material': 'RM', '/beta/mfg/issue': 'MI', '/beta/mfg/mrp': 'MRP', '/beta/mfg/qc': 'QC', '/beta/mfg/cost': 'PCOST',
   '/beta/items': 'ITEM', '/beta/stock': 'STK', '/beta/raw-stock': 'RMSTK',
   '/beta/account/payment': 'PAY', '/beta/account/receipt': 'REC', '/beta/account/journal': 'JV', '/beta/account/debit-note': 'DN', '/beta/account/credit-note': 'CN',
@@ -118,6 +118,7 @@ const SIDE_NAV = [
       { label: 'Vendor', path: '/beta/vendor', perm: 'vendor' }, { label: 'PO', path: '/beta/po', perm: 'purchaseOrder' }, { label: 'Payment', path: '/beta/payment', perm: 'accPayment' }, { label: 'Purchase', path: '/beta/purchase-bill', perm: 'purchaseBill' }, { label: 'Goods Receipt', path: '/beta/grn', perm: 'purchaseOrder' }, { label: 'Return to Vendor', path: '/beta/return-vendor', perm: 'purchaseBill' }, { label: 'Dues', path: '/beta/purchase-dues', perm: 'accDues' },
     ] },
   { key: 'job', label: 'Jobcode', icon: 'folder', perm: 'project', path: '/beta/jobcode' },
+  { key: 'track', label: 'Order Tracking', icon: 'swap', perm: 'salesOrder', path: '/beta/tracking' },
   { key: 'mfg', label: 'Manufacturing', icon: 'factory', perm: 'mfgOrders',
     sub: [
       { label: 'Job Sheet', path: '/beta/mfg/job-sheet', perm: 'jobSheets' }, { label: 'BOM', path: '/beta/mfg/bom', perm: 'mfgOrders' }, { label: 'Raw Material', path: '/beta/mfg/raw-material', perm: 'mfgOrders' },
@@ -485,9 +486,6 @@ export default function BetaShell() {
           {/* who has the e-way / GST portal login right now (one login, one place at a time) */}
           <PortalUse />
 
-          {/* the look: Beta (this one) ↔ Classic */}
-          <button type="button" className="bx-pl bx-ver" onClick={toggleUiVersion} title="You are on the Beta view — click for the Classic view">
-            <span className="bx-ver-on">BETA</span><span className="bx-ver-off">Classic</span></button>
 
           {/* print the list on screen (any list page) */}
           {!isDash && <button type="button" className="bx-pl" title="Print the list shown on this page (as filtered)" onClick={doPrintList}><Svg name="file" size={14} />Print list</button>}
@@ -615,6 +613,7 @@ export default function BetaShell() {
           {pathname.startsWith('/beta/insurance/claims') && <BetaInsurance view="claims" key={`ic-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/bank-guarantee') && <BetaBG key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/jobcode') && <BetaJobcode key={`jc-${selectedCompany?.companyId || 'none'}`} />}
+          {pathname.startsWith('/beta/tracking') && <BetaOrderTracking key={`ot-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/mfg/job-sheet') && <BetaJobSheet key={`js-${selectedCompany?.companyId || 'none'}`} />}
           {pathname.startsWith('/beta/mfg/raw-material') && <BetaRawMaterial key={selectedCompany?.companyId || 'none'} />}
           {['bom', 'issue', 'mrp', 'qc', 'cost'].map(v => pathname.startsWith(`/beta/mfg/${v}`) && <BetaMfg key={`mfg-${v}-${selectedCompany?.companyId || 'none'}`} view={v} />)}

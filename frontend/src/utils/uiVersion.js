@@ -1,14 +1,14 @@
-/* Which look the app uses after sign-in: 'classic' (default) or 'beta' (new side nav + top bar).
- * Set by the sign-in page the person used; switchable from the user menu. Per browser. */
+/* The look the app uses after sign-in: always 'beta' (new side nav + top bar) — the classic look is no longer opened. */
 import { useEffect, useState } from 'react';
+import { openHome } from '../erpRouter';
 
 const KEY = 'ui-version';
 const EVT = 'uiversion:change';
 
-export const getUiVersion = () => { try { return localStorage.getItem(KEY) === 'beta' ? 'beta' : 'classic'; } catch { return 'classic'; } };
+export const getUiVersion = () => 'beta';
 
-export const setUiVersion = v => {
-  try { localStorage.setItem(KEY, v === 'beta' ? 'beta' : 'classic'); } catch { /* storage blocked — applies until reload */ }
+export const setUiVersion = () => {
+  try { localStorage.setItem(KEY, 'beta'); } catch { /* storage blocked */ }
   window.dispatchEvent(new CustomEvent(EVT));
 };
 
@@ -23,8 +23,5 @@ export function useUiVersion() {
   return v;
 }
 
-/* switch the look from the top bar: the other version opens on its dashboard */
-export const toggleUiVersion = () => {
-  setUiVersion(getUiVersion() === 'beta' ? 'classic' : 'beta');
-  window.location.assign('/dashboard');
-};
+/* (the look switch is gone) — opens the dashboard */
+export const toggleUiVersion = () => { setUiVersion('beta'); openHome(); };

@@ -254,6 +254,7 @@ router.post('/', (req, res) => {
     const bFile = path.join(bDir, `${billId}.json`);
     fs.writeFileSync(bFile, JSON.stringify(bill, null, 2));
     require('./sqlite').indexFile(bFile);
+    if (type === 'sales') require('./interco').onPartnerBill(companyId, billId, req);   // our bill to Prop → its purchase entry there
 
     if (type === 'sales' && bill.orderId) {
       const fmtAmt = n => Number(n || 0).toLocaleString('en-IN');
@@ -359,6 +360,7 @@ router.put('/:billId', (req, res) => {
     const updated  = { ...existing, ...req.body, billId: req.params.billId, updatedAt: new Date().toISOString(),
       audit: pushAudit(existing, req, action, extra) };
     fs.writeFileSync(file, JSON.stringify(updated, null, 2));
+    if (type === 'sales') { require('./sqlite').indexFile(file); require('./interco').onPartnerBill(cid(req), req.params.billId, req); }
 
     if (newStatus === 'pending' && oldStatus !== 'pending') {
       const submitter = resolveUser(req);
@@ -383,7 +385,9 @@ router.delete('/:billId', (req, res) => {
     const type = req.query.type || 'sales';
     const dir  = billDir(cid(req), type);
     const file = path.join(dir, req.params.billId, `${req.params.billId}.json`);
+    const was = type === 'sales' && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) : null;
     if (fs.existsSync(file)) fs.unlinkSync(file);
+    if (was) require('./interco').onPartnerBill(cid(req), req.params.billId, req, { deleted: was });
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

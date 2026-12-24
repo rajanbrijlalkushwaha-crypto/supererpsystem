@@ -1,0 +1,523 @@
+/**
+ * interco.js — orders of one company (Prop) that are carried out by its partner company (Partnership).
+ *
+ *   Prop client SO ──PO (client rate − margin)──▶ Partnership  (vendor = the Partnership in Prop's vendor master)
+ *   approved by another user in Prop ──▶ a sales order is made AND approved in the Partnership (client = Prop)
+ *   Partnership then buys from its own vendor, bills Prop; Prop bills the client.
+ *
+ *   An old Prop PO already given to a vendor can be DIVERTED: the qty moved is noted on the old PO
+ *   (diverted[]), the new PO to the Partnership carries interco.divert, and the Partnership's sales order
+ *   names the old PO so its new vendor PO can say "Against PO No. … issued by …".
+ *   The advance Prop paid on the old PO stays in Prop (shown as "advance with vendor" until billed / refunded).
+ *
+ *   Settings live in the Prop company's company.json → interco { partnerCid, vendorId, margin }.
+ *   The margin and the client's rate are never written into the Partnership's data.
+ */
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { ROOT, saveJson, resolveUser } = require('./helpers');
+const jstore = require('./json-store');
+const sqlite = require('./sqlite');
+const tenant = require('./tenant');
+
+const router = express.Router();
+
+const n = v => parseFloat(v) || 0;
+const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+const low = s => String(s || '').trim().toLowerCase();
+const OFF = ['rejected', 'cancelled'];
+const isOff = s => OFF.includes(low(s));
+const coPath = cid => path.join(tenant.coDir(cid), 'company.json');
+const readCo = cid => { try { return tenant.readJ(coPath(cid), {}) || {}; } catch { return {}; } };
+const gstOf = c => String((c && (c.gstin || c.gst || c.gstNumber)) || '').toUpperCase().trim();
+const exists = cid => !!tenant.safeCid(cid) && fs.existsSync(coPath(cid));
+const soFile = (cid, id) => path.join(ROOT, 'Database', 'Companies', cid, 'SalesOrder', String(id), `${id}.json`);
+const poFile = (cid, id) => path.join(ROOT, 'Database', 'Companies', cid, 'PurchaseOrder', String(id), `${id}.json`);
+const readFileJ = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const who = req => { const u = req && resolveUser(req); return u ? { id: u.id, username: u.username, name: u.name || u.username } : { name: 'System' }; };
+
+/* this company's settings (as Prop) */
+function settingsOf(cid) {
+  const s = readCo(cid).interco || {};
+  return { partnerCid: exists(s.partnerCid) && s.partnerCid !== cid ? s.partnerCid : '', vendorId: String(s.vendorId || ''), margin: s.margin === undefined || s.margin === '' ? 5 : n(s.margin) };
+}
+/* companies that send their orders to this one (this one is their Partnership) */
+const propsOf = cid => tenant.companyIds().filter(c => c !== cid && settingsOf(c).partnerCid === cid);
+
+/* ── the next sales order number in the Partnership's series of that year, e.g. EPSSO2627073 ── */
+const fyOf = d => { const x = new Date(d || Date.now()); const y = isNaN(x) ? new Date().getFullYear() : x.getFullYear(); return (isNaN(x) ? new Date() : x).getMonth() >= 3 ? y : y - 1; };
+function nextSoNo(sos, date) {
+  const fy = fyOf(date); const code = `${String(fy).slice(2)}${String(fy + 1).slice(2)}`;
+  const RE = /^(.*?)(\d{4})(\d{2,5})$/;
+  const seen = [];
+  sos.forEach(s => { const m = String(s.orderNo || '').trim().match(RE); if (m && m[2] === code) seen.push({ p: m[1], seq: +m[3], w: m[3].length }); });
+  if (!seen.length) return '';
+  const cnt = {}; seen.forEach(x => { cnt[x.p] = (cnt[x.p] || 0) + 1; });
+  const p = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+  const mine = seen.filter(x => x.p === p);
+  const used = new Set(sos.map(s => low(s.orderNo)));
+  let seq = Math.max(...mine.map(x => x.seq)) + 1; const w = Math.max(...mine.map(x => x.w));
+  while (used.has(low(`${p}${code}${String(seq).padStart(w, '0')}`))) seq++;
+  return `${p}${code}${String(seq).padStart(w, '0')}`;
+}
+
+/* ── PO lines → sales order lines of the Partnership (the PO rate after its discount) ── */
+const soItemsOf = po => (po.items || []).map((it, i) => ({
+  _id: Date.now() + i + Math.random(), type: 'Bought Out', itemCode: '',
+  description: it.itemName || it.description || '', additionalDesc: it.itemName ? (it.description || '') : '',
+  hsnCode: it.hsnCode || '', dueDate: it.dueDate || '', qty: n(it.qty), unit: it.unit || 'NOS',
+  rate: r2(n(it.rate) * (1 - n(it.discount) / 100)), gst: n(it.gstPercent ?? it.gst ?? 18), bom: [], fromPoLine: i,
+}));
+const soChargesOf = po => (po.charges || []).filter(c => c && n(c.amount)).map(c => ({ chargeType: c.chargeType || 'Charges', description: '', amount: n(c.amount), gst: n(c.gstPercent ?? c.gst ?? 18) }));
+function totalsOf(po, propCo, partCo) {
+  const totalGST = r2(n(po.totalGST));
+  const intra = gstOf(propCo).slice(0, 2) && gstOf(propCo).slice(0, 2) === gstOf(partCo).slice(0, 2);
+  return { subTotal: r2(n(po.subTotal)), totalGST, grandTotal: r2(n(po.grandTotal)), roundOff: r2(n(po.roundOff)),
+    cgst: intra ? r2(totalGST / 2) : 0, sgst: intra ? r2(totalGST - r2(totalGST / 2)) : 0, igst: intra ? 0 : totalGST };
+}
+/* vendor POs the Partnership gave for its sales order (not rejected / cancelled) */
+const vendorPosOf = (pcid, soId) => jstore.readAll('PurchaseOrder', pcid).filter(p => String(p.linkedSalesOrderId) === String(soId) && !isOff(p.status));
+
+/* ── a Prop PO to the Partnership was approved → the Partnership's sales order (made / updated, approved) ── */
+function onPoApproved(cid, poId, req) {
+  try {
+    const f = poFile(cid, poId); const po = readFileJ(f);
+    if (!po || !po.interco || po.interco.kind !== 'to-partner') return;
+    const pcid = exists(po.interco.partnerCid) ? po.interco.partnerCid : settingsOf(cid).partnerCid;
+    if (!pcid) return;
+    const propCo = readCo(cid), partCo = readCo(pcid);
+    const by = who(req); const now = new Date().toISOString();
+    const byText = `Auto — ${propCo.companyName || cid} PO ${po.poNo || poId} approved by ${by.name || 'System'}`;
+    const propSo = po.linkedSalesOrderId ? jstore.readOne('SalesOrder', cid, po.linkedSalesOrderId) : null;
+    const endClient = propSo ? (propSo.customerName || propSo.party || '') : '';
+    const dv = po.interco.divert;
+    const link = {
+      kind: 'from-partner', fromCid: cid, fromCompany: propCo.companyName || cid, fromPoId: String(poId), fromPoNo: po.poNo || '', fromPoDate: po.poDate || '',
+      fromSoNo: propSo ? propSo.orderNo || '' : '', endClient,
+      ...(dv && dv.poId ? { oldPo: { poNo: dv.poNo || '', poDate: dv.poDate || '', vendorName: dv.vendorName || '', vendorGstin: dv.vendorGstin || '' } } : {}),
+      approvedBy: by.name || '', approvedAt: now,
+    };
+    const tot = totalsOf(po, propCo, partCo);
+    const shipTo = { shipToName: po.deliverySiteName || '', shipToAddress: po.deliveryAddr || po.deliveryAddress || '' };
+
+    const exId = po.interco.partnerSoId;
+    const ex = exId ? readFileJ(soFile(pcid, exId)) : null;
+    if (ex && !isOff(ex.status)) {
+      const vp = vendorPosOf(pcid, exId);
+      const upd = {
+        ...ex, ...tot, ...shipTo, items: soItemsOf(po), charges: soChargesOf(po),
+        customerPO: po.poNo || ex.customerPO, poDate: po.poDate || ex.poDate, deliveryDate: po.deliveryDate || ex.deliveryDate, paymentTerms: po.paymentTerms || ex.paymentTerms,
+        status: 'approved', interco: { ...(ex.interco || {}), ...link,
+          ...(vp.length ? { changed: { at: now, text: `${propCo.companyName || 'Prop'} changed this order (PO ${po.poNo}) — check the vendor PO${vp.length > 1 ? 's' : ''} ${vp.map(p => p.poNo || p.orderId).join(', ')}.` } } : {}) },
+        updatedAt: now,
+        audit: [...(Array.isArray(ex.audit) ? ex.audit : []), { action: 'edited', by: { name: byText }, at: now }],
+      };
+      saveJson(soFile(pcid, exId), upd);
+      return;
+    }
+
+    const sos = jstore.readAll('SalesOrder', pcid);
+    const orderId = jstore.nextId('SalesOrder', pcid, 300001);
+    const client = jstore.readAll('Client', pcid).find(c => gstOf(propCo) && gstOf(c) === gstOf(propCo) && !isOff(c.status));
+    const orderNo = nextSoNo(sos, po.poDate) || `SO/${po.poNo || poId}`;
+    const data = {
+      orderId, status: 'approved', orderNo, orderDate: po.poDate || now.slice(0, 10), orderType: 'Bought Out', salesPerson: '',
+      customerName: client ? client.companyName || client.clientName : propCo.companyName || cid, customerCode: client ? String(client.clientId) : '',
+      customerGstin: gstOf(propCo), customerState: (client && client.state) || propCo.state || '', customerCity: (client && client.city) || propCo.city || '', customerPincode: String((client && client.pincode) || propCo.pincode || ''),
+      address: (client && client.address) || propCo.address || '', billToName: propCo.companyName || '',
+      ...shipTo, shipToCity: '', shipToState: '', shipToPincode: '',
+      contactPerson: '', mobile: '', email: '',
+      customerPO: po.poNo || '', poDate: po.poDate || '', deliveryDate: po.deliveryDate || '', paymentTerms: po.paymentTerms || '',
+      ...tot, overallDiscount: 0, freightCharges: 0, packingCharges: 0,
+      party: client ? client.companyName || client.clientName : propCo.companyName || cid, partyGstin: gstOf(propCo), reference: po.poNo || '',
+      internalNotes: `Order of ${propCo.companyName || 'Prop'} (PO ${po.poNo || poId}) for ${endClient || 'its client'}.${link.oldPo ? ` Diverted from their PO ${link.oldPo.poNo} to ${link.oldPo.vendorName}.` : ''}`,
+      items: soItemsOf(po), charges: soChargesOf(po), attachments: [], documents: [], scopeItems: [], bomItems: [], tasks: [], materialPlanningItems: [],
+      bankGuarantee: {}, warranty: {}, addons: [], deliverySites: [], specFiles: [],
+      interco: link,
+      createdAt: now, updatedAt: now, clientDetailsAt: now, approvedBy: byText, approvedAt: now,
+      audit: [{ action: 'created', by: { name: byText }, at: now }, { action: 'approved', by: { name: byText }, at: now, from: 'pending', to: 'approved' }],
+    };
+    saveJson(soFile(pcid, orderId), data);
+    try { require('./communication').addSystemLog(pcid, orderId, 'System', `Order received from ${propCo.companyName || cid} — PO ${po.poNo || poId} (for ${endClient || 'their client'})`, data.orderDate); } catch { /* log only */ }
+    // the PO remembers its Partnership order
+    const cur = readFileJ(f) || po;
+    saveJson(f, { ...cur, interco: { ...cur.interco, partnerCid: pcid, partnerSoId: String(orderId), partnerSoNo: orderNo } });
+  } catch (e) { console.error('[interco] onPoApproved:', e.message); }
+}
+
+/* a Prop PO to the Partnership is cancelled / deleted: refused while the Partnership has vendor POs for it,
+   else the Partnership's order is cancelled. Returns an error text, or ''. */
+function onPoOff(cid, po, req, { check = false } = {}) {
+  try {
+    if (!po || !po.interco || po.interco.kind !== 'to-partner' || !po.interco.partnerSoId) return '';
+    const pcid = po.interco.partnerCid; if (!exists(pcid)) return '';
+    const sid = po.interco.partnerSoId; const so = readFileJ(soFile(pcid, sid));
+    if (!so || isOff(so.status)) return '';
+    const vp = vendorPosOf(pcid, sid);
+    if (vp.length) return `${readCo(pcid).companyName || 'The Partnership'} has already given vendor PO ${vp.map(p => p.poNo || p.orderId).join(', ')} for this order (their SO ${so.orderNo}). Ask them to cancel it first.`;
+    if (check) return '';
+    const now = new Date().toISOString();
+    saveJson(soFile(pcid, sid), { ...so, status: 'cancelled', updatedAt: now,
+      audit: [...(Array.isArray(so.audit) ? so.audit : []), { action: 'cancelled', by: { name: `Auto — ${readCo(cid).companyName || cid} cancelled PO ${po.poNo} (${who(req).name})` }, at: now }] });
+    return '';
+  } catch (e) { console.error('[interco] onPoOff:', e.message); return ''; }
+}
+
+/* the interco block a PO form may send — only known keys */
+function cleanInterco(raw, cid) {
+  let x = raw; if (typeof x === 'string') { try { x = JSON.parse(x); } catch { return null; } }
+  if (!x || typeof x !== 'object' || x.kind !== 'to-partner') return null;
+  const s = settingsOf(cid); if (!s.partnerCid) return null;
+  const out = { kind: 'to-partner', partnerCid: s.partnerCid, margin: r2(n(x.margin)) };
+  const d = x.divert;
+  if (d && typeof d === 'object' && d.poId) {
+    out.divert = { poId: String(d.poId).slice(0, 20), poNo: String(d.poNo || '').slice(0, 60), poDate: String(d.poDate || '').slice(0, 10),
+      vendorName: String(d.vendorName || '').slice(0, 200), vendorGstin: String(d.vendorGstin || '').slice(0, 20),
+      lines: (Array.isArray(d.lines) ? d.lines : []).filter(l => l && Number.isInteger(l.soLine) && n(l.qty) > 0).map(l => ({ soLine: l.soLine, qty: n(l.qty), itemName: String(l.itemName || '').slice(0, 200) })) };
+  }
+  return out;
+}
+/* a new PO that diverts an old one: note the moved qty on the old PO */
+function markDiverted(cid, newPoId, po, req) {
+  try {
+    const d = po.interco && po.interco.divert; if (!d || !d.poId) return;
+    const f = poFile(cid, d.poId); const old = readFileJ(f); if (!old) return;
+    const now = new Date().toISOString(); const by = who(req);
+    const list = (Array.isArray(old.diverted) ? old.diverted : []).filter(x => String(x.toPoId) !== String(newPoId));
+    list.push({ toPoId: String(newPoId), toPoNo: po.poNo || '', at: now, by, lines: d.lines || [] });
+    saveJson(f, { ...old, diverted: list, updatedAt: now,
+      audit: [...(Array.isArray(old.audit) ? old.audit : []), { action: 'diverted', by, at: now, to: `PO ${po.poNo || newPoId} to the Partnership` }] });
+  } catch (e) { console.error('[interco] markDiverted:', e.message); }
+}
+/* that PO was deleted: the old PO is no longer diverted to it */
+function unmarkDiverted(cid, po) {
+  try {
+    const d = po && po.interco && po.interco.divert; if (!d || !d.poId) return;
+    const f = poFile(cid, d.poId); const old = readFileJ(f); if (!old || !Array.isArray(old.diverted)) return;
+    saveJson(f, { ...old, diverted: old.diverted.filter(x => String(x.toPoId) !== String(po.orderId)) });
+  } catch { /* nothing to undo */ }
+}
+
+/* bills live in SB000123 / PB000123 folders — read them the way the bills API does */
+const readBills = (cid, type) => sqlite.listAnyByDirOrdered(path.join(ROOT, 'Database', 'Companies', cid, type === 'purchase' ? 'PurchaseBills' : 'SalesBills')).filter(b => b && b.billId);
+
+/* ── money on a PO: paid (approved + awaiting approval, like Purchase Dues) and billed ── */
+const paidForPo = (p, oid) => (Array.isArray(p.poAllocations) && p.poAllocations.length
+  ? p.poAllocations.filter(a => String(a.orderId) === String(oid)).reduce((s, a) => s + n(a.amount), 0)
+  : String(p.orderId) === String(oid) ? n(p.amount) : 0);
+const countsPaid = p => p && p.type === 'payment' && (p.status === 'confirmed' || p.status === 'pending');
+const billOk = b => b && !['rejected', 'cancelled', 'draft', 'deleted'].includes(low(b.status));
+
+/* ── the Partnership bills Prop (sales bill on an order that came from Prop) → Prop's purchase bill, awaiting approval ──
+   Made once per bill; changed with it while Prop has not approved it; a deleted bill removes it (or, once approved,
+   leaves a note on it). The bill's lines point at Prop's PO (the PO line each Partnership order line came from). */
+const billFile = (cid, type, id) => path.join(ROOT, 'Database', 'Companies', cid, type === 'purchase' ? 'PurchaseBills' : 'SalesBills', String(id), `${id}.json`);
+const OPEN_BILL = ['draft', 'pending'];
+function nextPbNo(bills, date) {
+  const y = fyOf(date); const prefix = `PB/${y}-${String(y + 1).slice(2)}/`;
+  const max = bills.reduce((m, b) => { const x = String(b.billNo || ''); return x.startsWith(prefix) ? Math.max(m, parseInt(x.slice(prefix.length), 10) || 0) : m; }, 0);
+  return `${prefix}${String(max + 1).padStart(3, '0')}`;
+}
+function onPartnerBill(pcid, billId, req, { deleted = null } = {}) {
+  try {
+    const sb = deleted || readFileJ(billFile(pcid, 'sales', billId));
+    if (!sb || !sb.orderId) return;
+    const so = jstore.readOne('SalesOrder', pcid, sb.orderId) || readFileJ(soFile(pcid, sb.orderId));
+    const ic = so && so.interco;
+    if (!ic || ic.kind !== 'from-partner' || !exists(ic.fromCid)) return;
+    const cid = ic.fromCid; const s = settingsOf(cid);
+    const po = readFileJ(poFile(cid, ic.fromPoId)) || {};
+    const partCo = readCo(pcid), propCo = readCo(cid);
+    const now = new Date().toISOString();
+    const bills = readBills(cid, 'purchase');
+    const ex = bills.find(b => b.interco && b.interco.fromCid === pcid && String(b.interco.fromBillId) === String(sb.billId || billId));
+    const exFile = ex ? billFile(cid, 'purchase', ex.billId) : '';
+    const byText = `Auto — bill ${sb.billNo || billId} of ${partCo.companyName || pcid}`;
+
+    if (deleted || ['cancelled', 'rejected', 'deleted'].includes(low(sb.status))) {
+      if (!ex) return;
+      if (OPEN_BILL.includes(low(ex.status))) { fs.rmSync(path.dirname(exFile), { recursive: true, force: true }); try { sqlite.removeRecord(cid, 'PurchaseBills', ex.billId); } catch { /* index catches up */ } }
+      else saveJson(exFile, { ...ex, interco: { ...ex.interco, changed: { at: now, text: `${partCo.companyName || 'The Partnership'} ${deleted ? 'deleted' : 'cancelled'} its bill ${sb.billNo || billId}.` } } });
+      return;
+    }
+    const soLinesP = so.items || [];
+    const items = (sb.items || []).map((li, j) => {
+      const pl = Number.isInteger(li.itemIdx) && soLinesP[li.itemIdx] ? soLinesP[li.itemIdx].fromPoLine : undefined;
+      return { ...li, poId: String(ic.fromPoId), poNo: ic.fromPoNo || '', ...(Number.isInteger(pl) ? { itemIdx: pl } : {}) };
+    });
+    const vendor = s.vendorId ? jstore.readOne('Vendor', cid, s.vendorId) : null;
+    const body = {
+      companyId: cid, type: 'purchase', vendorBillNo: sb.billNo || '', billDate: sb.billDate || now.slice(0, 10),
+      remarks: `Bill of ${partCo.companyName || pcid} for our PO ${ic.fromPoNo || ''}${ic.endClient ? ` (${ic.endClient})` : ''} — made by itself, check and approve.`,
+      materialMode: 'before-grn', grnDeliveryType: '', grnToVendorId: '', grnRefs: [],
+      orderId: String(ic.fromPoId), orderNo: ic.fromPoNo || '', poRefs: [{ orderId: String(ic.fromPoId), poNo: ic.fromPoNo || '' }],
+      vendorId: s.vendorId || String(po.vendorId || ''), vendorName: (vendor && vendor.vendorName) || po.vendorName || partCo.companyName || '',
+      partyName: (vendor && vendor.vendorName) || po.vendorName || partCo.companyName || '', partyGstin: gstOf(partCo), partyState: partCo.state || '', companyState: propCo.state || '',
+      gstType: sb.gstType || '', linkedSalesOrderId: String(po.linkedSalesOrderId || ''), soNo: ic.fromSoNo || '',
+      items, charges: sb.charges || [],
+      subTotal: sb.subTotal, totalCGST: sb.totalCGST, totalSGST: sb.totalSGST, totalIGST: sb.totalIGST, totalGST: sb.totalGST, grandTotal: sb.grandTotal, roundOff: sb.roundOff,
+      interco: { fromCid: pcid, fromCompany: partCo.companyName || pcid, fromBillId: String(sb.billId || billId), fromBillNo: sb.billNo || '' },
+    };
+    if (ex) {
+      if (!OPEN_BILL.includes(low(ex.status))) {   // approved already: only say that the Partnership changed it
+        if (n(ex.grandTotal) !== n(sb.grandTotal) || ex.vendorBillNo !== sb.billNo) saveJson(exFile, { ...ex, interco: { ...ex.interco, changed: { at: now, text: `${partCo.companyName || 'The Partnership'} changed its bill ${sb.billNo} (now Rs. ${n(sb.grandTotal)}) after this entry was approved.` } } });
+        return;
+      }
+      saveJson(exFile, { ...ex, ...body, billNo: ex.billNo, billId: ex.billId, status: ex.status, updatedAt: now, audit: [...(ex.audit || []), { action: 'edited', by: { name: byText }, at: now }] });
+      return;
+    }
+    const dir = path.join(ROOT, 'Database', 'Companies', cid, 'PurchaseBills');
+    const nums = fs.existsSync(dir) ? fs.readdirSync(dir).map(x => parseInt(x.replace(/\D/g, ''), 10) || 0) : [];
+    const newId = `PB${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(6, '0')}`;
+    saveJson(billFile(cid, 'purchase', newId), { ...body, billNo: nextPbNo(bills, body.billDate), billId: newId, status: 'pending', createdAt: now, createdBy: { name: byText }, audit: [{ action: 'created', by: { name: byText }, at: now }] });
+    try {
+      require('./notifications').notifyApprovers({ companyId: cid, module: 'purchasebill', recordId: newId,
+        recordLabel: `Purchase Bill ${sb.billNo || newId} — ${body.vendorName}`, message: `Bill ${sb.billNo || ''} of ${partCo.companyName || 'the Partnership'} was entered by itself — check and approve it`,
+        link: '/purchase-bill', createdBy: byText, targetUserId: null });
+    } catch { /* the entry is there all the same */ }
+  } catch (e) { console.error('[interco] onPartnerBill:', e.message); }
+}
+
+/* ────────── routes ────────── */
+
+/* GET /api/interco/settings — this company's partner settings, the companies on the server, who sends orders here */
+router.get('/settings', (req, res) => {
+  const cid = tenant.cidNow();
+  const companies = tenant.companyIds().filter(c => c !== cid).map(c => { const co = readCo(c); return { companyId: c, companyName: co.companyName || c, gstin: gstOf(co) }; });
+  const s = settingsOf(cid);
+  let suggestVendor = '';
+  if (s.partnerCid && !s.vendorId) { const g = gstOf(readCo(s.partnerCid)); const v = g && jstore.readAll('Vendor', cid).find(x => gstOf(x) === g); suggestVendor = v ? String(v.vendorId) : ''; }
+  res.json({ ...s, companies, suggestVendor, props: propsOf(cid).map(c => ({ companyId: c, companyName: readCo(c).companyName || c })) });
+});
+
+/* PUT /api/interco/settings — admin only */
+router.put('/settings', (req, res) => {
+  const u = resolveUser(req);
+  if (!u || u.role !== 'admin') return res.status(403).json({ error: 'Only an Admin can change the Partnership settings.' });
+  const cid = tenant.cidNow();
+  const b = req.body || {};
+  const partnerCid = b.partnerCid && exists(b.partnerCid) && b.partnerCid !== cid ? b.partnerCid : '';
+  const vendorId = partnerCid ? String(b.vendorId || '') : '';
+  if (partnerCid && !vendorId) return res.status(400).json({ error: 'Choose the Partnership in your vendor list (add it as a vendor first).' });
+  if (vendorId && !jstore.readOne('Vendor', cid, vendorId)) return res.status(400).json({ error: 'That vendor is not in this company.' });
+  const margin = r2(n(b.margin));
+  if (margin < 0 || margin >= 100) return res.status(400).json({ error: 'Margin must be between 0 and 99 %.' });
+  const co = readCo(cid);
+  saveJson(coPath(cid), { ...co, interco: partnerCid ? { partnerCid, vendorId, margin, updatedBy: u.name || u.username, updatedAt: new Date().toISOString() } : {} });
+  res.json({ success: true, ...settingsOf(cid) });
+});
+
+/* advance left with a vendor on Prop's diverted POs: paid − billed */
+function advancesOf(cid, filter) {
+  const pos = jstore.readAll('PurchaseOrder', cid).filter(p => Array.isArray(p.diverted) && p.diverted.length && (!filter || filter(p)));
+  if (!pos.length) return [];
+  const pays = sqlite.listAny(cid, 'Payments').filter(countsPaid);
+  const bills = readBills(cid, 'purchase').filter(billOk);
+  return pos.map(p => {
+    const paid = r2(pays.reduce((s, x) => s + paidForPo(x, p.orderId), 0));
+    const billed = r2(bills.filter(b => String(b.orderId) === String(p.orderId)).reduce((s, b) => s + n(b.grandTotal), 0));
+    return { poId: String(p.orderId), poNo: p.poNo || '', vendorId: String(p.vendorId || ''), vendorName: p.vendorName || '', paid, billed, left: r2(Math.max(0, paid - billed)) };
+  }).filter(x => x.left > 0.5);
+}
+/* GET /api/interco/vendor-advance?vendorId= — Prop advance still with this vendor on diverted POs */
+router.get('/vendor-advance', (req, res) => {
+  const cid = tenant.cidNow(); const vid = String(req.query.vendorId || '');
+  if (!vid) return res.json([]);
+  res.json(advancesOf(cid, p => String(p.vendorId) === vid || String(p.vendorCode) === vid));
+});
+
+/* GET /api/interco/tracking — every order with its chain across both companies */
+router.get('/tracking', (req, res) => {
+  try { res.json(trackingOf(tenant.cidNow())); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+function trackingOf(cid) {
+  {
+    const s = settingsOf(cid);
+    const out = { settings: s, prop: null, partner: [] };
+
+    if (s.partnerCid) {
+      const pcid = s.partnerCid; const partName = readCo(pcid).companyName || pcid;
+      const sos = jstore.readAll('SalesOrder', cid).filter(o => !['draft', 'cancelled', 'rejected'].includes(low(o.status)));
+      const pos = jstore.readAll('PurchaseOrder', cid);
+      const posById = Object.fromEntries(pos.map(p => [String(p.orderId), p]));
+      const pBills = readBills(cid, 'purchase').filter(billOk);
+      const sBills = readBills(cid, 'sales').filter(billOk);
+      const dcs = jstore.readAll('DeliveryChallan', cid).filter(d => !['cancelled', 'rejected', 'draft'].includes(low(d.status)));
+      const adv = Object.fromEntries(advancesOf(cid).map(a => [a.poId, a]));
+      const partSos = Object.fromEntries(jstore.readAll('SalesOrder', pcid).map(o => [String(o.orderId), o]));
+      const partPos = jstore.readAll('PurchaseOrder', pcid).filter(p => !isOff(p.status));
+      const partBills = readBills(pcid, 'sales').filter(billOk);
+      const live = id => { const p = posById[String(id)]; return p && !isOff(p.status); };
+      out.prop = sos.map(o => {
+        const mine = pos.filter(p => String(p.linkedSalesOrderId) === String(o.orderId) && !isOff(p.status) && p.status !== 'draft');
+        const drafts = pos.filter(p => String(p.linkedSalesOrderId) === String(o.orderId) && p.status === 'draft');
+        const toPart = mine.filter(p => p.interco && p.interco.kind === 'to-partner');
+        const direct = mine.filter(p => !(p.interco && p.interco.kind === 'to-partner'));
+        const qOf = p => (p.items || []).reduce((a, it) => a + n(it.qty), 0);
+        const divQ = p => (Array.isArray(p.diverted) ? p.diverted : []).filter(d => live(d.toPoId)).reduce((a, d) => a + (d.lines || []).reduce((b, l) => b + n(l.qty), 0), 0);
+        const directLeft = direct.reduce((a, p) => a + Math.max(0, qOf(p) - divQ(p)), 0);
+        const route = toPart.length && directLeft > 0 ? 'split' : toPart.length ? 'partner' : direct.length ? 'direct' : 'none';
+        const soQty = (o.items || []).reduce((a, it) => a + n(it.qty), 0);
+        const onPo = toPart.reduce((a, p) => a + qOf(p), 0) + directLeft;
+        const chain = toPart.map(p => {
+          const psid = p.interco.partnerSoId; const pso = psid ? partSos[String(psid)] : null;
+          const vps = psid ? partPos.filter(x => String(x.linkedSalesOrderId) === String(psid)) : [];
+          const pb = psid ? partBills.filter(b => String(b.orderId) === String(psid)) : [];
+          const myPb = pBills.filter(b => String(b.orderId) === String(p.orderId));
+          return {
+            poId: String(p.orderId), poNo: p.poNo || '', poDate: p.poDate || '', status: p.status, value: n(p.grandTotal), margin: n(p.interco.margin),
+            diverted: p.interco.divert ? { poNo: p.interco.divert.poNo, vendorName: p.interco.divert.vendorName } : null,
+            partnerSo: pso ? { orderId: String(pso.orderId), orderNo: pso.orderNo || '', status: pso.status, changed: pso.interco && pso.interco.changed ? pso.interco.changed.text : '' } : null,
+            vendorPos: vps.map(x => ({ poNo: x.poNo || String(x.orderId), vendorName: x.vendorName || '', status: x.status, value: n(x.grandTotal) })),
+            partnerBills: pb.map(b => ({ billNo: b.billNo || b.invoiceNo || b.billId || '', date: b.billDate || '', value: n(b.grandTotal) })),
+            purchaseBills: myPb.map(b => ({ billNo: b.vendorBillNo || b.billNo || '', date: b.billDate || '', value: n(b.grandTotal), status: b.status })),
+          };
+        });
+        const oldPos = direct.filter(p => Array.isArray(p.diverted) && p.diverted.some(d => live(d.toPoId))).map(p => ({
+          poId: String(p.orderId), poNo: p.poNo || '', vendorName: p.vendorName || '', divertedQty: divQ(p), qty: qOf(p), advanceLeft: adv[String(p.orderId)] ? adv[String(p.orderId)].left : 0,
+        }));
+        const clientBills = sBills.filter(b => String(b.orderId) === String(o.orderId)).map(b => ({ billNo: b.billNo || b.invoiceNo || '', date: b.billDate || '', value: n(b.grandTotal) }));
+        const clientDcs = dcs.filter(d => String(d.linkedSalesOrderId || d.orderId) === String(o.orderId)).map(d => ({ dcNo: d.dcNo || '', date: d.dcDate || '' }));
+        const step = route === 'none' ? 'route'
+          : chain.some(c => !c.partnerSo && c.status !== 'approved') ? 'approval'
+          : chain.some(c => !c.vendorPos.length) ? 'vendorpo'
+          : chain.some(c => !c.partnerBills.length) ? 'partnerbill'
+          : !clientBills.length ? 'clientbill' : 'done';
+        return {
+          orderId: String(o.orderId), orderNo: o.orderNo || '', orderDate: o.orderDate || '', client: o.customerName || o.party || '', status: o.status,
+          value: n(o.grandTotal), subTotal: n(o.subTotal), soQty, onPo, route, step, drafts: drafts.map(p => p.poNo || p.orderId),
+          direct: direct.map(p => ({ poId: String(p.orderId), poNo: p.poNo || '', vendorName: p.vendorName || '', vendorId: String(p.vendorId || ''), status: p.status, qty: qOf(p), divertedQty: divQ(p), value: n(p.grandTotal) })),
+          chain, oldPos, advanceLeft: r2(oldPos.reduce((a, x) => a + x.advanceLeft, 0)), clientBills, clientDcs,
+        };
+      });
+      out.partnerName = partName;
+    }
+
+    /* orders that came here from a Prop company (no client rate / margin in them) */
+    const mySos = jstore.readAll('SalesOrder', cid).filter(o => o.interco && o.interco.kind === 'from-partner');
+    if (mySos.length) {
+      const pos = jstore.readAll('PurchaseOrder', cid).filter(p => !isOff(p.status));
+      const bills = readBills(cid, 'sales').filter(billOk);
+      const dcs = jstore.readAll('DeliveryChallan', cid).filter(d => !['cancelled', 'rejected', 'draft'].includes(low(d.status)));
+      out.partner = mySos.map(o => {
+        const vps = pos.filter(p => String(p.linkedSalesOrderId) === String(o.orderId));
+        const bs = bills.filter(b => String(b.orderId) === String(o.orderId));
+        const ds = dcs.filter(d => String(d.linkedSalesOrderId || d.orderId) === String(o.orderId));
+        const ic = o.interco;
+        return {
+          orderId: String(o.orderId), orderNo: o.orderNo || '', orderDate: o.orderDate || '', status: o.status, value: n(o.grandTotal),
+          from: ic.fromCompany || '', fromPoNo: ic.fromPoNo || '', fromSoNo: ic.fromSoNo || '', endClient: ic.endClient || '', oldPo: ic.oldPo || null, changed: ic.changed ? ic.changed.text : '',
+          vendorPos: vps.map(p => ({ poNo: p.poNo || String(p.orderId), vendorName: p.vendorName || '', status: p.status, value: n(p.grandTotal) })),
+          bills: bs.map(b => ({ billNo: b.billNo || b.invoiceNo || '', date: b.billDate || '', value: n(b.grandTotal) })),
+          dcs: ds.map(d => ({ dcNo: d.dcNo || '', date: d.dcDate || '' })),
+          step: isOff(o.status) ? 'cancelled' : !vps.length ? 'vendorpo' : !bs.length ? 'partnerbill' : 'done',
+        };
+      });
+    }
+    return out;
+  }
+}
+
+/* GET /api/interco/summary — counts for the dashboard (empty when this company has no partner link) */
+router.get('/summary', (req, res) => {
+  try {
+    const t = trackingOf(tenant.cidNow());
+    const c = {};
+    (t.prop || []).forEach(r => { c[r.step] = (c[r.step] || 0) + 1; if (n(r.advanceLeft) > 0.5) { c.advance = (c.advance || 0) + 1; c.advanceAmt = r2((c.advanceAmt || 0) + n(r.advanceLeft)); } if (r.chain.some(x => x.partnerSo && x.partnerSo.changed)) c.changed = (c.changed || 0) + 1; });
+    const p = {};
+    (t.partner || []).forEach(r => { p[r.step] = (p[r.step] || 0) + 1; if (r.changed) p.changed = (p.changed || 0) + 1; });
+    res.json({ isProp: !!t.prop, partnerName: t.partnerName || '', prop: t.prop ? c : null, partner: (t.partner || []).length ? { total: t.partner.length, ...p } : null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* the two companies of the link, seen from this one: { prop, part } (or null) */
+function pairOf(cid, withCid) {
+  const s = settingsOf(cid);
+  if (s.partnerCid) return { prop: cid, part: s.partnerCid };
+  const props = propsOf(cid);
+  const p = props.includes(withCid) ? withCid : props[0];
+  return p ? { prop: p, part: cid } : null;
+}
+
+/* GET /api/interco/reconcile — the Partnership's bills to Prop and receipts from it, against Prop's purchase entries
+   and payments to it. Balance as per Prop (it owes) and as per the Partnership (it is owed) should be the same. */
+router.get('/reconcile', (req, res) => {
+  try {
+    const pr = pairOf(tenant.cidNow(), req.query.with);
+    if (!pr) return res.json({ rows: [] });
+    const { prop, part } = pr; const propCo = readCo(prop), partCo = readCo(part); const sp = settingsOf(prop);
+    const gProp = gstOf(propCo), gPart = gstOf(partCo);
+    const partSos = jstore.readAll('SalesOrder', part); const fromSo = new Set(partSos.filter(o => o.interco && o.interco.kind === 'from-partner' && o.interco.fromCid === prop).map(o => String(o.orderId)));
+    const soById = Object.fromEntries(partSos.map(o => [String(o.orderId), o]));
+    const sBills = readBills(part, 'sales').filter(billOk).filter(b => fromSo.has(String(b.orderId)) || (gProp && String(b.partyGstin || '').toUpperCase() === gProp));
+    const vendor = sp.vendorId ? jstore.readOne('Vendor', prop, sp.vendorId) : null;
+    const propPos = jstore.readAll('PurchaseOrder', prop); const toPartPo = new Set(propPos.filter(p => p.interco && p.interco.kind === 'to-partner').map(p => String(p.orderId)));
+    const pBills = readBills(prop, 'purchase').filter(billOk).filter(b => (b.interco && b.interco.fromCid === part) || (gPart && String(b.partyGstin || '').toUpperCase() === gPart) || (sp.vendorId && String(b.vendorId) === sp.vendorId));
+    const used = new Set();
+    const rows = sBills.map(b => {
+      const m = pBills.find(x => !used.has(x.billId) && x.interco && String(x.interco.fromBillId) === String(b.billId))
+        || pBills.find(x => !used.has(x.billId) && low(x.vendorBillNo) && low(x.vendorBillNo) === low(b.billNo));
+      if (m) used.add(m.billId);
+      const so = soById[String(b.orderId)]; const ic = so && so.interco;
+      const d = r2(n(b.grandTotal) - n(m && m.grandTotal));
+      return { partnerBill: { billId: b.billId, billNo: b.billNo || '', date: b.billDate || '', value: n(b.grandTotal) },
+        propBill: m ? { billId: m.billId, billNo: m.billNo || '', vendorBillNo: m.vendorBillNo || '', date: m.billDate || '', value: n(m.grandTotal), status: m.status || '' } : null,
+        poNo: (ic && ic.fromPoNo) || '', endClient: (ic && ic.endClient) || '', diff: m ? d : n(b.grandTotal),
+        note: !m ? 'Not entered in Prop' : Math.abs(d) > 0.5 ? 'Amount differs' : OPEN_BILL.includes(low(m.status)) ? 'Awaiting approval in Prop' : '' };
+    });
+    pBills.filter(x => !used.has(x.billId)).forEach(m => rows.push({ partnerBill: null, propBill: { billId: m.billId, billNo: m.billNo || '', vendorBillNo: m.vendorBillNo || '', date: m.billDate || '', value: n(m.grandTotal), status: m.status || '' },
+      poNo: m.orderNo || '', endClient: '', diff: -n(m.grandTotal), note: 'No such bill in the Partnership' }));
+    rows.sort((a, b) => String((b.partnerBill || b.propBill).date).localeCompare(String((a.partnerBill || a.propBill).date)));
+
+    // money: Prop's payments to the Partnership, the Partnership's receipts from Prop (approved only)
+    const vName = low(vendor && vendor.vendorName);
+    const pays = sqlite.listAny(prop, 'Payments').filter(p => p.type === 'payment' && p.status === 'confirmed').filter(p =>
+      (sp.vendorId && (String(p.entityId) === sp.vendorId || String(p.vendorId) === sp.vendorId)) || [...toPartPo].some(id => paidForPo(p, id) > 0) || (vName && [p.party, p.entityName, p.vendorName].some(x => low(x) === vName)));
+    const client = jstore.readAll('Client', part).find(c => gProp && gstOf(c) === gProp);
+    const pName = low(propCo.companyName);
+    const recs = sqlite.listAny(part, 'Payments').filter(p => p.type === 'receipt' && p.status === 'confirmed').filter(p =>
+      fromSo.has(String(p.orderId)) || (client && String(p.entityId) === String(client.clientId)) || (pName && [p.party, p.entityName].some(x => low(x) === pName)));
+    const paid = r2(pays.reduce((a, p) => a + n(p.amount), 0)), received = r2(recs.reduce((a, p) => a + n(p.amount), 0));
+    const billed = r2(sBills.reduce((a, b) => a + n(b.grandTotal), 0)), booked = r2(pBills.reduce((a, b) => a + n(b.grandTotal), 0));
+    const money = l => l.map(p => ({ id: String(p.paymentId || ''), date: p.transactionDate || p.date || '', value: n(p.amount), ref: p.referenceNo || p.reference || '', mode: p.paymentMode || '' }))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    res.json({ prop: { cid: prop, name: propCo.companyName || prop }, part: { cid: part, name: partCo.companyName || part }, rows,
+      payments: money(pays), receipts: money(recs),
+      totals: { billed, booked, paid, received, balPart: r2(billed - received), balProp: r2(booked - paid), diff: r2((billed - received) - (booked - paid)) } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* GET /api/interco/margin — Prop only: per PO to the Partnership, the client's value of those lines and the PO value */
+router.get('/margin', (req, res) => {
+  try {
+    const cid = tenant.cidNow();
+    if (!settingsOf(cid).partnerCid) return res.json([]);
+    const sos = Object.fromEntries(jstore.readAll('SalesOrder', cid).map(o => [String(o.orderId), o]));
+    const rows = jstore.readAll('PurchaseOrder', cid).filter(p => p.interco && p.interco.kind === 'to-partner' && !isOff(p.status) && p.status !== 'draft').map(p => {
+      const so = sos[String(p.linkedSalesOrderId)] || null; const sl = (so && so.items) || [];
+      let client = 0, cost = 0;
+      (p.items || []).forEach(it => {
+        const q = n(it.qty); const pr = n(it.rate) * (1 - n(it.discount) / 100); cost += q * pr;
+        const s0 = Number.isInteger(it.soLine) ? sl[it.soLine] : sl.find(x => low(x.description || x.itemName) === low(it.itemName));
+        client += q * (s0 ? n(s0.rate) * (1 - n(s0.discount) / 100) : pr);
+      });
+      client = r2(client); cost = r2(cost);
+      return { poId: String(p.orderId), poNo: p.poNo || '', poDate: p.poDate || '', status: p.status, orderNo: so ? so.orderNo || '' : '', client: so ? so.customerName || '' : '',
+        clientValue: client, poValue: cost, margin: r2(client - cost), pct: n(p.interco.margin), actualPct: client ? r2((client - cost) * 100 / client) : 0 };
+    }).sort((a, b) => String(b.poDate).localeCompare(String(a.poDate)));
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* POST /api/interco/seen-change — the Partnership has looked at Prop's change to an order */
+router.post('/seen-change', (req, res) => {
+  const cid = tenant.cidNow(); const id = String((req.body || {}).orderId || '');
+  const f = soFile(cid, id); const so = readFileJ(f);
+  if (!so || !so.interco || !so.interco.changed) return res.json({ success: true });
+  const { changed, ...rest } = so.interco;
+  saveJson(f, { ...so, interco: rest, audit: [...(Array.isArray(so.audit) ? so.audit : []), { action: 'change seen', by: who(req), at: new Date().toISOString(), note: changed.text }] });
+  res.json({ success: true });
+});
+
+module.exports = { router, onPartnerBill, onPoApproved, onPoOff, cleanInterco, markDiverted, unmarkDiverted, settingsOf };
