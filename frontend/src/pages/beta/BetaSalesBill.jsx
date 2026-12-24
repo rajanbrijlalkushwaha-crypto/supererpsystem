@@ -69,6 +69,7 @@ let chargeSeq = 0;
 const chargeRow = c => ({
   key: `ch${++chargeSeq}`, label: c.label, gst: n(c.gst), mode: c.mode === 'pct' ? 'pct' : 'amount', pct: c.mode === 'pct' ? String(c.pct) : '',
   amountNow: c.mode === 'pct' ? '' : c.pending > 0 ? String(c.pending) : '', ord: c,
+  hsn: String(c.hsnCode || '').trim(),   // HSN / SAC of the charge (packing, freight… often differ from the product's)
 });
 
 /* which order product a bill line belongs to — saved index first (if it still fits), then item code / name */
@@ -414,10 +415,10 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
         if (!li) { gone.push(chargeRow(c)); return; }
         const a = n(li.taxable ?? li.rate);
         const asPct = c.mode === 'pct' && Math.abs(r2(prodTaxable * c.pct / 100) - a) < 1;
-        rowsNow.push({ ...chargeRow(c), mode: asPct ? 'pct' : 'amount', amountNow: asPct ? '' : String(a), gst: n(li.gstPct ?? c.gst) });
+        rowsNow.push({ ...chargeRow(c), mode: asPct ? 'pct' : 'amount', amountNow: asPct ? '' : String(a), gst: n(li.gstPct ?? c.gst), hsn: String(li.hsnCode || c.hsnCode || '').trim() });
       });
       extra.filter(e => !bl.charges.some(c => low(c.label) === low(e.description)))
-        .forEach(e => rowsNow.push({ ...chargeRow({ label: e.description || 'Additional Charge', gst: n(e.gstPct), amount: 0, mode: 'amount', pct: 0, billed: 0, pending: 0 }), amountNow: String(n(e.taxable ?? e.rate)) }));
+        .forEach(e => rowsNow.push({ ...chargeRow({ label: e.description || 'Additional Charge', gst: n(e.gstPct), amount: 0, mode: 'amount', pct: 0, billed: 0, pending: 0, hsnCode: e.hsnCode }), amountNow: String(n(e.taxable ?? e.rate)) }));
       setChg(rowsNow); setRemoved(gone);
     } else {
       bl.lines.forEach(l => { q[l.idx] = l.pending > 0 ? String(l.pending) : ''; });
@@ -500,12 +501,12 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
       chAmt[c.key] = a;
       if (a <= 0) return;
       const g = r2(a * n(c.gst) / 100);
-      lines.push({ description: c.label, hsnCode: String(c.ord?.hsnCode || '').trim() || mainHsn, unit: 'LOT', qty: 1, rate: a, taxable: a, gstPct: n(c.gst), gstAmt: g,
+      lines.push({ description: c.label, hsnCode: String(c.hsn || '').trim() || String(c.ord?.hsnCode || '').trim() || mainHsn, unit: 'LOT', qty: 1, rate: a, taxable: a, gstPct: n(c.gst), gstAmt: g,
         cgst: intra ? r2(g / 2) : 0, sgst: intra ? r2(g - r2(g / 2)) : 0, igst: intra ? 0 : g, total: r2(a + g), ...(c.mode === 'pct' ? { chargePct: n(c.pct) } : {}) });
     });
     const s = k => r2(lines.reduce((t, l) => t + l[k], 0));
     const sub = s('taxable'), cgst = s('cgst'), sgst = s('sgst'), igst = s('igst');
-    return { lines, prodSub, prodGst, chSub: r2(sub - prodSub), chAmt, sub, cgst, sgst, igst, gst: r2(cgst + sgst + igst), total: r2(sub + cgst + sgst + igst), errs };
+    return { lines, prodSub, prodGst, chSub: r2(sub - prodSub), chAmt, sub, cgst, sgst, igst, gst: r2(cgst + sgst + igst), total: r2(sub + cgst + sgst + igst), errs, mainHsn };
   }, [bl, qty, chg, intra]);
 
   /* automatic pick: e-way on this bill → goes with the bill; DCs already sent and not billed → DC first */
@@ -892,14 +893,16 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
           <div className="sf-ch"><span className="ico"><Svg name="plus" size={13} /></span><b>2 · Additional Charges</b><span className="grow" /><small>% charges are worked out on this bill's product taxable ({amt(calc.prodSub)})</small></div>
           {!chg.length ? <div className="sf-empty">No additional charges in this bill.</div> : (
             <table className="sf-t sf-ct">
-              <colgroup><col /><col style={{ width: 210 }} /><col style={{ width: 230 }} /><col style={{ width: 130 }} /><col style={{ width: 70 }} /><col style={{ width: 110 }} /><col style={{ width: 120 }} /><col style={{ width: 46 }} /></colgroup>
-              <thead><tr><th>Charge</th><th>In the order</th><th>Charge as</th><th className="r">Taxable</th><th className="r">GST %</th><th className="r">GST</th><th className="r">Amount</th><th /></tr></thead>
+              <colgroup><col /><col style={{ width: 120 }} /><col style={{ width: 190 }} /><col style={{ width: 230 }} /><col style={{ width: 130 }} /><col style={{ width: 70 }} /><col style={{ width: 110 }} /><col style={{ width: 120 }} /><col style={{ width: 46 }} /></colgroup>
+              <thead><tr><th>Charge</th><th>HSN / SAC</th><th>In the order</th><th>Charge as</th><th className="r">Taxable</th><th className="r">GST %</th><th className="r">GST</th><th className="r">Amount</th><th /></tr></thead>
               <tbody>{chg.map(c => {
                 const a = calc.chAmt[c.key] || 0, g = r2(a * n(c.gst) / 100), o = c.ord || {};
                 const upd = patch => setChg(x => x.map(y => (y.key === c.key ? { ...y, ...patch } : y)));
                 return (
                   <tr key={c.key}>
                     <td><b className="cl">{c.label}</b></td>
+                    <td><input value={c.hsn || ''} placeholder={String(o.hsnCode || '').trim() || calc.mainHsn || 'HSN / SAC'} onChange={e => upd({ hsn: e.target.value.replace(/[^\dA-Za-z]/g, '').slice(0, 10) })}
+                      title="HSN / SAC of this charge — e.g. packing & forwarding, freight, insurance have their own SAC. Empty: the product's HSN." aria-label={`${c.label} HSN / SAC`} /></td>
                     <td className="ps2">{o.mode === 'pct' ? `${num(o.pct)}% of taxable` : o.amount ? `₹ ${amt(o.amount)}${o.billed ? ` · billed ₹ ${amt(o.billed)}` : ''}` : 'Not in the order'}</td>
                     <td>
                       <div className="sf-cm">
@@ -919,7 +922,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
                   </tr>
                 );
               })}</tbody>
-              <tfoot><tr><td colSpan={3}>Charges total</td><td className="r">{amt(calc.chSub)}</td><td /><td className="r">{amt(calc.gst - calc.prodGst)}</td><td className="r">{amt(calc.chSub + calc.gst - calc.prodGst)}</td><td /></tr></tfoot>
+              <tfoot><tr><td colSpan={4}>Charges total</td><td className="r">{amt(calc.chSub)}</td><td /><td className="r">{amt(calc.gst - calc.prodGst)}</td><td className="r">{amt(calc.chSub + calc.gst - calc.prodGst)}</td><td /></tr></tfoot>
             </table>
           )}
           {removed.length > 0 && (
@@ -943,7 +946,11 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
               <div className="row"><span>CGST</span><b>{amt(calc.cgst)}</b></div>
               <div className="row"><span>SGST</span><b>{amt(calc.sgst)}</b></div>
             </> : <div className="row"><span>IGST</span><b>{amt(calc.igst)}</b></div>}
-            <div className="row gt"><span>Bill Total</span><b>₹ {amt(calc.total)}</b></div>
+            {(() => { const ro = r2(Math.round(calc.total) - calc.total); return Math.abs(ro) >= 0.005 ? <>
+              <div className="row"><span>Total</span><b>{amt(calc.total)}</b></div>
+              <div className="row"><span>Round off</span><b>{ro > 0 ? '+' : ''}{amt(ro)}</b></div>
+            </> : null; })()}
+            <div className="row gt"><span>Bill Total</span><b>₹ {amt(Math.round(calc.total))}</b></div>
           </div>
         </div>
       )}

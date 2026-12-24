@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import Header from './components/Header';
 import SidebarNav from './components/SidebarNav';
 import SubNav from './components/SubNav';
@@ -7,6 +7,7 @@ import Admin from './pages/admin/Admin';
 import { CompanyProvider, useCompany } from './context/CompanyContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { VendorAuthProvider, useVendorAuth } from './context/VendorAuthContext';
+import Router from './erpRouter';
 import Login from './pages/auth/Login';
 import BetaLogin from './pages/beta/BetaLogin';
 import BetaDashboard from './pages/beta/BetaDashboard';

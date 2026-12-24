@@ -64,8 +64,11 @@ const CSS = `
 /* thin black lines between the columns — the same as the PO list */
 .jw tbody td, .jw tbody td.k2, .jw tfoot td, .jw tfoot td.k2 { border-right:1px solid #000; }
 .jw .s1, .jw tbody .s1, .jw tfoot .s1 { border-left:2.5px solid #000; }   /* thick line between the blocks: Sales order | Purchase order | Factory | Expense | Status */
-.jc-wrap::-webkit-scrollbar { height:16px; width:14px; } .jc-wrap::-webkit-scrollbar-track { background:#EEF4F5; }
-.jc-wrap::-webkit-scrollbar-thumb { background:#9FB8BC; border-radius:8px; border:3px solid #EEF4F5; } .jc-wrap::-webkit-scrollbar-thumb:hover { background:#6F9196; }
+/* big square scrollbars (bottom and side) — the shell's thin scrollbar setting is switched off here, else Chrome ignores these */
+.bx-main .jc-wrap, .jc-wrap { scrollbar-width:auto !important; scrollbar-color:auto !important; }
+.jc-wrap::-webkit-scrollbar { height:20px; width:20px; } .jc-wrap::-webkit-scrollbar-track { background:#DCE9EB; border-radius:0; }
+.jc-wrap::-webkit-scrollbar-thumb { background:#5E8C93; border-radius:0; border:3px solid #DCE9EB; min-height:40px; min-width:40px; } .jc-wrap::-webkit-scrollbar-thumb:hover { background:#03444f; }
+.jc-wrap::-webkit-scrollbar-corner { background:#DCE9EB; }
 .jw .ad { display:inline-block; margin-right:5px; padding:0 5px; border:1px solid #B9D0D3; border-radius:2px; background:#F0F7F7; color:#03444f; font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; }
 .jw td.inc { color:#667085; font-style:italic; text-align:center; }`;
 
@@ -251,7 +254,7 @@ export function jobcodeExcel(list, fy) {
   const head = ['Jobcode', 'Client', 'Order date', 'Client PO', 'SO product', 'SO qty', 'Dispatched', 'SO rate', 'SO amount', 'GST %', 'Order value', 'Received', 'Client dues',
     'Vendor', 'PO no.', 'PO date', 'PO product', 'PO qty', 'PO rate', 'PO amount', 'PO value', 'Paid', 'PO dues',
     'Job sheet', 'Factory location', 'Making', 'Job qty', 'Produced', 'Job status',
-    'Exp. date', 'Expense', 'Paid to', 'Exp. amount', 'Exp. paid', 'Status'];
+    'Exp. date', 'Expense', 'Paid to', 'Exp. amount', 'Exp. paid', 'Exp. dues', 'Status'];
   const rows = [];
   list.forEach(j => linesOf(j).forEach((ln, i) => {
     const f = i === 0, p = ln.po;
@@ -261,7 +264,7 @@ export function jobcodeExcel(list, fy) {
       p?.first ? withCode(p.p.vendor, p.p.code) : '', p?.first ? p.p.no : '', p?.first ? dmy(p.p.date) : '', p?.it ? nm(p.it) : '', p?.it ? n(p.it.qty || p.it.quantity) : '', p?.it ? n(p.it.rate) : '', p?.it ? r(poAmt(p.it)) : '',
       p?.first ? r(p.p.total) : '', p?.first ? r(p.p.paid) : '', p?.first ? r(p.p.due) : '',
       ln.mf?.first ? ln.mf.m.no : '', ln.mf?.first ? ln.mf.m.loc : '', ln.mf ? ln.mf.it.itemName || '' : '', ln.mf ? mfQty(ln.mf.it) : '', ln.mf?.first ? ln.mf.m.produced : '', ln.mf?.first ? jsStOf(ln.mf.m.status)[1] : '',
-      ln.ex ? dmy(ln.ex.date) : '', ln.ex ? [ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ') : '', ln.ex ? ln.ex.party : '', ln.ex ? r(ln.ex.total) : '', ln.ex ? r(ln.ex.paid) : '',
+      ln.ex ? dmy(ln.ex.date) : '', ln.ex ? [ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ') : '', ln.ex ? ln.ex.party : '', ln.ex ? r(ln.ex.total) : '', ln.ex ? r(ln.ex.paid) : '', ln.ex ? r(Math.max(0, ln.ex.total - ln.ex.paid)) : '',
       f ? stOf(j.so.status)[0] : '']);
   }));
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
@@ -272,7 +275,7 @@ export function jobcodeExcel(list, fy) {
 }
 
 function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
-  const all = 2 + (show.so ? 11 : 0) + (show.po ? 10 : 0) + (show.mf ? 6 : 0) + (show.ex ? 5 : 0) + 1;
+  const all = 2 + (show.so ? 11 : 0) + (show.po ? 10 : 0) + (show.mf ? 6 : 0) + (show.ex ? 6 : 0) + 1;
   const blanks = (cnt, rs, text) => Array.from({ length: cnt }, (_, i) => <td key={i} rowSpan={rs} className={i ? 'nil' : 'nil s1'}>{i ? '' : text}</td>);
   const money = (v, c, extra = {}) => <td className="r top" {...extra} style={{ color: v > 0.5 ? c : '#98A2B3', fontWeight: v > 0.5 ? 600 : 400 }}>{amt(v)}</td>;
   return (
@@ -283,7 +286,7 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
             <th colSpan={show.so ? 13 : 2} className="g so">Sales order</th>
             {show.po && <th colSpan={10} className="g po s1">Purchase order</th>}
             {show.mf && <th colSpan={6} className="g mf s1">Factory (job sheet)</th>}
-            {show.ex && <th colSpan={5} className="g ex s1">Expense</th>}
+            {show.ex && <th colSpan={6} className="g ex s1">Expense</th>}
             <th rowSpan={2} className="g st s1">Status</th>
           </tr>
           <tr>
@@ -291,7 +294,7 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
             {show.so && <><th className="so">Order date</th><th className="so">Client PO</th><th className="so">Product</th><th className="so r">Qty</th><th className="so">Dispatched</th><th className="so r">Rate</th><th className="so r">Amount</th><th className="so r">GST</th><th className="so r">Order value</th><th className="so r">Received</th><th className="so r">Dues</th></>}
             {show.po && <><th className="po s1">Vendor</th><th className="po">PO no.</th><th className="po">PO date</th><th className="po">Product</th><th className="po r">Qty</th><th className="po r">Rate</th><th className="po r">Amount</th><th className="po r">PO value</th><th className="po r">Paid</th><th className="po r">Dues</th></>}
             {show.mf && <><th className="mf s1">Job sheet</th><th className="mf">Location</th><th className="mf">Making</th><th className="mf r">Qty</th><th className="mf r">Produced</th><th className="mf">Job status</th></>}
-            {show.ex && <><th className="ex s1">Date</th><th className="ex">Expense</th><th className="ex">Paid to</th><th className="ex r">Amount</th><th className="ex r">Paid</th></>}
+            {show.ex && <><th className="ex s1">Date</th><th className="ex">Expense</th><th className="ex">Paid to</th><th className="ex r">Amount</th><th className="ex r">Paid</th><th className="ex r">Dues</th></>}
           </tr>
         </thead>
         {loading ? <tbody><tr><td colSpan={all} className="sb-empty">Loading…</td></tr></tbody>
@@ -323,8 +326,8 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
                           <td rowSpan={ln.mf.span} className="top">{(() => { const [, l2, bg2, fg2] = jsStOf(ln.mf.m.status); return <span className="ac-pill" style={{ background: bg2, color: fg2 }}>{l2}</span>; })()}</td></>}
                       </>)}
                     {show.ex && (ln.ex
-                      ? <><td className="s1">{dmy(ln.ex.date)}</td><td className="tx" title={[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}>{[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}</td><td className="tx" style={{ maxWidth: 180 }} title={ln.ex.party || ''}>{ln.ex.party || '—'}</td><td className="r">{amt(ln.ex.total)}</td><td className="r" style={{ color: ln.ex.paid < ln.ex.total - 0.5 ? '#B42318' : '#067647' }}>{amt(ln.ex.paid)}</td></>
-                      : (k === j.expList.length ? blanks(5, N - k, j.expList.length ? '' : 'No expense') : null))}
+                      ? <><td className="s1">{dmy(ln.ex.date)}</td><td className="tx" title={[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}>{[ln.ex.category, ln.ex.desc].filter(Boolean).join(' — ')}</td><td className="tx" style={{ maxWidth: 180 }} title={ln.ex.party || ''}>{ln.ex.party || '—'}</td><td className="r">{amt(ln.ex.total)}</td><td className="r" style={{ color: ln.ex.paid > 0.5 ? '#067647' : '#98A2B3' }}>{amt(ln.ex.paid)}</td>{(() => { const d = Math.max(0, ln.ex.total - ln.ex.paid); return <td className="r" style={{ color: d > 0.5 ? '#B42318' : '#98A2B3', fontWeight: d > 0.5 ? 600 : 400 }}>{amt(d)}</td>; })()}</>
+                      : (k === j.expList.length ? blanks(6, N - k, j.expList.length ? '' : 'No expense') : null))}
                     {k === 0 && <td rowSpan={N} className="s1 top"><span className="ac-pill" style={{ background: bg, color: fg }}>{l}</span></td>}
                   </tr>))}
               </tbody>); })}
@@ -333,7 +336,7 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
           {show.so && <><td /><td /><td /><td /><td /><td /><td className="r">{amt(T.soTaxable)}</td><td /><td className="r">{amt(T.soValue)}</td><td className="r">{amt(T.received)}</td><td className="r">{amt(T.clientDue)}</td></>}
           {show.po && <><td className="s1" /><td /><td /><td /><td /><td /><td className="r">{amt(T.poTaxable)}</td><td className="r">{amt(T.poValue)}</td><td className="r">{amt(T.poPaid)}</td><td className="r">{amt(T.poDue)}</td></>}
           {show.mf && <><td className="s1" /><td /><td /><td /><td /><td /></>}
-          {show.ex && <><td className="s1" /><td /><td /><td className="r">{amt(T.expTotal)}</td><td className="r">{amt(T.expPaid)}</td></>}
+          {show.ex && <><td className="s1" /><td /><td /><td className="r">{amt(T.expTotal)}</td><td className="r">{amt(T.expPaid)}</td><td className="r">{amt(Math.max(0, T.expTotal - T.expPaid))}</td></>}
           <td className="s1" />
         </tr></tfoot>}
       </table>

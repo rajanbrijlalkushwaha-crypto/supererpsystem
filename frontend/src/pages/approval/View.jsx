@@ -97,37 +97,6 @@ const SKIP_FIELDS = new Set([
   'companyId','updatedAt','_id','bankGuarantee','warranty','lines',
 ]);
 
-/* Format a raw value for display */
-const fmtVal = (v, k = '') => {
-  if (Array.isArray(v)) return v.join(', ');
-  if (typeof v === 'number' && /(id|no|code|number)$/i.test(k)) return String(v);
-  if (typeof v === 'number') {
-    /* format numbers ≥ 100 as currency-style */
-    return Math.abs(v) >= 100
-      ? Number(v).toFixed(2)
-      : String(v);
-  }
-  return String(v).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-};
-
-/* Build flat list of [key, displayValue] from a raw record */
-const buildKVPairs = (raw) => {
-  const pairs = [];
-  Object.entries(raw).forEach(([k, v]) => {
-    if (SKIP_FIELDS.has(k)) return;
-    if (v === null || v === undefined || v === '') return;
-    if (Array.isArray(v)) {
-      if (v.length === 0) return;
-      if (typeof v[0] !== 'object') pairs.push([k, v.join(', ')]);
-      /* arrays of objects (e.g. contactPersons) — skip, handled separately */
-      return;
-    }
-    if (typeof v === 'object') return;
-    pairs.push([k, fmtVal(v, k)]);
-  });
-  return pairs;
-};
-
 /* ════════════════════════════════════════════════
    ORDER CONTEXT — for a payment / receipt / expense, the PO and sales order
    it belongs to: Order ID, PO No, SO File No, client, vendor, material and
@@ -257,27 +226,90 @@ function ChangesBox({ lc }) {
   );
 }
 
+/* ── preview helpers: readable labels, values and sections ── */
+const ACR = { Po:'PO', So:'SO', Gst:'GST', Gstin:'GSTIN', Pan:'PAN', Ifsc:'IFSC', Hsn:'HSN', Irn:'IRN', Cgst:'CGST', Sgst:'SGST', Igst:'IGST',
+  Bg:'BG', Fd:'FD', Utr:'UTR', No:'No.', Tds:'TDS', Cin:'CIN', Msme:'MSME', Acc:'A/c', Gst2:'GST' };
+const LABEL = {
+  linkedSalesOrderId:'Linked Sales Order', deliveryAddr:'Delivery Address', shippingAddr:'Shipping Address', subTotal:'Sub Total', totalGST:'Total GST',
+  grandTotal:'Grand Total', roundOff:'Round Off', overallDiscount:'Discount', customerPO:'Client PO No.', poDate:'PO Date', orderId:'Order ID',
+  paymentId:'Payment ID', expenseId:'Expense ID', journalId:'Journal ID', accountNo:'Account No.', issuingBankAccNo:'Issuing Bank A/c No.',
+  mobile2:'Mobile 2', email2:'Email 2', contactPerson2:'Contact Person 2', vendorBillNo:'Vendor Bill No.', bgNo:'BG No.', fdNo:'FD No.',
+  customerName:'Client Name', customerCode:'Client Code', customerGstin:'Client GSTIN', customerState:'Client State', customerCity:'Client City', customerPincode:'Client Pincode',
+};
+const labelOf = k => LABEL[k] || camel(k).split(' ').map(w => ACR[w] || w).join(' ');
+
+const MONEY_K = /(amount|total|subtotal|totalgst|cgst|sgst|igst|charges|discount|roundoff|value|limit|price|balance|debit|credit)$/i;
+const isMoneyKey = k => MONEY_K.test(k) && !/(no|id|code|number|percent|rate|type|terms)$/i.test(k);
+const inr = n => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits:2, maximumFractionDigits:2 })}`;
+const fmtDT = d => new Date(d).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
+const showVal = (k, v) => {
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (Array.isArray(v)) return v.join(', ');
+  const s = String(v).replace(/\r\n?/g, '\n').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return fmtD(s);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return fmtDT(s);
+  if (isMoneyKey(k) && s !== '' && !isNaN(Number(s))) return inr(s);
+  return s;
+};
+
+/* never listed: shown elsewhere in the popup, or only for the system */
+const HIDE = new Set(['status','createdAt','updatedAt','audit','createdBy','submittedBy','enteredBy','preparedBy','vendorId','ledgerId','bankId',
+  'clientId','customerId','itemId','soLine','clientDetailsAt','approvedBy','approvedAt','rejectedBy','rejectedAt','rejectReason']);
+/* the money strip at the top */
+const AMT_KEYS = [['subTotal','Sub Total'],['overallDiscount','Discount'],['freightCharges','Freight'],['packingCharges','Packing'],
+  ['cgst','CGST'],['sgst','SGST'],['igst','IGST'],['totalGST','Total GST'],['totalCGST','CGST'],['totalSGST','SGST'],['totalIGST','IGST'],
+  ['roundOff','Round Off'],['totalDebit','Total Debit'],['totalCredit','Total Credit'],['bgAmount','BG Amount'],['amount','Amount'],['grandTotal','Grand Total']];
+const AMT_SET = new Set(AMT_KEYS.map(([k]) => k));
+const DOC_K = new Set(['customerPO','poDate','orderRef','vendorRef','vendorBillNo','quotationRef','quotationDate','quoteDate','enquiryRef','reference']);
+
+const sectionOf = k => {
+  if (DOC_K.has(k)) return 'doc';
+  if (/note|narration|remark|reason|instruction|scope|conditions|description|spec|technical/i.test(k)) return 'notes';
+  if (/^(vendor|customer|client|party|billTo|shipTo|shipFrom|companyName|clientName|contact|mobile|altMobile|email|website|gstin|gstType|pan|address|city|state|pincode|country|accountHolder|accountNo|bank|ifsc|branch|issuing|issuedTo|business|msme|cin|entityName|ledgerName|paidTo)/i.test(k)) return 'party';
+  if (/deliver|dispatch|freight|payment|incoterm|shipping|transport|vehicle|due|billing|credit|destination|shippedBy|warranty|expiry|startDate|endDate/i.test(k)) return 'terms';
+  if (/date|no$|number|type|ref|linked|order|id$|category|kind|mode|person|version|drawing|code$/i.test(k)) return 'doc';
+  return 'other';
+};
+
+const whoOf = b => !b ? '' : typeof b === 'string' ? b : (b.name || b.username || '');
+const historyOf = raw => (Array.isArray(raw.audit) ? raw.audit : []).filter(a => a && a.at).map(a => ({ action: a.action || '', by: whoOf(a.by), at: a.at }));
+
+const sk = { fontSize:11, fontWeight:800, color:P, letterSpacing:.6, textTransform:'uppercase' };
+const card = { border:`1px solid ${BD}`, borderRadius:10, background:'#fff', overflow:'hidden' };
+const cardHead = { ...sk, padding:'9px 14px', background:'#F5F8FD', borderBottom:`1px solid ${BD}` };
+const th = (al = 'left') => ({ padding:'8px 10px', textAlign:al, color:'#374151', fontWeight:700, fontSize:11.5, background:'#F5F8FD', borderBottom:`1px solid ${BD}`, whiteSpace:'nowrap' });
+const td = (al = 'left') => ({ padding:'8px 10px', textAlign:al, color:'#111827', fontSize:12.5, borderBottom:'1px solid #EEF2F7', verticalAlign:'top' });
+
+function Fields({ pairs }) {
+  return (
+    <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', columnGap:18, rowGap:12, padding:'12px 14px' }}>
+      {pairs.map(([k, v]) => {
+        const wide = v.includes('\n') || v.length > 38;
+        return (
+          <div key={k} style={{ gridColumn: wide ? '1 / -1' : 'auto', minWidth:0 }}>
+            <div style={{ fontSize:10.5, color:'#6b7280', fontWeight:600, textTransform:'uppercase', letterSpacing:.3, marginBottom:2 }}>{labelOf(k)}</div>
+            <div style={{ fontSize:13, color:'#111827', fontWeight:600, wordBreak:'break-word', whiteSpace:'pre-wrap', lineHeight:1.45 }}>{v}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, mine }) {
   const raw = item.rawData || {};
   const mc  = MODULE_COLOR[item.module] || { bg:'#f3f4f6', color:'#374151' };
   const sst = STATUS_STYLE[(item.status||'').toLowerCase()] || STATUS_STYLE.pending;
   const isPend = ['pending','draft'].includes((item.status||'').toLowerCase());
+  const [more, setMore] = useState(false);
 
-  /* ── generic key-value pairs ── */
-  const kvPairs = buildKVPairs(raw);
+  useEffect(() => {
+    const k = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
 
-  /* ── items rows (SO, PO, bills) ── */
-  const items = raw.items || [];
-  const hasItems = items.length > 0;
-
-  /* ── journal entries ── */
-  const entries = raw.entries || raw.lines || [];
-  const hasEntries = entries.length > 0;
-
-  /* ── attachments ── */
-  const atts = getAttachments(raw);
-
-  /* ── module-specific highlighted fields (matched to actual JSON keys) ── */
+  /* ── module-specific fields, listed first in their section (actual JSON keys) ── */
   const HIGHLIGHTS = {
     deposit:       ['depositType','bgNo','customerName','customerPO','orderNo','amount','bgAmount','orderDate','startDate','expiryDate','claimExpiryDate','issuingBankName','issuingBankAccNo','issuingBankIfsc','issuedToBankName','fdNo','tenderNo','tenderTitle','paymentMode','paymentRef','paymentBank','endDate','remarks'],
     payment:       ['paymentId','type','party','amount','date','paymentMode','reference','notes','narration','bankName'],
@@ -286,221 +318,324 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, m
     expense:       ['expenseId','expenseNo','category','party','amount','date','narration','reference','paymentMode'],
     creditnote:    ['cnNo','creditNoteNo','party','partyName','amount','date','againstInvoice','narration','reason'],
     debitnote:     ['dnNo','debitNoteNo','party','partyName','amount','date','againstInvoice','narration','reason'],
-    salesorder:    ['orderNo','orderType','orderDate','customerName','customerCode','customerPO','poDate','deliveryDate','shipToName','shipToAddress','shipToCity','shipToState','paymentTerms','subTotal','totalGST','grandTotal'],
-    purchaseorder: ['poNo','poNumber','poDate','poType','vendorName','vendorCode','vendorGstin','vendorAddress','vendorCity','vendorState','linkedSalesOrderId','deliveryDate','paymentTerms','subTotal','totalGST','grandTotal'],
-    salesbill:     ['billNo','billDate','partyName','partyGstin','gstType','billToName','billToAddress','shipToAddress','ewayBillNo','irnNo','subTotal','totalCGST','totalSGST','totalIGST','totalGST','grandTotal'],
-    purchasebill:  ['billNo','billDate','vendorBillNo','partyName','partyGstin','gstType','subTotal','totalCGST','totalSGST','totalIGST','totalGST','grandTotal'],
+    salesorder:    ['orderNo','orderType','orderDate','customerPO','poDate','customerName','customerCode','customerGstin','address','customerCity','customerState','shipToName','shipToAddress','shipToCity','shipToState','deliveryDate','paymentTerms'],
+    purchaseorder: ['poNo','poDate','poType','linkedSalesOrderId','vendorName','vendorCode','vendorGstin','vendorAddress','vendorCity','vendorState','deliveryDate','deliveryAddress','paymentTerms','paymentMode','freightTerms'],
+    salesbill:     ['billNo','billDate','partyName','partyGstin','gstType','billToName','billToAddress','shipToAddress','ewayBillNo','irnNo'],
+    purchasebill:  ['billNo','billDate','vendorBillNo','partyName','partyGstin','gstType'],
     vendor:        ['vendorName','vendorCode','businessType','pan','gstin','gstType','address','city','state','pincode','country','contactPerson','mobile','altMobile','email','website','bankName','accountHolder','accountNo','ifsc','branch','paymentTerms','creditLimit','paymentModes','remarks'],
     client:        ['companyName','clientName','clientCode','gstin','gstType','pan','address','city','state','pincode','contactPerson','mobile','email','paymentTerms','creditLimit','remarks'],
   };
-  const hlKeys = HIGHLIGHTS[item.module] || [];
-  const hlPairs = hlKeys
-    .map(k => [k, raw[k]])
-    .filter(([,v]) => v != null && v !== '' && !(Array.isArray(v) && v.length === 0))
-    .map(([k, v]) => [k, fmtVal(v, k)]);
-  const hlKeySet = new Set(hlKeys);
-  const otherPairs = kvPairs.filter(([k]) => !hlKeySet.has(k));
+  const hl = HIGHLIGHTS[item.module] || [];
 
-  const FieldRow = ({ label, value }) => {
-    const str = String(value);
-    const isMulti = str.includes('\n');
-    return (
-      <div style={{ display:'flex', gap:8, padding:'5px 0', borderBottom:'1px solid #f3f4f6', fontSize:11.5 }}>
-        <div style={{ width:155, minWidth:155, color:'#6b7280', fontWeight:500, paddingTop: isMulti ? 1 : 0 }}>{camel(label)}</div>
-        <div style={{ flex:1, color:'#111827', fontWeight:500, wordBreak:'break-word', whiteSpace: isMulti ? 'pre-wrap' : 'normal' }}>
-          {str}
-        </div>
-      </div>
-    );
+  /* every plain field once, readable, in its section */
+  const keys = [...hl.filter(k => k in raw), ...Object.keys(raw).filter(k => !hl.includes(k))];
+  const seen = [];
+  const groups = { doc:[], party:[], terms:[], notes:[], other:[] };
+  keys.forEach(k => {
+    const v = raw[k];
+    if (SKIP_FIELDS.has(k) || HIDE.has(k) || AMT_SET.has(k)) return;
+    if (v === null || v === undefined || v === '' || typeof v === 'object' && !Array.isArray(v)) return;
+    if (Array.isArray(v) && (!v.length || typeof v[0] === 'object')) return;
+    if (isMoneyKey(k) && !Number(v)) return;                        // ₹0 lines say nothing
+    if (/^shipFrom/.test(k) && String(raw[k.replace('shipFrom', 'vendor')] ?? '') === String(v)) return;   // ship-from = the vendor's own address
+    const val = showVal(k, v);
+    if (!val) return;
+    const first = labelOf(k).split(' ')[0];
+    if (seen.some(s => s.val === val && s.first === first)) return; // PO No / PO Number, Delivery Addr / Delivery Address …
+    seen.push({ val, first });
+    groups[sectionOf(k)].push([k, val]);
+  });
+
+  const split = ['cgst','sgst','igst','totalCGST','totalSGST','totalIGST'].some(k => Number(raw[k]));
+  const amts = AMT_KEYS.filter(([k]) => raw[k] !== undefined && raw[k] !== '' && Number(raw[k]) && !(k === 'totalGST' && split)).map(([k, l]) => [k, l, Number(raw[k])]);
+  const items = (raw.items || []).filter(it => it && typeof it === 'object');
+  const charges = (raw.charges || []).filter(c => c && Number(c.amount));
+  const entries = raw.entries || raw.lines || [];
+  const atts = getAttachments(raw);
+  const hist = historyOf(raw);
+  const made = hist.find(h => /creat/i.test(h.action));
+  const enteredBy = (made && made.by) || whoOf(raw.createdBy) || whoOf(raw.submittedBy) || item.submittedBy || '';
+  const enteredAt = (made && made.at) || raw.createdAt || item.registeredAt;
+
+  const partyTitle = ['purchaseorder','purchasebill','vendor'].includes(item.module) ? 'Vendor'
+    : ['salesorder','salesbill','client','deposit'].includes(item.module) ? 'Client' : 'Party';
+
+  /* items: amount before GST of each line */
+  const lineAmt = it => {
+    const direct = Number(it.amount || it.total || it.taxableValue || it.taxableAmount);
+    if (direct) return direct;
+    const q = parseFloat(it.qty || it.quantity) || 0, r = parseFloat(it.rate || it.unitPrice) || 0, d = parseFloat(it.discount) || 0;
+    const gross = q * r;
+    return it.discountType === '%' || it.discountType === undefined ? gross - gross * d / 100 : gross - d;
   };
+  const gstOf = it => it.gstPercent ?? it.gst ?? it.gstRate ?? it.taxRate;
+  const hasHsn  = items.some(it => it.hsnCode || it.hsn || it.hsnSac);
+  const hasDisc = items.some(it => Number(it.discount));
+  const hasGst  = items.some(it => gstOf(it) !== undefined && gstOf(it) !== '');
+  const topAmount = Number(raw.grandTotal || raw.amount || raw.bgAmount || item.amount) || 0;
+
+  const Section = ({ title, pairs }) => pairs.length ? (
+    <div style={card}><div style={cardHead}>{title}</div><Fields pairs={pairs} /></div>
+  ) : null;
 
   return (
-    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.45)', zIndex:9998, display:'flex', alignItems:'center', justifyContent:'center', padding:'16px' }}
+    <div style={{ position:'fixed', inset:0, background:'rgba(15,23,42,0.5)', zIndex:9998, display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}
       onClick={onClose}>
       <div onClick={e=>e.stopPropagation()}
-        style={{ background:'#fff', borderRadius:14, width:'min(900px,98vw)', maxHeight:'92vh',
-          display:'flex', flexDirection:'column', boxShadow:'0 24px 80px rgba(0,0,0,0.22)', overflow:'hidden', fontFamily:F }}>
+        style={{ background:'#fff', borderRadius:14, width:'min(1180px,98vw)', height:'min(94vh, 1000px)',
+          display:'flex', flexDirection:'column', boxShadow:'0 24px 80px rgba(0,0,0,0.25)', overflow:'hidden', fontFamily:F }}>
 
         {/* ── Header ── */}
-        <div style={{ padding:'16px 22px', borderBottom:`1px solid ${BD}`, display:'flex', alignItems:'flex-start', justifyContent:'space-between', background:'#fafbff' }}>
-          <div style={{ display:'flex', gap:14, alignItems:'flex-start' }}>
-            <div>
-              <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap', marginBottom:4 }}>
-                <span style={{ fontFamily:'monospace', fontWeight:900, fontSize:14, color:P }}>{item.approvalId}</span>
-                <span style={{ background:mc.bg, color:mc.color, padding:'2px 10px', borderRadius:5, fontSize:11, fontWeight:700 }}>{item.moduleLabel}</span>
-                {item.subType && <span style={{ background:'#f3f4f6', color:'#374151', padding:'2px 8px', borderRadius:5, fontSize:10.5, fontWeight:600 }}>{item.subType}</span>}
-                <span style={{ background:sst.bg, color:sst.color, border:`1px solid ${sst.border}`, padding:'2px 8px', borderRadius:5, fontSize:11, fontWeight:700 }}>{sst.label}</span>
-              </div>
-              <div style={{ fontSize:14, fontWeight:800, color:'#111827' }}>{item.party || item.refNo || '—'}</div>
-              <div style={{ fontSize:11.5, color:'#6b7280', marginTop:2 }}>
-                Ref: {item.refNo} &nbsp;·&nbsp; Date: {fmtD(item.date)}
-                {item.amount != null ? ` · ${fmtAmt(item.amount)}` : ''}
-              </div>
-              {item.registeredAt && <div style={{ fontSize:10.5, color:'#9ca3af', marginTop:2 }}>Submitted: {fmtD(item.registeredAt)}</div>}
+        <div style={{ padding:'16px 22px', borderBottom:`1px solid ${BD}`, display:'flex', alignItems:'flex-start', gap:16, background:'#fafbff' }}>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap', marginBottom:6 }}>
+              <span style={{ fontFamily:'monospace', fontWeight:900, fontSize:14, color:P }}>{item.approvalId}</span>
+              <span style={{ background:mc.bg, color:mc.color, padding:'2px 10px', borderRadius:5, fontSize:11.5, fontWeight:700 }}>{item.moduleLabel}</span>
+              {item.subType && <span style={{ background:'#f3f4f6', color:'#374151', padding:'2px 8px', borderRadius:5, fontSize:11, fontWeight:600 }}>{item.subType}</span>}
+              <span style={{ background:sst.bg, color:sst.color, border:`1px solid ${sst.border}`, padding:'2px 8px', borderRadius:5, fontSize:11.5, fontWeight:700 }}>{sst.label}</span>
+            </div>
+            <div style={{ fontSize:18, fontWeight:800, color:'#111827', lineHeight:1.25 }}>{item.party || item.refNo || '—'}</div>
+            <div style={{ display:'flex', flexWrap:'wrap', gap:'4px 18px', fontSize:12.5, color:'#4b5563', marginTop:6 }}>
+              {item.refNo && <span>Ref <b style={{ color:'#111827' }}>{item.refNo}</b></span>}
+              <span>Date <b style={{ color:'#111827' }}>{fmtD(item.date)}</b></span>
+              {enteredBy && <span>Entered by <b style={{ color:'#111827' }}>{enteredBy}</b>{enteredAt ? ` · ${fmtDT(enteredAt)}` : ''}</span>}
+              {item.registeredAt && <span>Sent for approval <b style={{ color:'#111827' }}>{fmtD(item.registeredAt)}</b></span>}
             </div>
           </div>
-          <button onClick={onClose}
-            style={{ border:'none', background:'#f3f4f6', borderRadius:7, width:30, height:30, cursor:'pointer', fontSize:16, color:'#6b7280', lineHeight:'30px', textAlign:'center' }}>
+          {topAmount > 0 && (
+            <div style={{ textAlign:'right', padding:'6px 14px', borderRadius:10, background:'#EEF4FF', border:'1px solid #C7D7F5' }}>
+              <div style={{ fontSize:10.5, fontWeight:700, color:'#4b5563', textTransform:'uppercase', letterSpacing:.4 }}>{raw.grandTotal ? 'Grand Total' : 'Amount'}</div>
+              <div style={{ fontSize:22, fontWeight:900, color:P, whiteSpace:'nowrap' }}>{inr(topAmount)}</div>
+            </div>
+          )}
+          <button onClick={onClose} title="Close (Esc)"
+            style={{ border:'none', background:'#f3f4f6', borderRadius:7, width:32, height:32, cursor:'pointer', fontSize:16, color:'#6b7280', lineHeight:'32px', textAlign:'center', flex:'none' }}>
             ✕
           </button>
         </div>
 
         {/* ── Body ── */}
-        <div style={{ flex:1, overflowY:'auto', padding:'18px 22px', display:'flex', gap:20, flexWrap:'wrap' }}>
+        <div className="apv-body" style={{ flex:1, minHeight:0, overflowY:'auto', background:'#F7F9FC' }}>
+        <div style={{ padding:'16px 22px 22px', display:'flex', flexDirection:'column', gap:14 }}>
 
-          {/* Left: Key Details */}
-          <div style={{ flex:'1 1 340px', minWidth:280 }}>
-            <ChangesBox lc={item.lastChange} />
-            {['payment','receipt','expense'].includes(item.module) && <OrderContext module={item.module} raw={raw} cid={cid} />}
-            <div style={{ fontSize:11, fontWeight:700, color:P, letterSpacing:.5, textTransform:'uppercase', marginBottom:8 }}>Key Details</div>
-            {hlPairs.length === 0 && otherPairs.length === 0 && (
-              <div style={{ color:'#9ca3af', fontSize:12 }}>No details available</div>
-            )}
-            {hlPairs.map(([k,v]) => <FieldRow key={k} label={k} value={v}/>)}
-            {otherPairs.length > 0 && (
-              <>
-                <div style={{ fontSize:10, color:'#9ca3af', margin:'10px 0 4px', textTransform:'uppercase', letterSpacing:.5 }}>Other Fields</div>
-                {otherPairs.map(([k,v]) => <FieldRow key={k} label={k} value={v}/>)}
-              </>
-            )}
+          {isPend && mine && (
+            <div style={{ padding:'10px 14px', borderRadius:10, background:'#FEF3F2', border:'1px solid #FECDCA', color:'#B42318', fontSize:13, fontWeight:600 }}>
+              {SELF_APPROVAL_MSG}
+            </div>
+          )}
+
+          <ChangesBox lc={item.lastChange} />
+
+          {/* money at a glance */}
+          {amts.length > 1 && (
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(130px, 1fr))', gap:8 }}>
+              {amts.map(([k, l, v]) => (
+                <div key={k} style={{ background: k === 'grandTotal' ? '#EEF4FF' : '#fff', border:`1px solid ${k === 'grandTotal' ? '#C7D7F5' : BD}`, borderRadius:10, padding:'8px 12px' }}>
+                  <div style={{ fontSize:10.5, color:'#6b7280', fontWeight:700, textTransform:'uppercase', letterSpacing:.3 }}>{l}</div>
+                  <div style={{ fontSize: k === 'grandTotal' ? 16 : 14, fontWeight:800, color: k === 'grandTotal' ? P : '#111827', whiteSpace:'nowrap' }}>{inr(v)}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {['payment','receipt','expense'].includes(item.module) && <OrderContext module={item.module} raw={raw} cid={cid} />}
+
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(340px, 1fr))', gap:14, alignItems:'start' }}>
+            <Section title={`${item.moduleLabel || 'Document'} details`} pairs={groups.doc} />
+            <Section title={partyTitle} pairs={groups.party} />
+            <Section title="Delivery & payment terms" pairs={groups.terms} />
           </div>
 
-          {/* Right: Items + Journal + Attachments */}
-          <div style={{ flex:'1 1 340px', minWidth:280 }}>
-
-            {/* Items table */}
-            {hasItems && (
-              <div style={{ marginBottom:16 }}>
-                <div style={{ fontSize:11, fontWeight:700, color:P, letterSpacing:.5, textTransform:'uppercase', marginBottom:8 }}>Order Items</div>
-                <div style={{ overflowX:'auto' }}>
-                  <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11 }}>
-                    <thead>
-                      <tr style={{ background:'#f8faff', borderBottom:`2px solid ${BD}` }}>
-                        <th style={{ padding:'5px 8px', textAlign:'left', color:'#374151', fontWeight:700 }}>#</th>
-                        <th style={{ padding:'5px 8px', textAlign:'left', color:'#374151', fontWeight:700 }}>Description</th>
-                        <th style={{ padding:'5px 8px', textAlign:'center', color:'#374151', fontWeight:700 }}>Qty</th>
-                        <th style={{ padding:'5px 8px', textAlign:'right', color:'#374151', fontWeight:700 }}>Rate</th>
-                        <th style={{ padding:'5px 8px', textAlign:'right', color:'#374151', fontWeight:700 }}>Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((it, i) => {
-                        const qty = it.qty || it.quantity || '';
-                        const rate = it.rate || it.unitPrice || '';
-                        const amt = it.amount || it.total || (qty && rate ? parseFloat(qty)*parseFloat(rate) : '');
-                        const desc = [it.itemName, it.description].filter(Boolean).join(' – ');
-                        return (
-                          <tr key={i} style={{ borderBottom:`1px solid ${BD}` }}>
-                            <td style={{ padding:'5px 8px', color:'#9ca3af' }}>{i+1}</td>
-                            <td style={{ padding:'5px 8px', color:'#111827' }}>{desc}</td>
-                            <td style={{ padding:'5px 8px', textAlign:'center', color:'#374151' }}>{qty} {it.unit||''}</td>
-                            <td style={{ padding:'5px 8px', textAlign:'right', color:'#374151' }}>{rate ? Number(rate).toFixed(2) : '—'}</td>
-                            <td style={{ padding:'5px 8px', textAlign:'right', fontWeight:600, color:'#111827' }}>{amt ? Number(amt).toFixed(2) : '—'}</td>
-                          </tr>
-                        );
-                      })}
-                      {raw.grandTotal && (
-                        <tr style={{ background:'#f8faff', borderTop:`2px solid ${BD}` }}>
-                          <td colSpan={4} style={{ padding:'5px 8px', textAlign:'right', fontWeight:700 }}>Total</td>
-                          <td style={{ padding:'5px 8px', textAlign:'right', fontWeight:800, color:P }}>{fmtAmt(raw.grandTotal)}</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* Journal entries */}
-            {hasEntries && (
-              <div style={{ marginBottom:16 }}>
-                <div style={{ fontSize:11, fontWeight:700, color:P, letterSpacing:.5, textTransform:'uppercase', marginBottom:8 }}>Journal Entries</div>
-                <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11 }}>
-                  <thead>
-                    <tr style={{ background:'#f8faff', borderBottom:`2px solid ${BD}` }}>
-                      <th style={{ padding:'5px 8px', textAlign:'left', color:'#374151', fontWeight:700 }}>Account</th>
-                      <th style={{ padding:'5px 8px', textAlign:'right', color:'#374151', fontWeight:700 }}>DR (₹)</th>
-                      <th style={{ padding:'5px 8px', textAlign:'right', color:'#374151', fontWeight:700 }}>CR (₹)</th>
-                    </tr>
-                  </thead>
+          {/* items */}
+          {items.length > 0 && (
+            <div style={card}>
+              <div style={cardHead}>Items ({items.length})</div>
+              <div style={{ overflowX:'auto' }}>
+                <table style={{ width:'100%', borderCollapse:'collapse' }}>
+                  <thead><tr>
+                    <th style={th()}>#</th><th style={{ ...th(), width:'40%' }}>Item / description</th>
+                    {hasHsn && <th style={th()}>HSN</th>}
+                    <th style={th('right')}>Qty</th><th style={th('right')}>Rate</th>
+                    {hasDisc && <th style={th('right')}>Disc.</th>}
+                    {hasGst && <th style={th('right')}>GST</th>}
+                    <th style={th('right')}>Amount</th>
+                  </tr></thead>
                   <tbody>
-                    {entries.map((e, i) => (
-                      <tr key={i} style={{ borderBottom:`1px solid ${BD}` }}>
-                        <td style={{ padding:'5px 8px', color:'#111827' }}>{e.account||e.ledger||e.name||'—'}</td>
-                        <td style={{ padding:'5px 8px', textAlign:'right', color:'#15803d' }}>{e.debit||e.dr ? Number(e.debit||e.dr).toFixed(2) : ''}</td>
-                        <td style={{ padding:'5px 8px', textAlign:'right', color:'#dc2626' }}>{e.credit||e.cr ? Number(e.credit||e.cr).toFixed(2) : ''}</td>
+                    {items.map((it, i) => {
+                      const name = it.itemName || it.material || it.description || '—';
+                      const sub = it.itemName && it.description && it.description !== it.itemName ? it.description : '';
+                      const rate = it.rate || it.unitPrice;
+                      return (
+                        <tr key={i}>
+                          <td style={{ ...td(), color:'#9ca3af' }}>{i + 1}</td>
+                          <td style={td()}>
+                            <div style={{ fontWeight:600, whiteSpace:'pre-wrap' }}>{name}</div>
+                            {sub && <div style={{ fontSize:11.5, color:'#6b7280', whiteSpace:'pre-wrap', marginTop:2 }}>{sub}</div>}
+                            {it.itemCode && <div style={{ fontSize:11, color:'#9ca3af', marginTop:2 }}>Code {it.itemCode}</div>}
+                          </td>
+                          {hasHsn && <td style={td()}>{it.hsnCode || it.hsn || it.hsnSac || '—'}</td>}
+                          <td style={{ ...td('right'), whiteSpace:'nowrap' }}>{it.qty || it.quantity || '—'} {it.unit || it.uom || ''}</td>
+                          <td style={{ ...td('right'), whiteSpace:'nowrap' }}>{rate ? inr(rate) : '—'}</td>
+                          {hasDisc && <td style={td('right')}>{Number(it.discount) ? `${it.discount}${it.discountType === '%' || !it.discountType ? '%' : ''}` : '—'}</td>}
+                          {hasGst && <td style={td('right')}>{gstOf(it) !== undefined && gstOf(it) !== '' ? `${gstOf(it)}%` : '—'}</td>}
+                          <td style={{ ...td('right'), fontWeight:700, whiteSpace:'nowrap' }}>{inr(lineAmt(it))}</td>
+                        </tr>
+                      );
+                    })}
+                    {charges.map((c, i) => (
+                      <tr key={`c${i}`} style={{ background:'#FCFCFD' }}>
+                        <td style={td()} />
+                        <td style={{ ...td(), fontWeight:600 }} colSpan={1 + (hasHsn ? 1 : 0) + 2 + (hasDisc ? 1 : 0)}>{c.chargeType || c.name || 'Charge'} <span style={{ color:'#9ca3af', fontWeight:500 }}>(charge)</span></td>
+                        {hasGst && <td style={td('right')}>{c.gstPercent !== undefined && c.gstPercent !== '' ? `${c.gstPercent}%` : '—'}</td>}
+                        <td style={{ ...td('right'), fontWeight:700 }}>{inr(c.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
-
-            {/* Attachments */}
-            <div>
-              <div style={{ fontSize:11, fontWeight:700, color:P, letterSpacing:.5, textTransform:'uppercase', marginBottom:8 }}>
-                Attachments {atts.length > 0 ? `(${atts.length})` : ''}
-              </div>
-              {atts.length === 0 ? (
-                <div style={{ fontSize:11.5, color:'#9ca3af', padding:'8px 0' }}>No attachments</div>
-              ) : (
-                <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
-                  {atts.map((att, i) => {
-                    const url = attachmentUrl(item.module, item.refId, att, cid);
-                    const name = att.name || att.originalname || att.fileName || att.file || `File ${i+1}`;
-                    const ext = (att.file||att.fileName||'').split('.').pop()?.toLowerCase();
-                    const isImage = ['jpg','jpeg','png','gif','webp'].includes(ext);
-                    const isPdf  = ext === 'pdf';
-                    return (
-                      <div key={i} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', background:'#f8faff', borderRadius:7, border:`1px solid ${BD}` }}>
-                        <span style={{ fontSize:20 }}>{isPdf?'📄':isImage?'🖼️':'📎'}</span>
-                        <div style={{ flex:1, minWidth:0 }}>
-                          <div style={{ fontSize:12, fontWeight:600, color:'#111827', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{name}</div>
-                          {att.uploadedAt && <div style={{ fontSize:10, color:'#9ca3af' }}>{fmtD(att.uploadedAt)}</div>}
-                        </div>
-                        {url ? (
-                          <div style={{ display:'flex', gap:6 }}>
-                            <a href={url} target="_blank" rel="noopener noreferrer"
-                              style={{ padding:'4px 10px', background:'#eff6ff', border:'1px solid #bfdbfe', borderRadius:5, color:P, fontSize:11, fontWeight:600, textDecoration:'none', whiteSpace:'nowrap' }}>
-                              👁 View
-                            </a>
-                            <a href={url} download
-                              style={{ padding:'4px 10px', background:'#f0fdf4', border:'1px solid #86efac', borderRadius:5, color:'#15803d', fontSize:11, fontWeight:600, textDecoration:'none', whiteSpace:'nowrap' }}>
-                              ↓
-                            </a>
-                          </div>
-                        ) : (
-                          <span style={{ fontSize:11, color:'#9ca3af' }}>No URL</span>
-                        )}
-                      </div>
-                    );
-                  })}
+              <div style={{ display:'flex', justifyContent:'flex-end', padding:'10px 14px', background:'#F5F8FD', borderTop:`1px solid ${BD}` }}>
+                <div style={{ minWidth:280, fontSize:13 }}>
+                  {[
+                    ['Items total', items.reduce((t, it) => t + lineAmt(it), 0)],
+                    charges.length ? ['Charges', charges.reduce((t, c) => t + Number(c.amount), 0)] : null,
+                    Number(raw.overallDiscount) ? ['Discount', -Number(raw.overallDiscount)] : null,
+                    Number(raw.cgst || raw.totalCGST) ? ['CGST', Number(raw.cgst || raw.totalCGST)] : null,
+                    Number(raw.sgst || raw.totalSGST) ? ['SGST', Number(raw.sgst || raw.totalSGST)] : null,
+                    Number(raw.igst || raw.totalIGST) ? ['IGST', Number(raw.igst || raw.totalIGST)] : null,
+                    !Number(raw.cgst || raw.totalCGST || raw.sgst || raw.totalSGST || raw.igst || raw.totalIGST) && Number(raw.totalGST) ? ['GST', Number(raw.totalGST)] : null,
+                    Number(raw.roundOff) ? ['Round off', Number(raw.roundOff)] : null,
+                  ].filter(Boolean).map(([l, v]) => (
+                    <div key={l} style={{ display:'flex', justifyContent:'space-between', gap:20, padding:'2px 0', color:'#374151' }}><span>{l}</span><b>{inr(v)}</b></div>
+                  ))}
+                  {Number(raw.grandTotal) > 0 && (
+                    <div style={{ display:'flex', justifyContent:'space-between', gap:20, padding:'6px 0 0', marginTop:4, borderTop:`1px solid ${BD}`, fontSize:15 }}>
+                      <b>Grand Total</b><b style={{ color:P }}>{inr(raw.grandTotal)}</b>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
+          )}
+
+          {/* journal entries */}
+          {entries.length > 0 && (
+            <div style={card}>
+              <div style={cardHead}>Journal entries</div>
+              <table style={{ width:'100%', borderCollapse:'collapse' }}>
+                <thead><tr><th style={th()}>Account</th><th style={th()}>Narration</th><th style={th('right')}>Debit</th><th style={th('right')}>Credit</th></tr></thead>
+                <tbody>
+                  {entries.map((e, i) => (
+                    <tr key={i}>
+                      <td style={{ ...td(), fontWeight:600 }}>{e.account || e.ledger || e.ledgerName || e.name || '—'}</td>
+                      <td style={{ ...td(), color:'#4b5563' }}>{e.narration || e.notes || ''}</td>
+                      <td style={{ ...td('right'), color:'#15803d', fontWeight:600 }}>{Number(e.debit || e.dr) ? inr(e.debit || e.dr) : ''}</td>
+                      <td style={{ ...td('right'), color:'#dc2626', fontWeight:600 }}>{Number(e.credit || e.cr) ? inr(e.credit || e.cr) : ''}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ background:'#F5F8FD' }}>
+                    <td style={{ ...td(), fontWeight:800 }} colSpan={2}>Total</td>
+                    <td style={{ ...td('right'), fontWeight:800 }}>{inr(entries.reduce((t, e) => t + (Number(e.debit || e.dr) || 0), 0))}</td>
+                    <td style={{ ...td('right'), fontWeight:800 }}>{inr(entries.reduce((t, e) => t + (Number(e.credit || e.cr) || 0), 0))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <Section title="Notes & remarks" pairs={groups.notes} />
+
+          {/* attachments */}
+          <div style={card}>
+            <div style={cardHead}>Attachments ({atts.length})</div>
+            {atts.length === 0 ? (
+              <div style={{ fontSize:12.5, color:'#9ca3af', padding:'12px 14px' }}>No attachments</div>
+            ) : (
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(300px, 1fr))', gap:10, padding:12 }}>
+                {atts.map((att, i) => {
+                  const url = attachmentUrl(item.module, item.refId, att, cid);
+                  const fname = att.file || att.fileName || att.filename || '';
+                  const name = att.originalname || att.originalName || fname.replace(/^\d{10,}-/, '') || att.name || `File ${i+1}`;
+                  const tag = att.name && att.name !== name ? att.name : '';
+                  const ext = (fname.split('.').pop() || '').toLowerCase();
+                  const kind = ext === 'pdf' ? ['PDF', '#B42318', '#FEF3F2'] : ['jpg','jpeg','png','gif','webp'].includes(ext) ? ['IMG', '#175CD3', '#EFF8FF'] : [(ext || 'file').slice(0, 4).toUpperCase(), '#475467', '#F2F4F7'];
+                  return (
+                    <div key={i} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'#fff', borderRadius:9, border:`1px solid ${BD}` }}>
+                      <span style={{ flex:'none', width:40, height:40, borderRadius:8, background:kind[2], color:kind[1], fontSize:10.5, fontWeight:800, display:'flex', alignItems:'center', justifyContent:'center' }}>{kind[0]}</span>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ fontSize:12.5, fontWeight:600, color:'#111827', wordBreak:'break-word', lineHeight:1.35 }} title={name}>{name}</div>
+                        {(tag || att.uploadedAt) && <div style={{ fontSize:11, color:'#6b7280', marginTop:2 }}>{[tag, att.uploadedAt && fmtD(att.uploadedAt)].filter(Boolean).join(' · ')}</div>}
+                      </div>
+                      {url ? (
+                        <div style={{ display:'flex', gap:6, flex:'none' }}>
+                          <a href={url} target="_blank" rel="noopener noreferrer"
+                            style={{ padding:'6px 12px', background:'#eff6ff', border:'1px solid #bfdbfe', borderRadius:6, color:P, fontSize:12, fontWeight:700, textDecoration:'none', whiteSpace:'nowrap' }}>
+                            View
+                          </a>
+                          <a href={url} download title="Download"
+                            style={{ padding:'6px 10px', background:'#f0fdf4', border:'1px solid #86efac', borderRadius:6, color:'#15803d', fontSize:12, fontWeight:700, textDecoration:'none', whiteSpace:'nowrap' }}>
+                            ↓
+                          </a>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize:11, color:'#9ca3af' }}>No link</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
+
+          {/* who did what */}
+          {hist.length > 0 && (
+            <div style={card}>
+              <div style={cardHead}>Entry history</div>
+              <table style={{ width:'100%', borderCollapse:'collapse' }}>
+                <tbody>
+                  {hist.map((h, i) => (
+                    <tr key={i}>
+                      <td style={{ ...td(), width:190, color:'#4b5563', whiteSpace:'nowrap' }}>{fmtDT(h.at)}</td>
+                      <td style={{ ...td(), width:200, fontWeight:600, textTransform:'capitalize' }}>{h.action.replace(/_/g, ' ')}</td>
+                      <td style={td()}>{h.by || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {groups.other.length > 0 && (
+            <div style={card}>
+              <button type="button" onClick={() => setMore(m => !m)}
+                style={{ ...cardHead, width:'100%', textAlign:'left', border:'none', borderBottom: more ? `1px solid ${BD}` : 'none', cursor:'pointer', fontFamily:F, display:'flex', justifyContent:'space-between' }}>
+                <span>More details ({groups.other.length})</span><span>{more ? '▲' : '▼'}</span>
+              </button>
+              {more && <Fields pairs={groups.other} />}
+            </div>
+          )}
+        </div>
         </div>
 
         {/* ── Footer ── */}
-        <div style={{ padding:'14px 22px', borderTop:`1px solid ${BD}`, display:'flex', alignItems:'center', justifyContent:'space-between', background:'#fafbff' }}>
+        <div style={{ padding:'14px 22px', borderTop:`1px solid ${BD}`, display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, background:'#fff' }}>
           <button onClick={onClose}
-            style={{ padding:'8px 20px', border:`1px solid ${BD}`, borderRadius:7, background:'#fff', fontSize:13, cursor:'pointer', fontFamily:F, color:'#374151' }}>
+            style={{ padding:'9px 22px', border:`1px solid ${BD}`, borderRadius:7, background:'#fff', fontSize:13, cursor:'pointer', fontFamily:F, color:'#374151' }}>
             Close
           </button>
           {isPend && canDoApprove && (
             <div style={{ display:'flex', gap:10 }}>
               <button onClick={onReject}
-                style={{ padding:'8px 20px', background:'#fee2e2', border:'1px solid #fca5a5', borderRadius:7, color:'#dc2626', fontSize:13, fontWeight:700, cursor:'pointer', fontFamily:F }}>
+                style={{ padding:'9px 22px', background:'#fee2e2', border:'1px solid #fca5a5', borderRadius:7, color:'#dc2626', fontSize:13, fontWeight:700, cursor:'pointer', fontFamily:F }}>
                 ✗ Reject
               </button>
               <button onClick={onApprove}
-                style={{ padding:'8px 24px', background:'#15803d', border:'none', borderRadius:7, color:'#fff', fontSize:13, fontWeight:800, cursor:'pointer', fontFamily:F }}>
-                ✓ Approve
+                style={{ padding:'9px 26px', background:'#15803d', border:'none', borderRadius:7, color:'#fff', fontSize:13, fontWeight:800, cursor:'pointer', fontFamily:F }}>
+                ✓ Approve{topAmount > 0 ? ` ${inr(topAmount)}` : ''}
               </button>
             </div>
           )}
           {isPend && !canDoApprove && (
-            <div style={{ fontSize:12, color: mine ? '#b42318' : '#9ca3af', fontWeight: mine ? 600 : 400, maxWidth:420 }}>{mine ? SELF_APPROVAL_MSG : 'You do not have approval rights for this module'}</div>
+            <div style={{ fontSize:12.5, color: mine ? '#b42318' : '#9ca3af', fontWeight: mine ? 600 : 400, maxWidth:460, textAlign:'right' }}>{mine ? 'You entered this entry — another user must approve it.' : 'You do not have approval rights for this module'}</div>
           )}
         </div>
       </div>

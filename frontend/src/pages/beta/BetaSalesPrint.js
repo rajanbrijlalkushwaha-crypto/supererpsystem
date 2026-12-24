@@ -18,7 +18,11 @@ const d = v => { const x = v ? new Date(v) : null; return x && !isNaN(x) ? `${St
 const tidy = t => String(t || '').replace(/\r?\n/g, ', ').replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*$/, '').trim();
 const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-const logoOf = co => logoData(co);   // read once per company logo (printKit keeps it)
+const logoOf = co => logoData(co);
+
+/* HSN / SAC-wise tax summary under the items: on unless switched off in the print preview (kept per browser) */
+const HSN_KEY = 'erp-sb-hsn';
+const hsnOn = () => { try { return localStorage.getItem(HSN_KEY) !== '0'; } catch { return true; } };   // read once per company logo (printKit keeps it)
 
 /* the signature boxes stand as tall as their row (the bank details beside them are often taller), so
    "Customer's Seal & Signature" / "for <company>" stay at the top and "Authorised Signatory" at the bottom */
@@ -171,7 +175,7 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
     return list;
   })();
   const half = v => Math.round(v * 50) / 100;   // CGST = SGST = half the tax
-  const hsnTable = !hsnRows.length || !taxTotal ? '' : `<table class="hs"><colgroup><col><col style="width:84px">${intra ? '<col style="width:44px"><col style="width:74px"><col style="width:44px"><col style="width:74px">' : '<col style="width:48px"><col style="width:84px">'}<col style="width:84px"></colgroup>
+  const hsnTable = !hsnOn() || !hsnRows.length || !taxTotal ? '' : `<table class="hs"><colgroup><col><col style="width:84px">${intra ? '<col style="width:44px"><col style="width:74px"><col style="width:44px"><col style="width:74px">' : '<col style="width:48px"><col style="width:84px">'}<col style="width:84px"></colgroup>
   <thead><tr><th rowspan="2">HSN/SAC</th><th rowspan="2">Taxable<br>Value</th>${intra ? '<th colspan="2">Central Tax (CGST)</th><th colspan="2">State Tax (SGST)</th>' : '<th colspan="2">Integrated Tax (IGST)</th>'}<th rowspan="2">Total<br>Tax Amount</th></tr>
     <tr>${intra ? '<th>Rate</th><th>Amount</th><th>Rate</th><th>Amount</th>' : '<th>Rate</th><th>Amount</th>'}</tr></thead>
   <tbody>${hsnRows.map(x => `<tr><td>${esc(x.h)}</td><td class="r">${amt(x.taxable)}</td>${intra
@@ -234,8 +238,8 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
 .bt { border-top:var(--ln) solid #000; }
 .bt > tbody > tr > td { border-left:var(--ln) solid #000; vertical-align:top; padding:4px 6px; }
 .bt > tbody > tr > td:first-child { border-left:0; }
-.bt tr.sgr td { border-top:var(--ln) solid #000; height:25mm; padding:5px 8px 6px; }
-.bt td.sig > div { min-height:23mm; display:flex; flex-direction:column; justify-content:space-between; }
+.bt tr.sgr td { border-top:var(--ln) solid #000; height:17mm; padding:4px 8px 5px; }
+.bt td.sig > div { min-height:15mm; display:flex; flex-direction:column; justify-content:space-between; }
 .sig .hd { font-weight:bold; font-size:8.6pt; } .sig .sub { font-size:7.4pt; font-style:italic; color:#222; margin-top:1px; }
 .sig .ln { border-top:0.7pt solid #000; padding-top:2px; font-size:7.4pt; }
 .sig .ln[data-esig-wrap] { border-top:0; display:block; text-align:center; } /* e-signed: signature, label, name, date */
@@ -304,6 +308,7 @@ ${hsnTable}
   const meta = {
     sign: bill.billId ? { type: 'salesBill', id: bill.billId, perm: 'salesBill' } : null,
     reprint: () => printSalesBill({ b: bill, order, company, user, addons: showAo }),
+    toggles: [{ label: 'HSN summary', on: hsnOn(), set: v => { try { localStorage.setItem(HSN_KEY, v ? '1' : '0'); } catch { /* storage blocked */ } } }],
     to: o.billToEmail || o.email || undefined,
     mail: {
       subject: `Tax Invoice ${b.billNo || b.billId}${o.customerPO ? ` against your PO ${poRef}` : ''} – ${prodText(goods.map(li => li.description))}`,

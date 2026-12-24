@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useAuth } from './AuthContext';
+import { openHome } from '../erpRouter';
 
 const CompanyContext = createContext(null);
 
@@ -76,7 +77,7 @@ export const CompanyProvider = ({ children }) => {
       const r = await axios.post('/api/auth/switch-company', { to: company.companyId, ...(password ? { password } : {}) });
       sessionStorage.setItem('erp_token', r.data.token);
       localStorage.setItem('selectedCompanyId', r.data.companyId);
-      window.location.assign('/dashboard');
+      openHome();
     } catch (e) {
       const d = e.response?.data || {};
       if (d.needPassword) { setAsk({ company, error: password ? d.error : '' }); setPwd(''); }

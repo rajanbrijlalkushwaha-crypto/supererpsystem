@@ -1,4 +1,5 @@
 import React from 'react';
+import { currentPath, openHome } from '../erpRouter';
 
 /* A page that throws while drawing used to leave the whole window blank (even after a refresh).
    This catches it: the error goes to the server log (Database/client-errors.log) and the person gets
@@ -11,7 +12,7 @@ export function reportClientError(err, componentStack) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({
-        url: window.location.pathname + window.location.search,
+        url: currentPath(),
         message: (err && (err.message || String(err))) || 'Unknown error',
         stack: (err && err.stack) || '',
         componentStack: componentStack || '',
@@ -34,7 +35,7 @@ export default class CrashGuard extends React.Component {
   }
 
   static getDerivedStateFromError(error) {
-    return { error, path: window.location.pathname + window.location.search };
+    return { error, path: currentPath() };
   }
 
   componentDidCatch(error, info) {
@@ -43,7 +44,7 @@ export default class CrashGuard extends React.Component {
 
   componentDidMount() {
     // the menu / back button opened another page: try drawing again
-    this.onNav = () => { if (this.state.error && window.location.pathname + window.location.search !== this.state.path) this.setState({ error: null, path: null }); };
+    this.onNav = () => { if (this.state.error && currentPath() !== this.state.path) this.setState({ error: null, path: null }); };
     window.addEventListener('popstate', this.onNav);
     this.navTimer = setInterval(this.onNav, 700);
   }
@@ -56,7 +57,6 @@ export default class CrashGuard extends React.Component {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    const home = (() => { try { return localStorage.getItem('ui-version') === 'beta' ? '/beta' : '/'; } catch { return '/'; } })();
     return (
       <div style={box} role="alert">
         <div style={card}>
@@ -71,7 +71,7 @@ export default class CrashGuard extends React.Component {
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" style={{ ...btn, background: '#03444f', color: '#fff' }} onClick={() => window.location.reload()}>Reload</button>
-            <button type="button" style={{ ...btn, background: '#fff', color: '#03444f' }} onClick={() => { window.location.href = home; }}>Dashboard</button>
+            <button type="button" style={{ ...btn, background: '#fff', color: '#03444f' }} onClick={openHome}>Dashboard</button>
           </div>
         </div>
       </div>

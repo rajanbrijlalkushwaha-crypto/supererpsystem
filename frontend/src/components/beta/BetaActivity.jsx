@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { currentPath } from '../../erpRouter';
 import { Svg } from '../ui/Icon';
 
 const TEAL = '#03444f';
@@ -91,7 +92,7 @@ export default function BetaActivity({ companyId, user, side = false }) {
     <>
       <style>{CSS}</style>
       {side ? (
-        <button type="button" className={`bx-g ba-sideb${window.location.pathname.startsWith('/beta/notifications') ? ' on' : ''}`} onClick={() => navigate('/beta/notifications')} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} title="Notifications — every entry, edit, delete and approval (opens the page)">
+        <button type="button" className={`bx-g ba-sideb${currentPath().startsWith('/beta/notifications') ? ' on' : ''}`} onClick={() => navigate('/beta/notifications')} aria-label={`Notifications${unread ? `, ${unread} new` : ''}`} title="Notifications — every entry, edit, delete and approval (opens the page)">
           <span className="ico" style={{ '--c': '#D92D20' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg></span>
           <span className="lbl">Notifications</span>
           {unread > 0 && <span className="ba-scnt">{unread > 99 ? '99+' : unread}</span>}
