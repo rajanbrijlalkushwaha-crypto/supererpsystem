@@ -322,6 +322,20 @@ function DirectBuy({ o, i, row, companyId, onClose, onSaved }) {
   );
 }
 
+/* an order that came from Prop (we are its Partnership): the end client and Prop's order no. */
+const viaOf = so => { const ic = so && so.interco; return ic && ic.kind === 'from-partner' ? ic : null; };
+const viaText = so => { const ic = viaOf(so); return ic ? ` ${ic.endClient || ''} ${ic.fromSoNo || ''} ${ic.fromPoNo || ''}` : ''; };
+const ClientCell = ({ so }) => {
+  const ic = viaOf(so);
+  if (!ic) return <>{(so && (so.customerName || so.party)) || '—'}</>;
+  return (<>
+    <b style={{ display: 'block', color: '#101828' }}>{ic.endClient || '—'}</b>
+    <span style={{ display: 'block', marginTop: 2, fontSize: 11, color: '#5925DC', fontWeight: 600 }}>
+      Via {ic.fromCompany || so.customerName || 'Prop'}{ic.fromSoNo ? <> · Order <b>{ic.fromSoNo}</b></> : null}
+    </span>
+  </>);
+};
+
 /* ── PO List / Approval Pending / Reject ── */
 /* one line per PO item (like Order Pending); PO columns span its items */
 const PCOLS = [['Order No. / File No.', '8.2%'], ['Client', '10%'], ['Vendor', '10.5%'], ['PO Date', '6.2%'], ['PO No.', '8.6%'], ['Product', '13.5%'],
@@ -345,7 +359,7 @@ function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApp
   const shown = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(p => (!fySel.length || fySel.includes(fyOf(p.poDate)))
-      && (!w.length || w.every(x => `${p.poNo || ''} ${p.orderId} ${p.vendorName || ''} ${vendorCode(p)} ${p.vendorGstin || ''} ${soMap[String(p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(p.linkedSalesOrderId)]?.customerName || ''} ${(p.items || []).map(i => i.itemName).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${p.poNo || ''} ${p.orderId} ${p.vendorName || ''} ${vendorCode(p)} ${p.vendorGstin || ''} ${soMap[String(p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(p.linkedSalesOrderId)]?.customerName || ''}${viaText(soMap[String(p.linkedSalesOrderId)])} ${(p.items || []).map(i => i.itemName).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap]);
   /* missing PO numbers, each under the next higher PO (FY filter applies; search finds them by number or "missing") */
   const [showGaps, setShowGaps] = useState(true);
@@ -446,7 +460,7 @@ function POList({ kind, list, gapsUnder, loading, soMap, slot, companyId, canApp
                         <tr key={i}>
                           {i === 0 && <>
                             <td rowSpan={span} className="no">{so ? so.orderNo : p.linkedSalesOrderId ? <span className="mut">{p.linkedSalesOrderId}</span> : <span className="mut">—</span>}</td>
-                            <td rowSpan={span}>{dash(so?.customerName)}</td>
+                            <td rowSpan={span}>{so ? <ClientCell so={so} /> : '—'}</td>
                             <td rowSpan={span} className="cl">{dash(p.vendorName)}<VCode c={vendorCode(p)} /></td>
                             <td rowSpan={span} className="nw">{fdate(p.poDate)}</td>
                             <td rowSpan={span} className="bno">{p.poNo || p.poNumber || p.orderId}
@@ -498,7 +512,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
   const shown = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return base.filter(r => (!fySel.length || fySel.includes(fyOf(r.o.orderDate)))
-      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || ''} ${r.o.customerPO || ''} ${r.items.map(i => soItemName(i.it) + ' ' + i.lines.map(l => `${l.p.vendorName} ${l.p.poNo}`).join(' ')).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || ''}${viaText(r.o)} ${r.o.customerPO || ''} ${r.items.map(i => soItemName(i.it) + ' ' + i.lines.map(l => `${l.p.vendorName} ${l.p.poNo}`).join(' ')).join(' ')}`.toLowerCase().includes(x))));
   }, [base, fySel, q]);
   const picked = pick ? rows.find(r => String(r.o.orderId) === String(pick.orderId)) : null;
   const toggle = (r, i) => setPick(p => {
@@ -510,7 +524,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
   /* the printed Order Pending: company header, summary, each order with its products and how each is covered */
   const doPrint = () => {
     const orders = shown.map(r => ({
-      no: String(r.o.orderNo || r.o.orderId), date: fdate(r.o.orderDate), client: r.o.customerName || r.o.party || '—',
+      no: String(r.o.orderNo || r.o.orderId), date: fdate(r.o.orderDate), client: viaOf(r.o) ? `${viaOf(r.o).endClient || '—'} (via ${viaOf(r.o).fromCompany || r.o.customerName || 'Prop'}${viaOf(r.o).fromSoNo ? ` · Order ${viaOf(r.o).fromSoNo}` : ''})` : r.o.customerName || r.o.party || '—',
       items: r.items.map(x => ({
         name: soItemName(x.it), addon: !!x.it.addon, qty: num(n(x.it.qty)), unit: x.it.unit || '', due: x.due,
         status: x.due > 0 ? `Due ${num(x.due)}` : coverText(x),
@@ -561,7 +575,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
                 return (
                   <tbody key={id} className={`og${mine ? ' pick' : ''}`} onDoubleClick={() => onPo(r.o, mine ? pick.items : null)} title="Tick products and press Create PO · double-click to make the PO for this order">
                     {(r.items.length ? r.items : [null]).map((x, xi) => {
-                      if (!x) return <tr key="none"><td /><td className="no">{r.o.orderNo}</td><td className="cl">{r.o.customerName || '—'}</td><td colSpan={10} className="mut">No products</td></tr>;
+                      if (!x) return <tr key="none"><td /><td className="no">{r.o.orderNo}</td><td className="cl"><ClientCell so={r.o} /></td><td colSpan={10} className="mut">No products</td></tr>;
                       const sub = subOf(x).length ? subOf(x) : [null];
                       const chosen = mine && pick.items.includes(x.i);
                       return sub.map((l, li) => {
@@ -573,7 +587,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
                               <input type="checkbox" checked={!!chosen} onChange={() => toggle(r, x.i)} aria-label={`Take ${soItemName(x.it)} of ${r.o.orderNo}`} /></td>}
                             {head && <>
                               <td rowSpan={span} className="no">{r.o.orderNo || r.o.orderId}<small style={{ display: 'block', fontWeight: 500, color: '#667085' }}>{fdate(r.o.orderDate)}</small></td>
-                              <td rowSpan={span} className="cl">{r.o.customerName || r.o.party || '—'}</td>
+                              <td rowSpan={span} className="cl"><ClientCell so={r.o} /></td>
                             </>}
                             {li === 0 && <>
                               <td rowSpan={sub.length} className="pr">{soItemName(x.it)}{x.it.addon ? <span className="po-ao">Add-on</span> : null}</td>
