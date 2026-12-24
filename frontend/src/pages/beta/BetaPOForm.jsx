@@ -153,7 +153,8 @@ const extOf = nm => (String(nm || '').split('.').pop() || 'file').slice(0, 4).to
 const icRate = (it, m) => r2(n(it.rate) * (1 - n(it.discount) / 100) * (1 - n(m) / 100));
 /* the Partnership's vendor PO for an order that Prop had already given to a vendor: name that old PO */
 const dmy = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(d || ''); };
-const againstNote = o => { const x = o && o.interco && o.interco.oldPo; return x && x.poNo ? `Against PO No. ${x.poNo}${x.poDate ? ` dated ${dmy(x.poDate)}` : ''} issued by ${o.interco.fromCompany || 'our principal'}.` : ''; };
+const againstNote = o => { const ic = o && o.interco; const xs = ic ? (Array.isArray(ic.oldPos) ? ic.oldPos : ic.oldPo ? [ic.oldPo] : []).filter(x => x && x.poNo) : [];
+  return xs.length ? `Against PO No. ${xs.map(x => `${x.poNo}${x.poDate ? ` dated ${dmy(x.poDate)}` : ''}`).join(', ')} issued by ${ic.fromCompany || 'our principal'}.` : ''; };
 const blankLine = () => ({ key: uid(), itemCode: '', itemName: '', description: '', hsnCode: '', qty: '1', unit: 'NOS', rate: '', discount: '', gstPercent: 18, dueDate: '' });
 const lineCalc = l => {
   const gross = n(l.qty) * n(l.rate);
@@ -271,10 +272,11 @@ const PO_CSS = `
 export default function POForm({ companyId, company, vendors, orders, pos, jobs = [], buys = [], editPo, presetOrderId, presetItems, presetNo, interco, onSaved, onClose }) {
   const isEdit = !!editPo;
   /* a PO to the Partnership (our partner company): rates = the client's rate less the margin %.
-     interco = { margin, vendorId, partnerName, divert: { poId, poNo, poDate, vendorName, vendorGstin, lines: [{ soLine, qty, itemName }] } } */
+     interco = { margin, vendorId, partnerName, diverts: [{ poId, poNo, poDate, vendorName, vendorGstin, lines: [{ soLine, qty, itemName }] }] }
+     — the whole order goes on this one PO; each old vendor PO in diverts becomes the Partnership's own vendor PO */
   const ic0 = interco || (editPo?.interco?.kind === 'to-partner' ? editPo.interco : null);
   const [icMargin, setIcMargin] = useState(() => (ic0 ? String(ic0.margin ?? 5) : ''));
-  const icDivert = ic0?.divert || null;
+  const icDiverts = Array.isArray(ic0?.diverts) ? ic0.diverts : ic0?.divert ? [ic0.divert] : [];
   const [advInfo, setAdvInfo] = useState([]);   // the Prop advance still with this vendor on diverted POs
   const editors = useEditLock(isEdit ? 'po' : null, isEdit ? editPo.orderId : null);   // others with this PO open for editing
   /* PO for: a sales order (as before) or Stock — raw material for the godown, items from the Raw Material master */
@@ -450,8 +452,8 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
   /* per order line: qty already on POs — a divert made with this new PO frees that qty on the old PO */
   const doneNow = o => {
     const d = poQtyOf(o, pos, editPo?.orderId);
-    if (isEdit || !icDivert || String(o.orderId) !== String(presetOrderId)) return d;
-    return d.map((x, i) => Math.max(0, x - (icDivert.lines || []).filter(l => l.soLine === i).reduce((a, l) => a + n(l.qty), 0)));
+    if (isEdit || !icDiverts.length || String(o.orderId) !== String(presetOrderId)) return d;
+    return d.map((x, i) => Math.max(0, x - icDiverts.reduce((s, dv) => s + (dv.lines || []).filter(l => l.soLine === i).reduce((a, l) => a + n(l.qty), 0), 0)));
   };
   /* per order line: qty not to be bought on a PO — made in our factory (job sheets) or bought directly */
   const notPo = o => { const d = directOf(o, buys).qty; return mfgOf(o, jobs).qty.map((x, i) => x + d[i]); };
@@ -462,8 +464,6 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
     const mf = { qty: notPo(o) };
     setImp({ order: o, done, mfg: mf.qty, rows: soLines(o).map((it, i) => {
       const due = Math.max(0, n(it.qty) - done[i] - mf.qty[i]);
-      const dv = !isEdit && icDivert ? (icDivert.lines || []).filter(l => l.soLine === i).reduce((a, l) => a + n(l.qty), 0) : null;
-      if (dv != null) return { on: dv > 0, qty: String(Math.min(dv, due) || 0) };
       return { on: only ? only.includes(i) : due > 0, qty: due > 0 ? String(due) : '0' };
     }) });
   };
@@ -633,7 +633,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
       add('poType', forStock ? 'Stock' : general ? 'General' : (editPo?.poType && !['Stock', 'General'].includes(editPo.poType) ? editPo.poType : 'Standard'));
       add('linkedSalesOrderId', forStock || general ? '' : v.orderId);
       add('vendorUnregistered', unreg ? 'true' : 'false');
-      if (ic0) add('interco', JSON.stringify({ kind: 'to-partner', margin: n(icMargin), ...(icDivert ? { divert: icDivert } : {}) }));
+      if (ic0) add('interco', JSON.stringify({ kind: 'to-partner', margin: n(icMargin), ...(icDiverts.length ? { diverts: icDiverts } : {}) }));
       add('items', JSON.stringify(items));
       add('subTotal', subTotal); add('totalGST', totalGST); add('grandTotal', grandTotal);
       add('cgst', cgst); add('sgst', sgst); add('igst', igst);
@@ -749,7 +749,7 @@ export default function POForm({ companyId, company, vendors, orders, pos, jobs 
 .po-ic input { width:70px; height:28px; padding:0 8px; border:1px solid #9B8AFB; border-radius:6px; font:600 13px inherit; text-align:right; }`}</style>
           <span><b>PO to the Partnership{ic0.partnerName ? ` — ${ic0.partnerName}` : ''}</b>. Rate = client's rate less the margin. The margin stays only in this company.</span>
           <label>Margin <input type="number" min="0" max="99" step="0.01" value={icMargin} disabled={busy} aria-label="Margin %" onChange={e => setMarginTo(e.target.value)} /> %</label>
-          {icDivert && <span>Diverted from PO <b>{icDivert.poNo}</b> to {icDivert.vendorName} — that PO keeps what it already supplied; its advance stays with this company.</span>}
+          {icDiverts.length > 0 && <span>Whole order to the Partnership. Our vendor PO{icDiverts.length > 1 ? 's' : ''} {icDiverts.map((d, i) => <React.Fragment key={d.poId}>{i ? ', ' : ''}<b>{d.poNo}</b> ({d.vendorName})</React.Fragment>)} move{icDiverts.length > 1 ? '' : 's'} to the Partnership — each becomes its own vendor PO there. Advance paid stays with this company.</span>}
         </div>}
         {advInfo.length > 0 && <div className="cf-msg ok" role="status">Advance still with this vendor (orders moved to the Partnership): {advInfo.map(a => `PO ${a.poNo} — Rs. ${amt(a.left)}`).join(', ')}. Adjust it on this vendor's bill or get it refunded.</div>}
         {editors.length > 0 && <div className="po-edw" role="alert"><style>{`.po-edt { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:1px 7px; border-radius:9px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:10.5px; font-weight:700; white-space:nowrap; }

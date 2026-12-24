@@ -202,6 +202,11 @@ router.post('/', poUploadFields, async (req, res) => {
     };
     const ic = interco.cleanInterco(str('interco'), companyId);
     if (ic) data.interco = ic;
+    // one PO to the Partnership per client order — the rest of it goes on that PO (edit it), or undo the divert and start again
+    if (ic && data.linkedSalesOrderId) {
+      const had = interco.livePartnerPoOf(companyId, data.linkedSalesOrderId);
+      if (had) return res.status(400).json({ error: `This order already has PO ${had.poNo || had.orderId} to the Partnership — one order goes on one PO. Edit that PO, or undo the divert in Order Tracking and make it again.` });
+    }
 
     if (db.connected) {
       await db.query(
@@ -349,7 +354,7 @@ router.put('/:orderId', poUploadFields, async (req, res) => {
       specSheet: b.specSheet !== undefined ? str('specSheet') : (ex.specSheet || ''), specFiles: specMeta,
     };
     // to the Partnership: the form may change the margin; the link to the Partnership's order is kept
-    if ('interco' in b) { const ic = interco.cleanInterco(str('interco'), companyId); if (ic) data.interco = { ...(ex.interco || {}), ...ic, ...(ex.interco && ex.interco.divert ? { divert: ex.interco.divert } : {}) }; }
+    if ('interco' in b) { const ic = interco.cleanInterco(str('interco'), companyId); if (ic) data.interco = { ...(ex.interco || {}), ...ic, ...(ex.interco && ex.interco.divert ? { divert: ex.interco.divert } : {}), ...(ex.interco && ex.interco.diverts ? { diverts: ex.interco.diverts } : { diverts: undefined }) }; }
     if (data.status === 'cancelled' && !['cancelled', 'rejected'].includes(ex.status)) {
       const block = interco.onPoOff(companyId, ex, req, { check: true });
       if (block) return res.status(400).json({ error: block });

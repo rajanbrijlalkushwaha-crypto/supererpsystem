@@ -88,24 +88,105 @@ const CSS = `
 .ot-steps span { margin-left:8px; color:#667085; font-size:11px; font-weight:600; white-space:nowrap; }
 .ot-tbl tr.rw > td:first-child { white-space:nowrap; } .ot-car { display:inline-block; width:14px; color:#667085; font-weight:800; }
 .ot-box.moved { border-color:#FDB022; background:#FFFAEB; } .ot-box .ln { margin-top:3px; }
+.ot-trk { display:flex; flex-wrap:wrap; align-items:center; row-gap:5px; padding:0 0 2px; }
+.ot-ts { display:flex; align-items:center; gap:6px; padding:4px 8px; border-radius:8px; border:1px solid #EAECF0; background:#FCFCFD; flex:none; max-width:210px; }
+.ot-ts i { font-style:normal; width:18px; height:18px; border-radius:50%; background:#EAECF0; color:#667085; font-size:10px; font-weight:800; display:flex; align-items:center; justify-content:center; flex:none; }
+.ot-ts small { display:block; font-size:9.5px; font-weight:700; color:#98A2B3; text-transform:uppercase; letter-spacing:.3px; white-space:nowrap; }
+.ot-ts b { display:block; font-size:11.5px; font-weight:600; color:#98A2B3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:175px; }
+.ot-ts.d { border-color:#ABEFC6; background:#F6FEF9; } .ot-ts.d i { background:#12B76A; color:#fff; } .ot-ts.d small { color:#067647; } .ot-ts.d b { color:#101828; }
+.ot-ts.c { border-color:#F79009; background:#FFFAEB; box-shadow:0 0 0 2px #FEF0C7; } .ot-ts.c i { background:#F79009; color:#fff; } .ot-ts.c small { color:#B54708; } .ot-ts.c b { color:#B54708; }
+.ot-tl { width:14px; height:2px; background:#D0D5DD; flex:none; } .ot-tl.d { background:#12B76A; }
+.ot-trk + .ot-trk { margin-top:5px; }
+.ot-tbl tr.rw > td { border-bottom:0; padding-bottom:4px; }
+.ot-tbl tr.trk { cursor:pointer; } .ot-tbl tr.trk > td { padding-top:0; padding-bottom:10px; border-bottom:1px solid #EAECF0; }
+.ot-tbl tr.rw > td:first-child, .ot-tbl tr.trk > td:first-child, .ot-tbl tr.det > td { border-left:4px solid var(--sc, #D0D5DD); }
+.ot-tbl tr.sc-bad { --sc:#F04438; } .ot-tbl tr.sc-warn { --sc:#F79009; } .ot-tbl tr.sc-us { --sc:#2E90FA; } .ot-tbl tr.sc-done { --sc:#12B76A; } .ot-tbl tr.sc-off { --sc:#D0D5DD; }
+.ot-nx { display:flex; align-items:flex-start; gap:6px; font-weight:600; color:#344054; line-height:1.35; }
+.ot-who { flex:none; padding:1px 7px; border-radius:9px; font-size:10.5px; font-weight:800; white-space:nowrap; }
+.ot-who.us { background:#EFF8FF; color:#175CD3; } .ot-who.ap { background:#FFFAEB; color:#B54708; } .ot-who.pt { background:#F4F3FF; color:#5925DC; } .ot-who.ok { background:#ECFDF3; color:#067647; } .ot-who.off { background:#F2F4F7; color:#667085; }
+.ot-ps { display:inline-block; padding:0 6px; border-radius:8px; font-size:10.5px; font-weight:700; background:#F2F4F7; color:#475467; }
+.ot-ps.approved { background:#ECFDF3; color:#067647; } .ot-ps.pending { background:#FFFAEB; color:#B54708; } .ot-ps.draft { background:#F2F4F7; color:#667085; }
 .ot-tip { padding:0 14px 6px; background:#fff; color:#667085; font-size:11.5px; border-bottom:1px solid #EAECF0; }
 `;
 
-const stCls = s => (s === 'done' ? 'done' : s === 'route' || s === 'cancelled' ? 'bad' : 'warn');
 const Box = ({ title, ok, wait, children }) => <div className={`ot-box ${ok ? 'ok' : wait ? 'wait' : 'no'}`}><small>{title}</small>{children}</div>;
 const Arr = () => <span className="ot-arr">→</span>;
-/* progress dots: done steps green, the current one orange */
-const Steps = ({ names, done }) => (
-  <div className="ot-steps" title={names.map((x, i) => `${i < done ? '✓' : i === done ? '▶' : '·'} ${x}`).join('\n')}>
-    {names.map((x, i) => <React.Fragment key={x}>{i > 0 && <b className={i <= done ? 'd' : ''} />}<i className={i < done ? 'd' : i === done ? 'c' : ''} /></React.Fragment>)}
-    <span>{Math.min(done, names.length)} of {names.length}</span>
-  </div>
-);
-const P_STEPS = ['PO to Partnership', 'PO approved', 'Partnership order', 'Partnership vendor PO', 'Partnership bill to us', 'Our bill to client'];
-const P_DONE = { route: 0, approval: 1, vendorpo: 3, partnerbill: 4, clientbill: 5, done: 6 };
-const D_STEPS = ['Vendor PO', 'Our bill to client'];
-const Q_STEPS = ['Order from Prop', 'Our vendor PO', 'Our bill to Prop', 'Booked by Prop'];
-const qDone = r => (r.step === 'cancelled' ? 0 : r.step === 'vendorpo' ? 1 : r.step === 'partnerbill' ? 2 : r.bills.length && r.bills.every(b => b.propEntry && b.propEntry.status === 'approved') ? 4 : 3);
+/* the order's steps in one line: done = green ✓, the one waiting now = orange ▶, the rest grey */
+const Track = ({ steps }) => {
+  const cur = steps.findIndex(x => !x.ok);
+  return (
+    <div className="ot-trk">
+      {steps.map((x, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <span className={`ot-tl ${x.ok ? 'd' : ''}`} />}
+          <div className={`ot-ts ${x.ok ? 'd' : i === cur ? 'c' : ''}`} title={`${x.label}: ${x.val || (x.ok ? 'done' : 'pending')}`}>
+            <i>{x.ok ? '✓' : i === cur ? '▶' : i + 1}</i>
+            <div><small>{x.label}</small><b>{x.val || (x.ok ? 'Done' : i === cur ? 'Pending now' : '—')}</b></div>
+          </div>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+};
+/* what has to happen next, and who does it */
+const WHO = { us: 'Us', ap: 'Approver', pt: 'Partnership', ok: 'Done', off: '—' };
+const Next = ({ who, text, by }) => <div className="ot-nx"><span className={`ot-who ${who}`}>{by || WHO[who]}</span><span>{text}</span></div>;
+const scOf = step => (step === 'done' ? 'sc-done' : step === 'route' ? 'sc-bad' : step === 'cancelled' ? 'sc-off' : step === 'clientbill' ? 'sc-us' : 'sc-warn');
+const nos = (l, k) => l.map(x => x[k]).filter(Boolean).join(', ');
+/* Prop: the steps of each PO to the Partnership (or of a direct order) */
+function propTracks(r) {
+  const cb = { label: 'Our bill to client', val: nos(r.clientBills, 'billNo'), ok: r.clientBills.length > 0 };
+  if (!r.chain.length) {
+    if (r.route === 'none') return [[{ label: 'Client order', val: r.orderNo, ok: true }, { label: 'Route', val: 'Give a PO', ok: false }, { label: 'Vendor / Partnership', ok: false }, cb]];
+    return [[{ label: 'Client order', val: r.orderNo, ok: true }, { label: 'Our vendor PO', val: nos(r.direct, 'poNo'), ok: true }, cb]];
+  }
+  return r.chain.map(c => [
+    { label: 'Client order', val: r.orderNo, ok: true },
+    ...(c.diverts.length ? [{ label: 'Old vendor PO moved', val: nos(c.diverts, 'poNo'), ok: true }] : []),
+    { label: 'Our PO to Partnership', val: c.poNo, ok: true },
+    { label: 'Approved', val: c.status === 'approved' ? 'Approved' : cap(c.status), ok: c.status === 'approved' },
+    { label: 'Partnership order', val: c.partnerSo ? c.partnerSo.orderNo : '', ok: !!c.partnerSo },
+    { label: 'Partnership vendor PO', val: c.vendorPos.map(v => `${v.poNo}${v.status !== 'approved' ? ` (${v.status})` : ''}`).join(', '), ok: c.vendorPos.some(v => v.status === 'approved') },
+    { label: 'Partnership bill to us', val: nos(c.partnerBills, 'billNo'), ok: c.partnerBills.length > 0 },
+    cb,
+  ]);
+}
+function propNext(r) {
+  const c = r.chain.find(x => x.status !== 'approved') || r.chain.find(x => !x.vendorPos.length) || r.chain.find(x => !x.partnerBills.length) || r.chain[0];
+  switch (r.step) {
+    case 'route': return { who: 'us', text: 'Give a PO — divert to the Partnership, or our own vendor PO' };
+    case 'approval': return { who: 'ap', text: `Approve PO ${c ? c.poNo : ''} — by another user (not the one who made it)` };
+    case 'vendorpo': return { who: 'pt', text: `Partnership has to give its vendor PO${c && c.partnerSo ? ` (their order ${c.partnerSo.orderNo})` : ''}` };
+    case 'partnerbill': return { who: 'pt', text: 'Partnership has to send the material and bill us' };
+    case 'clientbill': return { who: 'us', text: 'Make our bill to the client' };
+    case 'done': return { who: 'ok', text: 'Nothing pending' };
+    default: return { who: 'off', text: STEP[r.step] || r.step };
+  }
+}
+/* Partnership: the steps of an order that came from Prop */
+function partTracks(r) {
+  const booked = r.bills.length > 0 && r.bills.every(b => b.propEntry && b.propEntry.status === 'approved');
+  return [[
+    { label: `PO from ${r.from || 'Prop'}`, val: r.fromPoNo, ok: true },
+    ...(r.oldPos.length ? [{ label: 'Their old vendor PO moved', val: nos(r.oldPos, 'poNo'), ok: true }] : []),
+    { label: 'Our order', val: r.orderNo, ok: true },
+    { label: 'Our vendor PO', val: r.vendorPos.map(v => `${v.poNo}${v.status !== 'approved' ? ` (${v.status})` : ''}`).join(', '), ok: r.vendorPos.some(v => v.status === 'approved') && !(r.toCarry || []).length },
+    { label: 'Material sent (DC)', val: nos(r.dcs, 'dcNo'), ok: r.dcs.length > 0 },
+    { label: `Our bill to ${r.from || 'Prop'}`, val: nos(r.bills, 'billNo'), ok: r.bills.length > 0 },
+    { label: `Booked in ${r.from || 'Prop'}`, val: r.bills.map(b => (b.propEntry ? `${b.propEntry.billNo}${b.propEntry.status !== 'approved' ? ' (awaiting approval)' : ''}` : '')).filter(Boolean).join(', '), ok: booked },
+  ]];
+}
+function partNext(r) {
+  const from = r.from || 'Prop';
+  if (r.step === 'cancelled') return { who: 'off', text: 'Cancelled' };
+  if ((r.toCarry || []).length) return { who: 'us', text: `Make our vendor PO${r.toCarry.length > 1 ? 's' : ''} from their old PO ${r.toCarry.join(', ')}` };
+  if (!r.vendorPos.length) return { who: 'us', text: 'Give our vendor PO (PO › Order Pending)' };
+  if (!r.vendorPos.some(v => v.status === 'approved')) return { who: 'ap', text: `Approve our vendor PO ${nos(r.vendorPos, 'poNo')} — by another user` };
+  if (!r.dcs.length && !r.bills.length) return { who: 'us', text: `Send the material (DC) and bill ${from}` };
+  if (!r.bills.length) return { who: 'us', text: `Make our bill to ${from}` };
+  if (!r.bills.every(b => b.propEntry && b.propEntry.status === 'approved')) return { who: 'pt', by: from, text: `${from} has to approve the purchase entry of our bill` };
+  return { who: 'ok', text: 'Nothing pending' };
+}
 
 export default function BetaOrderTracking() {
   const { selectedCompany } = useCompany();
@@ -127,8 +208,8 @@ export default function BetaOrderTracking() {
   const [vendors, setVendors] = useState([]);
   const [orders, setOrders] = useState([]);
   const [pos, setPos] = useState([]);
-  const [poFor, setPoFor] = useState(null);     // { orderId, divert? }
-  const [divert, setDivert] = useState(null);   // { row, poId, lines: [{ soLine, itemName, poQty, qty }] }
+  const [poFor, setPoFor] = useState(null);     // { orderId, diverts? }
+  const [divert, setDivert] = useState(null);   // { row, groups: [{ po, lines: [{ soLine, itemName, poQty, left, qty }] }] }
   const [setup, setSetup] = useState(null);     // settings form
   const [rec, setRec] = useState(null);         // reconciliation
   const [mg, setMg] = useState(null);           // margin rows
@@ -160,7 +241,7 @@ export default function BetaOrderTracking() {
     return list.filter(r => {
       if (s && ![r.orderNo, r.client, r.endClient, r.from, r.fromPoNo, ...(r.chain || []).map(c => c.poNo), ...(r.direct || []).map(d => `${d.poNo} ${d.vendorName}`), ...(r.vendorPos || []).map(v => `${v.poNo} ${v.vendorName}`)].some(x => low(x).includes(s))) return false;
       if (flt === 'all') return true;
-      if (flt === 'diverted') return (r.oldPos || []).length > 0 || !!r.oldPo;
+      if (flt === 'diverted') return (r.oldPos || []).length > 0;
       if (flt === 'advance') return n(r.advanceLeft) > 0.5;
       return r.step === flt;
     }).sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')) || n(b.orderId) - n(a.orderId));
@@ -168,7 +249,7 @@ export default function BetaOrderTracking() {
 
   const counts = useMemo(() => {
     const list = tab === 'prop' ? (data?.prop || []) : partnerRows; const c = { all: list.length };
-    list.forEach(r => { c[r.step] = (c[r.step] || 0) + 1; if ((r.oldPos || []).length || r.oldPo) c.diverted = (c.diverted || 0) + 1; if (n(r.advanceLeft) > 0.5) c.advance = (c.advance || 0) + 1; });
+    list.forEach(r => { c[r.step] = (c[r.step] || 0) + 1; if ((r.oldPos || []).length) c.diverted = (c.diverted || 0) + 1; if (n(r.advanceLeft) > 0.5) c.advance = (c.advance || 0) + 1; });
     return c;
   }, [data, tab, partnerRows]);
   const advTotal = useMemo(() => (data?.prop || []).reduce((s, r) => s + n(r.advanceLeft), 0), [data]);
@@ -177,39 +258,54 @@ export default function BetaOrderTracking() {
   const posMap = useMemo(() => Object.fromEntries(pos.map(p => [String(p.orderId), p])), [pos]);
   const partnerName = data?.partnerName || '';
 
-  /* PO to the Partnership for an order */
-  const startPo = (row, dv) => {
+  /* PO to the Partnership for an order — one PO for the whole order */
+  const startPo = (row, dvs) => {
     if (!cfg?.partnerCid || !cfg?.vendorId) { setNote({ err: true, text: 'Set the Partnership first (Settings, Admin).' }); return; }
-    setPoFor({ orderId: row.orderId, divert: dv || null, k: Date.now() });
+    setPoFor({ orderId: row.orderId, diverts: dvs && dvs.length ? dvs : null, k: Date.now() });
   };
-  /* divert: pick the old PO and the qty of each line */
-  const startDivert = (row, d) => {
-    const po = posMap[d.poId]; const so = soMap[row.orderId];
-    if (!po || !so) { setNote({ err: true, text: 'That PO or order could not be loaded — refresh the page.' }); return; }
+  /* divert the whole order: every vendor PO we gave for it moves to the Partnership (each becomes its own vendor PO there) */
+  const startDivert = row => {
+    const so = soMap[row.orderId];
+    if (!so) { setNote({ err: true, text: 'The order could not be loaded — refresh the page.' }); return; }
     const sl = soLines(so);
-    const lines = sl.map((it, i) => {
+    const groups = (row.direct || []).map(d => posMap[d.poId]).filter(Boolean).map(po => ({ po, lines: sl.map((it, i) => {
       const poQty = (po.items || []).filter(pl => onSoLine(pl, it, i)).reduce((a, pl) => a + n(pl.qty), 0);
-      const done = (po.diverted || []).reduce((a, x) => a + (x.lines || []).filter(l => l.soLine === i).reduce((b, l) => b + n(l.qty), 0), 0);
+      const done = (po.diverted || []).filter(x => posMap[x.toPoId] && !['rejected', 'cancelled'].includes(posMap[x.toPoId].status))
+        .reduce((a, x) => a + (x.lines || []).filter(l => l.soLine === i).reduce((b, l) => b + n(l.qty), 0), 0);
       const left = Math.max(0, poQty - done);
       return { soLine: i, itemName: soItemName(it), poQty, left, qty: String(left) };
-    }).filter(l => l.poQty > 0);
-    setDivert({ row, po, lines });
+    }).filter(l => l.poQty > 0) })).filter(g => g.lines.some(l => l.left > 0));
+    if (!groups.length) { startPo(row); return; }
+    setDivert({ row, groups });
   };
   const goDivert = () => {
-    const { row, po, lines } = divert;
-    const bad = lines.find(l => n(l.qty) < 0 || n(l.qty) > l.left + 0.0001);
-    if (bad) { setNote({ err: true, text: `${bad.itemName}: at most ${bad.left} can be diverted.` }); return; }
-    const ls = lines.filter(l => n(l.qty) > 0).map(l => ({ soLine: l.soLine, qty: n(l.qty), itemName: l.itemName }));
-    if (!ls.length) { setNote({ err: true, text: 'Enter the qty to divert.' }); return; }
+    const { row, groups } = divert; const out = [];
+    for (const g of groups) {
+      const bad = g.lines.find(l => n(l.qty) < 0 || n(l.qty) > l.left + 0.0001);
+      if (bad) { setNote({ err: true, text: `PO ${g.po.poNo} — ${bad.itemName}: at most ${bad.left} can move.` }); return; }
+      const ls = g.lines.filter(l => n(l.qty) > 0).map(l => ({ soLine: l.soLine, qty: n(l.qty), itemName: l.itemName }));
+      if (ls.length) out.push({ poId: String(g.po.orderId), poNo: g.po.poNo || '', poDate: g.po.poDate || '', vendorName: g.po.vendorName || '', vendorGstin: g.po.vendorGstin || '', lines: ls });
+    }
     setDivert(null);
-    startPo(row, { poId: String(po.orderId), poNo: po.poNo || '', poDate: po.poDate || '', vendorName: po.vendorName || '', vendorGstin: po.vendorGstin || '', lines: ls });
+    startPo(row, out);
+  };
+  /* undo: delete our PO to the Partnership for this order, the Partnership's order and its vendor POs — to start again */
+  const [undoing, setUndoing] = useState('');
+  const undo = async r => {
+    const pos2 = r.chain.map(c => c.poNo).join(', ');
+    const theirs = r.chain.flatMap(c => [c.partnerSo && `order ${c.partnerSo.orderNo}`, ...c.vendorPos.map(v => `PO ${v.poNo}`)]).filter(Boolean).join(', ');
+    if (!window.confirm(`Undo the divert of ${r.orderNo}?\n\nThis deletes:\n• our PO ${pos2} to the Partnership${theirs ? `\n• in the Partnership: ${theirs}` : ''}\n\nOur old vendor POs get their qty back. You can then divert the order again.`)) return;
+    setUndoing(r.orderId);
+    try { const x = await axios.post('/api/interco/undo-divert', { orderId: r.orderId }, { params: { companyId } }); setNote({ text: `Undone — deleted ${(x.data.deleted || []).join(', ')}. Divert ${r.orderNo} again when ready.` }); setReload(v => v + 1); }
+    catch (e) { setNote({ err: true, text: e.response?.data?.error || 'Could not undo.' }); }
+    setUndoing('');
   };
 
   /* an order diverted from Prop's old vendor PO: that PO is made here (same vendor, items, rates) — for orders diverted
      before this was done by itself; it goes for approval (another user approves) */
   const [carrying, setCarrying] = useState('');
   const carry = async r => {
-    if (!window.confirm(`Make our vendor PO for ${r.orderNo} — same vendor, items and rates as the old PO ${r.oldPo.poNo} (${r.oldPo.vendorName})? It goes for approval.`)) return;
+    if (!window.confirm(`Make our vendor PO${r.toCarry.length > 1 ? 's' : ''} for ${r.orderNo} — one for each of their old PO${r.toCarry.length > 1 ? 's' : ''} ${r.toCarry.join(', ')} (same vendor, items and rates)? ${r.toCarry.length > 1 ? 'They go' : 'It goes'} for approval.`)) return;
     setCarrying(r.orderId);
     try { const x = await axios.post('/api/interco/carry-po', { soId: r.orderId }, { params: { companyId } }); setNote({ text: `Vendor PO ${x.data.poNo} made for ${r.orderNo} — sent for approval.` }); setReload(v => v + 1); }
     catch (e) { setNote({ err: true, text: e.response?.data?.error || 'Could not make the vendor PO.' }); }
@@ -274,44 +370,49 @@ export default function BetaOrderTracking() {
             <button key={f.key} type="button" className={`ot-chip ${flt === f.key ? 'on' : ''}`} onClick={() => setFlt(f.key)}>{f.label}<i>{counts[f.key] || 0}</i></button>
           ))}
         </div>
-        <div className="ot-tip">Click an order to see every step: {tab === 'prop' ? 'client order → old vendor PO (if diverted) → our PO to the Partnership → its order → its vendor PO → its bill to us → our bill to the client.' : 'their PO → their old vendor PO (if diverted) → our order → our vendor PO → material (DC) → our bill to them → their purchase entry.'} Green = done, orange = now.</div>
+        <div className="ot-tip">Each order shows its steps in one line — <b style={{ color: '#067647' }}>green ✓ = done</b>, <b style={{ color: '#B54708' }}>orange ▶ = waiting now</b>, grey = later. "Next step" says what is pending and who has to do it. Click an order for full details.</div>
         <div className="ot-body">
           {!rows.length ? <div className="ot-empty">No orders here.</div> : tab === 'prop' ? (
             <table className="ot-tbl">
-              <thead><tr><th>Order</th><th>Client</th><th className="r">Order value</th><th>Route</th><th>Partnership PO</th><th>Status</th><th className="r">Margin</th><th /></tr></thead>
+              <thead><tr><th>Order</th><th>Client</th><th className="r">Order value</th><th>Route</th><th>PO to Partnership</th><th>Next step</th><th className="r">Action</th></tr></thead>
               <tbody>
                 {rows.map(r => {
                   const o = open[r.orderId]; const rt = ROUTE[r.route] || ROUTE.none;
                   const freeQty = Math.max(0, n(r.soQty) - n(r.onPo));
+                  const tog = () => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }));
+                  const nx = propNext(r); const sc = scOf(r.step);
                   return (
                     <React.Fragment key={r.orderId}>
-                      <tr className={`rw ${o ? 'open' : ''}`} onClick={() => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }))}>
+                      <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
                         <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo || r.orderId}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
                         <td>{r.client || '—'}</td>
                         <td className="r">₹ {money(r.value)}</td>
                         <td><span className="ot-rt" style={{ color: rt[1], background: rt[2] }}>{rt[0]}</span>
                           {(r.oldPos || []).length > 0 && <div className="mut">Diverted from {r.oldPos.map(x => x.poNo).join(', ')}</div>}</td>
-                        <td>{r.chain.length ? r.chain.map(c => <div key={c.poId}><b>{c.poNo}</b> <span className="mut">{cap(c.status)}</span></div>) : <span className="mut">—</span>}
-                          {r.drafts.length > 0 && <div className="mut">Draft: {r.drafts.join(', ')}</div>}</td>
-                        <td>{r.route === 'direct' ? <Steps names={D_STEPS} done={r.step === 'done' ? 2 : 1} /> : <Steps names={P_STEPS} done={P_DONE[r.step] ?? 0} />}
-                          <span className={`ot-st ${stCls(r.step)}`}>{r.route === 'direct' && r.step === 'clientbill' ? 'Direct — our bill to the client pending' : STEP[r.step] || r.step}</span>
+                        <td>{r.chain.length ? r.chain.map(c => <div key={c.poId}><b>{c.poNo}</b> <span className={`ot-ps ${c.status}`}>{cap(c.status)}</span> <span className="mut">· {c.margin}% margin</span></div>) : <span className="mut">—</span>}
+                          {r.drafts.length > 0 && <div className="mut">Draft: {r.drafts.join(', ')}</div>}
+                          {r.chain.length > 1 && <div className="ot-chg">2 POs to the Partnership for one order — undo and divert again as one PO</div>}</td>
+                        <td><Next {...nx} />
                           {n(r.advanceLeft) > 0.5 && <div><span className="ot-adv">Advance with vendor ₹ {money(r.advanceLeft)}</span></div>}
                           {r.chain.some(c => c.partnerSo?.changed) && <div className="ot-chg">Changed after the Partnership gave its vendor PO</div>}</td>
-                        <td className="r">{r.chain.length ? r.chain.map(c => <div key={c.poId}>{c.margin}%</div>) : <span className="mut">—</span>}</td>
                         <td className="r" onClick={e => e.stopPropagation()}>
-                          {canPo && freeQty > 0 && <button type="button" className="ot-b pri" onClick={() => startPo(r)} title={`${freeQty} qty of this order is on no PO yet`}>PO to Partnership</button>}
+                          {!r.chain.length && canPo && (r.direct.some(d => d.qty - d.divertedQty > 0)
+                            ? <button type="button" className="ot-b warn" onClick={() => startDivert(r)} title={`The whole order on one PO to the Partnership — our vendor PO${r.direct.length > 1 ? 's' : ''} ${r.direct.map(d => d.poNo).join(', ')} move${r.direct.length > 1 ? '' : 's'} with it`}>Divert order to Partnership</button>
+                            : freeQty > 0 && <button type="button" className="ot-b pri" onClick={() => startPo(r)} title={`${freeQty} qty of this order is on no PO yet`}>PO to Partnership</button>)}
+                          {r.chain.length > 0 && isAdmin && <button type="button" className="ot-b" disabled={undoing === r.orderId} onClick={() => undo(r)} title="Delete our PO to the Partnership, its order and its vendor POs — to divert again">{undoing === r.orderId ? 'Undoing…' : 'Undo divert'}</button>}
                         </td>
                       </tr>
-                      {o && <tr><td colSpan={8}>
+                      <tr className={`trk ${sc}`} onClick={tog}><td /><td colSpan={6}>{propTracks(r).map((t, i) => <Track key={i} steps={t} />)}</td></tr>
+                      {o && <tr className={`det ${sc}`}><td colSpan={7}>
                         {r.chain.length === 0 && r.direct.length === 0 && <div className="mut">No PO yet for this order.</div>}
                         {r.chain.map(c => (
                           <div key={c.poId}>
-                            <div className="ot-sub">{c.diverted ? <>Diverted — our PO {c.diverted.poNo} to {c.diverted.vendorName} moved to the Partnership with PO {c.poNo}</> : <>Via Partnership — PO {c.poNo}</>}</div>
+                            <div className="ot-sub">{c.diverts.length ? <>Diverted — our PO{c.diverts.length > 1 ? 's' : ''} {c.diverts.map(d => `${d.poNo} (${d.vendorName})`).join(', ')} moved to the Partnership with PO {c.poNo}</> : <>Via Partnership — PO {c.poNo}</>}</div>
                             <div className="ot-chain">
                               <Box title="Client order" ok>{r.orderNo}<div className="mut">{r.client}</div><div className="mut">₹ {money(r.value)}</div></Box><Arr />
-                              {c.diverted && <><div className="ot-box moved"><small>Our old vendor PO — moved</small>{c.diverted.poNo}<div className="mut">{c.diverted.vendorName}{c.diverted.poDate ? ` · ${fdate(c.diverted.poDate)}` : ''}</div>
-                                <div className="mut">{c.diverted.qty} qty moved to the Partnership</div>
-                                {n(c.diverted.advanceLeft) > 0.5 ? <div className="ln"><span className="ot-adv">Advance stays with us ₹ {money(c.diverted.advanceLeft)}</span></div> : null}</div><Arr /></>}
+                              {c.diverts.length > 0 && <><div className="ot-box moved"><small>Our old vendor PO{c.diverts.length > 1 ? 's' : ''} — moved</small>{c.diverts.map(d => <div key={d.poId} className="ln">{d.poNo}<div className="mut">{d.vendorName}{d.poDate ? ` · ${fdate(d.poDate)}` : ''}</div>
+                                <div className="mut">{d.qty} qty moved</div>
+                                {n(d.advanceLeft) > 0.5 ? <div><span className="ot-adv">Advance stays with us ₹ {money(d.advanceLeft)}</span></div> : null}</div>)}</div><Arr /></>}
                               <Box title="Our PO to Partnership" ok={c.status === 'approved'} wait={c.status !== 'approved'}>{c.poNo}<div className="mut">{cap(c.status)} · {c.qty} qty · ₹ {money(c.value)}</div><div className="mut">Margin {c.margin}%</div></Box><Arr />
                               <Box title="Partnership order" ok={!!c.partnerSo} wait={false}>{c.partnerSo ? <>{c.partnerSo.orderNo}<div className="mut">{cap(c.partnerSo.status)}</div></> : 'After approval'}</Box><Arr />
                               <Box title="Partnership vendor PO" ok={c.vendorPos.some(v => v.status === 'approved')} wait={c.vendorPos.length > 0 && !c.vendorPos.some(v => v.status === 'approved')}>{c.vendorPos.length ? c.vendorPos.map(v => <div key={v.poNo} className="ln">{v.poNo} · {v.vendorName}<div className="mut">{cap(v.status)} · {v.qty} qty · ₹ {money(v.value)}</div>{v.fromPoNo && <div className="mut">Replaces our PO {v.fromPoNo}</div>}</div>) : 'Not yet'}</Box><Arr />
@@ -325,12 +426,11 @@ export default function BetaOrderTracking() {
                         ))}
                         {r.direct.length > 0 && <>
                           <div className="ot-sub">Direct vendor POs</div>
-                          <table className="ot-tbl" style={{ width: 'auto' }}><thead><tr><th>PO</th><th>Vendor</th><th>Status</th><th className="r">Qty</th><th className="r">Diverted</th><th className="r">Value</th><th>Advance with vendor</th><th /></tr></thead>
+                          <table className="ot-tbl" style={{ width: 'auto' }}><thead><tr><th>PO</th><th>Vendor</th><th>Status</th><th className="r">Qty</th><th className="r">Diverted</th><th className="r">Value</th><th>Advance with vendor</th></tr></thead>
                             <tbody>{r.direct.map(d => {
                               const od = (r.oldPos || []).find(x => x.poId === d.poId);
                               return (<tr key={d.poId}><td><b>{d.poNo}</b></td><td>{d.vendorName}</td><td>{cap(d.status)}</td><td className="r">{d.qty}</td><td className="r">{d.divertedQty || '—'}</td><td className="r">₹ {money(d.value)}</td>
-                                <td>{od && od.advanceLeft > 0.5 ? <span className="ot-adv">₹ {money(od.advanceLeft)}</span> : <span className="mut">—</span>}</td>
-                                <td>{canPo && d.qty - d.divertedQty > 0 && <button type="button" className="ot-b warn" onClick={() => startDivert(r, d)}>Divert to Partnership</button>}</td></tr>);
+                                <td>{od && od.advanceLeft > 0.5 ? <span className="ot-adv">₹ {money(od.advanceLeft)}</span> : <span className="mut">—</span>}</td></tr>);
                             })}</tbody></table>
                         </>}
                         {(r.chain.length === 0) && r.clientBills.length > 0 && <div className="ot-hint">Our bills to the client: {r.clientBills.map(b => b.billNo).join(', ')}</div>}
@@ -342,28 +442,31 @@ export default function BetaOrderTracking() {
             </table>
           ) : (
             <table className="ot-tbl">
-              <thead><tr><th>Our order</th><th>From / their PO</th><th>End client</th><th className="r">Value</th><th>Our vendor PO</th><th>Our bill to them</th><th>Progress</th></tr></thead>
+              <thead><tr><th>Our order</th><th>From / their PO</th><th>End client</th><th className="r">Value</th><th>Next step</th><th className="r">Action</th></tr></thead>
               <tbody>
                 {rows.map(r => {
                   const o = open[r.orderId];
                   const vpOk = r.vendorPos.some(v => v.status === 'approved');
+                  const tog = () => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }));
+                  const nx = partNext(r); const sc = nx.who === 'ok' ? 'sc-done' : nx.who === 'off' ? 'sc-off' : nx.who === 'us' ? 'sc-us' : 'sc-warn';
                   return (
                     <React.Fragment key={r.orderId}>
-                      <tr className={`rw ${o ? 'open' : ''}`} onClick={() => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }))}>
+                      <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
                         <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
-                        <td>{r.from}<div><b>{r.fromPoNo}</b></div>{r.oldPo && <div className="mut">Diverted — their old PO {r.oldPo.poNo} to {r.oldPo.vendorName}</div>}</td>
+                        <td>{r.from}<div><b>{r.fromPoNo}</b></div>{r.oldPos.length > 0 && <div className="mut">Diverted — their old PO{r.oldPos.length > 1 ? 's' : ''} {r.oldPos.map(x => `${x.poNo} (${x.vendorName})`).join(', ')}</div>}</td>
                         <td>{r.endClient || '—'}</td>
                         <td className="r">₹ {money(r.value)}{n(r.value) === 0 && <div className="mut">No value on their PO</div>}</td>
-                        <td onClick={e => e.stopPropagation()}>{r.vendorPos.length ? r.vendorPos.map(v => <div key={v.poNo}><b>{v.poNo}</b> · {v.vendorName} <span className="mut">{cap(v.status)}</span></div>) : r.oldPo ? <>{canPo && <button type="button" className="ot-b pri" disabled={carrying === r.orderId} onClick={() => carry(r)} title={`Same vendor, items and rates as the old PO ${r.oldPo.poNo}`}>{carrying === r.orderId ? 'Making…' : `Make vendor PO (from ${r.oldPo.poNo})`}</button>}</>
-                          : <span className="mut">Not yet — make it in PO › Order Pending</span>}</td>
-                        <td>{r.bills.length ? r.bills.map(b => <div key={b.billNo}>{b.billNo} · ₹ {money(b.value)}</div>) : <span className="mut">Not yet</span>}</td>
-                        <td><Steps names={Q_STEPS} done={qDone(r)} /><span className={`ot-st ${stCls(r.step)}`}>{r.step === 'vendorpo' ? 'Our vendor PO pending' : r.step === 'partnerbill' ? 'Material / our bill to them pending' : STEP[r.step] || r.step}</span>
+                        <td><Next {...nx} />
                           {r.changed && <div className="ot-chg" onClick={e => e.stopPropagation()}>{r.changed} <button type="button" className="ot-b" style={{ height: 24, marginTop: 4 }} onClick={() => seen(r)}>Checked</button></div>}</td>
+                        <td className="r" onClick={e => e.stopPropagation()}>
+                          {(r.toCarry || []).length > 0 && canPo && <button type="button" className="ot-b pri" disabled={carrying === r.orderId} onClick={() => carry(r)} title="Same vendor, items and rates as their old PO — one vendor PO for each">{carrying === r.orderId ? 'Making…' : `Make vendor PO${r.toCarry.length > 1 ? 's' : ''} (from ${r.toCarry.join(', ')})`}</button>}
+                        </td>
                       </tr>
-                      {o && <tr><td colSpan={7}>
+                      <tr className={`trk ${sc}`} onClick={tog}><td /><td colSpan={5}>{partTracks(r).map((t, i) => <Track key={i} steps={t} />)}</td></tr>
+                      {o && <tr className={`det ${sc}`}><td colSpan={6}>
                         <div className="ot-chain">
                           <Box title={`Their PO (${r.from || 'Prop'})`} ok>{r.fromPoNo}<div className="mut">{fdate(r.fromPoDate)}</div><div className="mut">For {r.endClient || 'their client'}</div></Box><Arr />
-                          {r.oldPo && <><div className="ot-box moved"><small>Their old vendor PO — moved to us</small>{r.oldPo.poNo}<div className="mut">{r.oldPo.vendorName}{r.oldPo.poDate ? ` · ${fdate(r.oldPo.poDate)}` : ''}</div><div className="mut">Its advance stays with {r.from || 'Prop'}</div></div><Arr /></>}
+                          {r.oldPos.length > 0 && <><div className="ot-box moved"><small>Their old vendor PO{r.oldPos.length > 1 ? 's' : ''} — moved to us</small>{r.oldPos.map(x => <div key={x.poNo} className="ln">{x.poNo}<div className="mut">{x.vendorName}{x.poDate ? ` · ${fdate(x.poDate)}` : ''}</div></div>)}<div className="mut">Advance stays with {r.from || 'Prop'}</div></div><Arr /></>}
                           <Box title="Our order" ok>{r.orderNo}<div className="mut">{cap(r.status)} · {r.qty} qty · ₹ {money(r.value)}</div></Box><Arr />
                           <Box title="Our vendor PO" ok={vpOk} wait={r.vendorPos.length > 0 && !vpOk}>{r.vendorPos.length ? r.vendorPos.map(v => <div key={v.poNo} className="ln">{v.poNo} · {v.vendorName}<div className="mut">{cap(v.status)} · {v.qty} qty · ₹ {money(v.value)}</div>{v.fromPoNo && <div className="mut">Replaces their PO {v.fromPoNo}</div>}</div>) : 'Not yet'}</Box><Arr />
                           <Box title="Material sent (DC)" ok={r.dcs.length > 0}>{r.dcs.length ? r.dcs.map(d => <div key={d.dcNo}>{d.dcNo} · {fdate(d.date)}</div>) : 'Not yet'}</Box><Arr />
@@ -385,17 +488,22 @@ export default function BetaOrderTracking() {
       {divert && (
         <div className="ot-ov" onMouseDown={e => { if (e.target === e.currentTarget) setDivert(null); }}>
           <div className="ot-dlg" role="dialog" aria-label="Divert to Partnership">
-            <div className="ot-dh">Divert PO {divert.po.poNo} ({divert.po.vendorName}) to the Partnership<button type="button" onClick={() => setDivert(null)} aria-label="Close">×</button></div>
+            <div className="ot-dh">Divert order {divert.row.orderNo} to the Partnership<button type="button" onClick={() => setDivert(null)} aria-label="Close">×</button></div>
             <div className="ot-db">
-              <p className="ot-hint">Enter the qty that the Partnership will now supply. What this vendor already supplied stays on PO {divert.po.poNo}. Any advance paid on it stays in this company.</p>
-              <table className="ot-tbl"><thead><tr><th>Item</th><th className="r">On this PO</th><th className="r">Can divert</th><th className="r">Divert qty</th></tr></thead>
-                <tbody>{divert.lines.map((l, i) => (
-                  <tr key={l.soLine}><td>{l.itemName}</td><td className="r">{l.poQty}</td><td className="r">{l.left}</td>
-                    <td className="r"><input type="number" min="0" max={l.left} value={l.qty} aria-label={`Divert qty of ${l.itemName}`}
-                      onChange={e => { const v = e.target.value; setDivert(x => ({ ...x, lines: x.lines.map((y, j) => (j === i ? { ...y, qty: v } : y)) })); }} /></td></tr>
-                ))}</tbody></table>
+              <p className="ot-hint">The whole order goes on ONE PO to the Partnership. Each vendor PO below moves to the Partnership as its own vendor PO (same vendor, items and rates). Lower a qty only if that vendor has already supplied it. Any advance paid stays in this company.</p>
+              {divert.groups.map((g, gi) => (
+                <div key={g.po.orderId} style={{ marginBottom: 12 }}>
+                  <div className="ot-sub">PO {g.po.poNo} — {g.po.vendorName}</div>
+                  <table className="ot-tbl"><thead><tr><th>Item</th><th className="r">On this PO</th><th className="r">Can move</th><th className="r">Move qty</th></tr></thead>
+                    <tbody>{g.lines.map((l, i) => (
+                      <tr key={l.soLine}><td>{l.itemName}</td><td className="r">{l.poQty}</td><td className="r">{l.left}</td>
+                        <td className="r"><input type="number" min="0" max={l.left} value={l.qty} aria-label={`Move qty of ${l.itemName} on PO ${g.po.poNo}`}
+                          onChange={e => { const v = e.target.value; setDivert(x => ({ ...x, groups: x.groups.map((h, k) => (k !== gi ? h : { ...h, lines: h.lines.map((y, j) => (j === i ? { ...y, qty: v } : y)) })) })); }} /></td></tr>
+                    ))}</tbody></table>
+                </div>
+              ))}
             </div>
-            <div className="ot-df"><button type="button" className="ot-b" onClick={() => setDivert(null)}>Cancel</button><button type="button" className="ot-b pri" onClick={goDivert}>Next — PO to Partnership</button></div>
+            <div className="ot-df"><button type="button" className="ot-b" onClick={() => setDivert(null)}>Cancel</button><button type="button" className="ot-b pri" onClick={goDivert}>Next — one PO to Partnership</button></div>
           </div>
         </div>
       )}
@@ -407,7 +515,7 @@ export default function BetaOrderTracking() {
             <div className="sb-body" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
               <POForm key={poFor.k} companyId={companyId} company={selectedCompany} vendors={vendors} orders={orders} pos={pos}
                 presetOrderId={poFor.orderId}
-                interco={{ margin: cfg?.margin ?? 5, vendorId: cfg?.vendorId, partnerName, divert: poFor.divert }}
+                interco={{ margin: cfg?.margin ?? 5, vendorId: cfg?.vendorId, partnerName, diverts: poFor.diverts }}
                 onClose={() => setPoFor(null)}
                 onSaved={(p, text) => { setPoFor(null); setNote({ text: `${text} Once another user approves it, the order is made in ${partnerName || 'the Partnership'} by itself.` }); setReload(x => x + 1); }} />
             </div>
