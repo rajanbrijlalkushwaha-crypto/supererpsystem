@@ -143,7 +143,116 @@ function onPoApproved(cid, poId, req) {
     // the PO remembers its Partnership order
     const cur = readFileJ(f) || po;
     saveJson(f, { ...cur, interco: { ...cur.interco, partnerCid: pcid, partnerSoId: String(orderId), partnerSoNo: orderNo } });
+    // a diverted order: the old vendor PO moves to the Partnership too (same vendor, items and rates — the Partnership's own number)
+    if (dv && dv.poId) carryVendorPo(cid, poId, pcid, orderId, req, { status: 'approved', byText });
   } catch (e) { console.error('[interco] onPoApproved:', e.message); }
+}
+
+/* ── next PO number of a company: the series used most in the PO date's year, e.g. EPS/PO/26-27/053 ── */
+function nextPoNo(pos, date) {
+  const fy = fyOf(date); const yy = `${String(fy).slice(2)}-${String(fy + 1).slice(2)}`;
+  const RE = /^(.*\/)(\d{2})-(\d{2})\/(\d+)$/; const seen = [];
+  [...pos].sort((a, b) => Number(a.orderId) - Number(b.orderId)).forEach(p => {
+    const m = String(p.poNo || p.poNumber || '').trim().match(RE);
+    if (m && m[4].length <= 4) seen.push({ prefix: m[1], yy: `${m[2]}-${m[3]}`, seq: parseInt(m[4], 10), width: m[4].length });
+  });
+  const thisYear = seen.filter(x => x.yy === yy); const cnt = {};
+  thisYear.forEach(x => { cnt[x.prefix] = (cnt[x.prefix] || 0) + 1; });
+  const prefix = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || (seen.length ? seen[seen.length - 1].prefix : 'EPS/PO/');
+  const mine = thisYear.filter(x => x.prefix === prefix);
+  const used = new Set(pos.map(p => low(p.poNo || p.poNumber)));
+  const width = Math.max(3, ...mine.map(x => x.width));
+  let seq = mine.reduce((s, x) => Math.max(s, x.seq), 0) + 1;
+  while (used.has(low(`${prefix}${yy}/${String(seq).padStart(width, '0')}`))) seq++;
+  return `${prefix}${yy}/${String(seq).padStart(width, '0')}`;
+}
+
+/* the vendor of the old PO in the Partnership: found by GSTIN (else name); not there → copied from Prop's vendor master */
+function partnerVendorOf(cid, pcid, old, byText) {
+  const all = jstore.readAll('Vendor', pcid);
+  const g = String(old.vendorGstin || '').toUpperCase().trim();
+  const hit = all.find(v => g && gstOf(v) === g && !isOff(v.status)) || all.find(v => low(v.vendorName) && low(v.vendorName) === low(old.vendorName) && !isOff(v.status));
+  if (hit) return hit;
+  const src = (old.vendorId && jstore.readOne('Vendor', cid, old.vendorId)) || {};
+  const vendorId = jstore.nextId('Vendor', pcid, 200001); const now = new Date().toISOString();
+  const rec = { ...src, vendorId, vendorCode: String(vendorId), vendorName: src.vendorName || old.vendorName || '', gstin: src.gstin || old.vendorGstin || '',
+    state: src.state || old.vendorState || '', address: src.address || old.vendorAddress || '', city: src.city || old.vendorCity || '', pincode: src.pincode || old.vendorPincode || '',
+    documents: [], status: 'approved', createdAt: now, updatedAt: now,
+    audit: [{ action: 'created', by: { name: `${byText} — vendor copied from ${readCo(cid).companyName || cid} (approved there)` }, at: now }] };
+  const safe = String(rec.vendorName).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  saveJson(path.join(ROOT, 'Database', 'Companies', pcid, 'Vendor', String(vendorId), `${vendorId}-${safe}.json`), rec);
+  return rec;
+}
+
+/* a diverted order: the Partnership's vendor PO for the qty moved from Prop's old vendor PO — same vendor, items, rates
+   and terms, the Partnership's own number, "against" the old PO. Prop's advance on the old PO stays with Prop.
+   status: 'approved' when made on the approval of Prop's PO; 'pending' when a user makes it (another user approves).
+   → { poId, poNo } or { error } */
+function carryVendorPo(cid, poId, pcid, soId, req, { status = 'pending', byText = '' } = {}) {
+  try {
+    const po = readFileJ(poFile(cid, poId)); const dv = po && po.interco && po.interco.divert;
+    if (!dv || !dv.poId) return { error: 'This order was not diverted from a vendor PO.' };
+    const old = readFileJ(poFile(cid, dv.poId)); if (!old) return { error: `The old PO ${dv.poNo} is not found in ${readCo(cid).companyName || 'Prop'}.` };
+    const so = readFileJ(soFile(pcid, soId)); if (!so || isOff(so.status)) return { error: 'The Partnership order is not found.' };
+    const vp = vendorPosOf(pcid, soId);
+    if (vp.length) return { error: `Vendor PO ${vp.map(p => p.poNo || p.orderId).join(', ')} is already made for this order.` };
+    const propCo = readCo(cid), partCo = readCo(pcid); const now = new Date().toISOString();
+    const by = byText || `${who(req).name} — from ${propCo.companyName || 'Prop'} PO ${dv.poNo}`;
+    // order line of the client (s) → line of the Partnership order (j), through Prop's PO to the Partnership
+    const jOf = {}; (po.items || []).forEach((it, j) => { if (Number.isInteger(it.soLine) && jOf[it.soLine] == null) jOf[it.soLine] = j; });
+    const items = [];
+    (dv.lines || []).forEach(l => {
+      let left = n(l.qty);
+      const mine = (old.items || []).filter(pl => (Number.isInteger(pl.soLine) ? pl.soLine === l.soLine : low(pl.itemName || pl.description) === low(l.itemName)));
+      mine.forEach(pl => {
+        if (left <= 0) return; const q = Math.min(left, n(pl.qty)); if (!(q > 0)) return; left -= q;
+        const { soLine, ...rest } = pl;
+        items.push({ ...rest, qty: q, ...(jOf[l.soLine] != null ? { soLine: jOf[l.soLine] } : {}) });
+      });
+    });
+    if (!items.length) return { error: `No lines of the old PO ${dv.poNo} match the diverted items.` };
+    const vendor = partnerVendorOf(cid, pcid, old, by);
+    const sub = r2(items.reduce((s, it) => { const g = n(it.qty) * n(it.rate); return s + g - g * Math.min(100, n(it.discount)) / 100; }, 0));
+    const gst = r2(items.reduce((s, it) => { const g = n(it.qty) * n(it.rate); return s + (g - g * Math.min(100, n(it.discount)) / 100) * n(it.gstPercent ?? it.gst) / 100; }, 0));
+    const intra = gstOf(partCo).slice(0, 2) && gstOf(partCo).slice(0, 2) === String(vendor.gstin || old.vendorGstin || '').toUpperCase().slice(0, 2);
+    const raw = r2(sub + gst), grand = Math.round(raw);
+    const pos = jstore.readAll('PurchaseOrder', pcid);
+    const orderId = jstore.nextId('PurchaseOrder', pcid, 400001);
+    const poDate = now.slice(0, 10); const poNo = nextPoNo(pos, poDate);
+    const dt = old.poDate ? old.poDate.split('-').reverse().join('-') : '';
+    // the commercial terms of the old PO (not its status, approvals, payments or files)
+    const KEEP = ['poType', 'purchasePerson', 'deliveryDate', 'incoterms', 'shippingAddr', 'dispatchMode', 'shipFromAddress', 'shipFromCity', 'shipFromState', 'shipFromPincode',
+      'shipFromVendorId', 'shipFromVendorName', 'transporterName', 'deliveryInstructions', 'contactPerson', 'mobile', 'email', 'contactPerson2', 'mobile2', 'email2',
+      'paymentTerms', 'paymentMode', 'billingTerms', 'creditLimit', 'dueDate', 'vendorRef', 'enquiryRef', 'quotationRef', 'quoteDate', 'freightTerms', 'vendorUnregistered',
+      'termsConditions', 'commercialTerms', 'clientScope', 'epsilonScope', 'vendorScope', 'scopeItems'];
+    const terms = {}; KEEP.forEach(k => { if (old[k] !== undefined) terms[k] = old[k]; });
+    const data = {
+      ...terms, orderId, status, poNo, poNumber: poNo, poDate,
+      vendorId: String(vendor.vendorId), vendorName: vendor.vendorName || old.vendorName, vendorGstin: vendor.gstin || old.vendorGstin || '',
+      vendorCode: String(vendor.vendorCode || vendor.vendorId), vendorState: vendor.state || old.vendorState || '', vendorAddress: vendor.address || old.vendorAddress || '',
+      vendorCity: vendor.city || old.vendorCity || '', vendorPincode: String(vendor.pincode || old.vendorPincode || ''),
+      linkedSalesOrderId: String(soId), deliveryAddr: po.deliveryAddr || old.deliveryAddr || '', deliveryAddress: po.deliveryAddr || old.deliveryAddress || '',
+      deliverySiteId: po.deliverySiteId || '', deliverySiteName: po.deliverySiteName || '',
+      items, charges: [], freightCharges: 0, packingCharges: 0, overallDiscount: 0,
+      subTotal: sub, totalGST: gst, cgst: intra ? r2(gst / 2) : 0, sgst: intra ? r2(gst - r2(gst / 2)) : 0, igst: intra ? 0 : gst, roundOff: r2(grand - raw), grandTotal: grand,
+      vendorNotes: `Against PO No. ${dv.poNo}${dt ? ` dated ${dt}` : ''} issued by ${propCo.companyName || 'us'} — this PO replaces it for the qty below. Any advance paid on that PO is settled with ${propCo.companyName || 'them'} and is not deducted here.${old.vendorNotes ? `\n${old.vendorNotes}` : ''}`,
+      internalNotes: `Moved from ${propCo.companyName || 'Prop'} PO ${dv.poNo} (diverted with their PO ${po.poNo} to us).`, notes: '',
+      attachments: [], documents: [], specFiles: [],
+      interco: { kind: 'carried', fromCid: cid, fromCompany: propCo.companyName || cid, fromPoId: String(dv.poId), fromPoNo: dv.poNo || '', viaPoNo: po.poNo || '' },
+      createdAt: now, updatedAt: now,
+      ...(status === 'approved' ? { approvedBy: by, approvedAt: now } : {}),
+      audit: [{ action: 'created', by: { name: by }, at: now }, ...(status === 'approved' ? [{ action: 'approved', by: { name: by }, at: now, from: 'pending', to: 'approved' }] : [])],
+    };
+    saveJson(poFile(pcid, orderId), data);
+    saveJson(soFile(pcid, soId), { ...so, interco: { ...(so.interco || {}), carriedPo: { poId: String(orderId), poNo } }, updatedAt: now });
+    const of = poFile(cid, dv.poId); const o2 = readFileJ(of) || old;
+    saveJson(of, { ...o2, updatedAt: now, audit: [...(Array.isArray(o2.audit) ? o2.audit : []), { action: 'carried', by: { name: by }, at: now, to: `${partCo.companyName || 'Partnership'} PO ${poNo}` }] });
+    if (status === 'pending') {
+      try { require('./notifications').notifyApprovers({ companyId: pcid, module: 'purchaseorder', recordId: orderId, recordLabel: `Purchase Order ${poNo} — ${data.vendorName}`,
+        message: `Purchase Order ${poNo} (${data.vendorName}) needs your approval`, link: '/purchase-order/pending', createdBy: who(req).name }); } catch { /* notify only */ }
+    }
+    return { poId: String(orderId), poNo };
+  } catch (e) { console.error('[interco] carryVendorPo:', e.message); return { error: e.message }; }
 }
 
 /* a Prop PO to the Partnership is cancelled / deleted: refused while the Partnership has vendor POs for it,
@@ -366,10 +475,12 @@ function trackingOf(cid) {
           const pb = psid ? partBills.filter(b => String(b.orderId) === String(psid)) : [];
           const myPb = pBills.filter(b => String(b.orderId) === String(p.orderId));
           return {
-            poId: String(p.orderId), poNo: p.poNo || '', poDate: p.poDate || '', status: p.status, value: n(p.grandTotal), margin: n(p.interco.margin),
-            diverted: p.interco.divert ? { poNo: p.interco.divert.poNo, vendorName: p.interco.divert.vendorName } : null,
+            poId: String(p.orderId), poNo: p.poNo || '', poDate: p.poDate || '', status: p.status, value: n(p.grandTotal), margin: n(p.interco.margin), qty: qOf(p),
+            diverted: p.interco.divert ? { poId: String(p.interco.divert.poId), poNo: p.interco.divert.poNo, poDate: p.interco.divert.poDate || '', vendorName: p.interco.divert.vendorName,
+              qty: (p.interco.divert.lines || []).reduce((a, l) => a + n(l.qty), 0), advanceLeft: adv[String(p.interco.divert.poId)] ? adv[String(p.interco.divert.poId)].left : 0 } : null,
             partnerSo: pso ? { orderId: String(pso.orderId), orderNo: pso.orderNo || '', status: pso.status, changed: pso.interco && pso.interco.changed ? pso.interco.changed.text : '' } : null,
-            vendorPos: vps.map(x => ({ poNo: x.poNo || String(x.orderId), vendorName: x.vendorName || '', status: x.status, value: n(x.grandTotal) })),
+            vendorPos: vps.map(x => ({ poNo: x.poNo || String(x.orderId), vendorName: x.vendorName || '', status: x.status, value: n(x.grandTotal), qty: qOf(x),
+              fromPoNo: x.interco && x.interco.kind === 'carried' ? x.interco.fromPoNo || '' : '' })),
             partnerBills: pb.map(b => ({ billNo: b.billNo || b.invoiceNo || b.billId || '', date: b.billDate || '', value: n(b.grandTotal) })),
             purchaseBills: myPb.map(b => ({ billNo: b.vendorBillNo || b.billNo || '', date: b.billDate || '', value: n(b.grandTotal), status: b.status })),
           };
@@ -400,6 +511,9 @@ function trackingOf(cid) {
       const pos = jstore.readAll('PurchaseOrder', cid).filter(p => !isOff(p.status));
       const bills = readBills(cid, 'sales').filter(billOk);
       const dcs = jstore.readAll('DeliveryChallan', cid).filter(d => !['cancelled', 'rejected', 'draft'].includes(low(d.status)));
+      const qOf = p => (p.items || []).reduce((a, it) => a + n(it.qty), 0);
+      const propPb = {};   // Prop company → its purchase bills (to show that Prop booked our bill)
+      const pbOf = pc => { if (!propPb[pc]) propPb[pc] = exists(pc) ? readBills(pc, 'purchase').filter(b => b.interco && b.interco.fromCid === cid) : []; return propPb[pc]; };
       out.partner = mySos.map(o => {
         const vps = pos.filter(p => String(p.linkedSalesOrderId) === String(o.orderId));
         const bs = bills.filter(b => String(b.orderId) === String(o.orderId));
@@ -408,8 +522,11 @@ function trackingOf(cid) {
         return {
           orderId: String(o.orderId), orderNo: o.orderNo || '', orderDate: o.orderDate || '', status: o.status, value: n(o.grandTotal),
           from: ic.fromCompany || '', fromPoNo: ic.fromPoNo || '', fromSoNo: ic.fromSoNo || '', endClient: ic.endClient || '', oldPo: ic.oldPo || null, changed: ic.changed ? ic.changed.text : '',
-          vendorPos: vps.map(p => ({ poNo: p.poNo || String(p.orderId), vendorName: p.vendorName || '', status: p.status, value: n(p.grandTotal) })),
-          bills: bs.map(b => ({ billNo: b.billNo || b.invoiceNo || '', date: b.billDate || '', value: n(b.grandTotal) })),
+          fromPoDate: ic.fromPoDate || '', qty: qOf(o),
+          vendorPos: vps.map(p => ({ poNo: p.poNo || String(p.orderId), vendorName: p.vendorName || '', status: p.status, value: n(p.grandTotal), qty: qOf(p),
+            fromPoNo: p.interco && p.interco.kind === 'carried' ? p.interco.fromPoNo || '' : '' })),
+          bills: bs.map(b => { const e = pbOf(ic.fromCid).find(x => String(x.interco.fromBillId) === String(b.billId));
+            return { billNo: b.billNo || b.invoiceNo || '', date: b.billDate || '', value: n(b.grandTotal), propEntry: e ? { billNo: e.billNo || '', status: e.status || '' } : null }; }),
           dcs: ds.map(d => ({ dcNo: d.dcNo || '', date: d.dcDate || '' })),
           step: isOff(o.status) ? 'cancelled' : !vps.length ? 'vendorpo' : !bs.length ? 'partnerbill' : 'done',
         };
@@ -511,6 +628,15 @@ router.get('/margin', (req, res) => {
 });
 
 /* POST /api/interco/seen-change — the Partnership has looked at Prop's change to an order */
+router.post('/carry-po', (req, res) => {
+  const pcid = tenant.cidNow(); const soId = String((req.body || {}).soId || '');
+  const so = readFileJ(soFile(pcid, soId));
+  const ic = so && so.interco; if (!ic || ic.kind !== 'from-partner' || !exists(ic.fromCid)) return res.status(400).json({ error: 'This order did not come from Prop.' });
+  const r = carryVendorPo(ic.fromCid, ic.fromPoId, pcid, soId, req, { status: 'pending' });
+  if (r.error) return res.status(400).json(r);
+  res.json({ success: true, ...r });
+});
+
 router.post('/seen-change', (req, res) => {
   const cid = tenant.cidNow(); const id = String((req.body || {}).orderId || '');
   const f = soFile(cid, id); const so = readFileJ(f);
