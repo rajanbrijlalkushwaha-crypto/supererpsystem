@@ -10,7 +10,8 @@ import { useAuth } from '../../context/AuthContext';
 import { printVendor } from './BetaVendorPrint';
 import GstFetch, { STATES } from './BetaGstFetch';
 import { BANKS } from './bankList';
-import { CSS, CF_CSS, STATUS, DOC_TYPES, MAX_MB, REG_TYPES, NO_GSTIN, blankContact, fileSize, dash, TEAL } from './BetaClients';
+import { CSS, CF_CSS, STATUS, DOC_TYPES, MAX_MB, REG_TYPES, NO_GSTIN, blankContact, fileSize, dash, TEAL } from './BetaClients';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const TABS = [
   { key: 'create',   label: 'Create Vendor' },
@@ -348,7 +349,7 @@ function CreateVendor({ companyId, onSaved, editVendor, onClose }) {
   const check = () => {
     const e = {};
     if (!v.vendorName.trim()) e.vendorName = 'Enter the vendor name';
-    if (v.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(v.gstin)) e.gstin = '15 characters, e.g. 24AAAFE1234K1Z5';
+    if (v.gstin && !GSTIN_CHECK.test(v.gstin)) e.gstin = 'Not a valid GSTIN — check the 15 characters (e.g. 24AAAFE1234K1Z5)';
     if (v.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v.pan)) e.pan = '10 characters, e.g. AAAFE1234K';
     if (v.gstin && v.pan && v.gstin.length === 15 && v.gstin.slice(2, 12) !== v.pan) e.pan = 'PAN does not match the GSTIN';
     if (v.pincode && v.pincode.length !== 6) e.pincode = 'Pincode must be 6 digits';

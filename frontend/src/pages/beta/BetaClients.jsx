@@ -11,7 +11,8 @@ import { can } from '../../utils/permissions';
 import { legalNoteHtml } from '../../utils/printFont';
 import { brandLine } from '../../utils/printBranding';
 import GstFetch, { STATES } from './BetaGstFetch';
-import { previewHtml } from './printKit';
+import { previewHtml } from './printKit';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 export const TEAL = '#03444f';
 export const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -808,7 +809,7 @@ function CreateClient({ companyId, onSaved, editClient, onClose }) {
   const check = () => {
     const e = {};
     if (!v.clientName.trim()) e.clientName = 'Enter the customer name';
-    if (v.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(v.gstin)) e.gstin = '15 characters, e.g. 24AAAFE1234K1Z5';
+    if (v.gstin && !GSTIN_CHECK.test(v.gstin)) e.gstin = 'Not a valid GSTIN — check the 15 characters (e.g. 24AAAFE1234K1Z5)';
     if (v.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v.pan)) e.pan = '10 characters, e.g. AAAFE1234K';
     if (v.gstin && v.pan && v.gstin.length === 15 && v.gstin.slice(2, 12) !== v.pan) e.pan = 'PAN does not match the GSTIN';
     if (v.pincode && v.pincode.length !== 6) e.pincode = 'Pincode must be 6 digits';

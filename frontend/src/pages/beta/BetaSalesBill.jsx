@@ -14,6 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { addonsOf, addonFill } from './BetaDispatch';
 import { addonOwner } from './addonLink';
 import { sitesOf, siteLines, siteAddr, SitePicker } from './deliverySites';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -614,7 +615,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
     if (!head.billNo.trim()) return setMsg({ k: 'err', t: 'Enter the bill number.' });
     if (dupe) return setMsg({ k: 'err', t: `Bill no. ${head.billNo} is already used (${dupe.billId}).` });
     if (!head.billDate) return setMsg({ k: 'err', t: 'Enter the bill date.' });
-    const gstRe = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+    const gstRe = GSTIN_CHECK;
     if (ad.partyGstin && !gstRe.test(ad.partyGstin)) return setMsg({ k: 'err', t: 'Bill To GSTIN is not valid (15 characters, e.g. 27ABCDE1234F1Z5).' });
     if (ad.shipToGstin && !gstRe.test(ad.shipToGstin)) return setMsg({ k: 'err', t: 'Ship To GSTIN is not valid (15 characters, e.g. 27ABCDE1234F1Z5).' });
     if (Object.keys(calc.errs).length) return setMsg({ k: 'err', t: 'Some bill quantities are more than what is pending — see the red boxes.' });

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { Svg } from '../../components/ui/Icon';
 import { startHelperOnThisPC, waitHelperOnline, HelperBox } from './BetaDC';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -34,7 +35,7 @@ export const gstAddress = text => {
   return { address: parts.join(', '), city: city ? title(city) : '', state, pincode };
 };
 
-const gstValid = g => /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(g || '');
+const gstValid = g => GSTIN_CHECK.test(g || '');
 
 const CSS = `
 .cf-fetch { position:relative; z-index:1; display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 14px; border:0; border-radius:2px; background:#F79009; color:#fff;

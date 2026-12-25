@@ -8,9 +8,10 @@ import { Svg } from '../../components/ui/Icon';
 import { useClearSel } from './BetaSales';
 import { STATE_NAMES, stateCode } from './BetaEwayJson';
 import { words, hit } from './BetaAccKit';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const TYPES = ['Factory', 'Workshop', 'Job work (vendor)', 'Warehouse', 'Site'];
-const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const GSTIN_RE = GSTIN_CHECK;
 
 /* one line of the address, for lists and prints */
 export const locAddress = l => [l.address, l.address2, l.city, l.district && l.district !== l.city ? l.district : '', l.state, l.pincode].map(x => String(x || '').trim()).filter(Boolean).join(', ');

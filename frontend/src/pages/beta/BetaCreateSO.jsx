@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Svg } from '../../components/ui/Icon';
 import { TermsRows, PAY_SUGGEST, standardTerms, cleanTerms } from './BetaTerms';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -603,9 +604,9 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
     if (!v.orderNo.trim()) e.orderNo = 'Enter the order no.';
     else if (orders.some(o => String(o.orderNo || '').trim().toLowerCase() === v.orderNo.trim().toLowerCase() && String(o.orderId) !== String(editOrder?.orderId))) e.orderNo = 'This order no. is already used';
     if (!v.orderDate) e.orderDate = 'Enter the order date';
-    const gstRe = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
-    if (v.billGstin && !gstRe.test(v.billGstin)) e.billGstin = 'GSTIN must be 15 characters';
-    if (!sameShip && v.shipGstin && !gstRe.test(v.shipGstin)) e.shipGstin = 'GSTIN must be 15 characters';
+    const gstRe = GSTIN_CHECK;
+    if (v.billGstin && !gstRe.test(v.billGstin)) e.billGstin = 'Not a valid GSTIN — check the 15 characters';
+    if (!sameShip && v.shipGstin && !gstRe.test(v.shipGstin)) e.shipGstin = 'Not a valid GSTIN — check the 15 characters';
     const filled = items.filter(it => it.description.trim());
     if (!filled.length) e.items = 'Add at least one product';
     items.forEach((it, i) => {

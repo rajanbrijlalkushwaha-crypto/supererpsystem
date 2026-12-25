@@ -12,7 +12,8 @@ import { PX_CSS } from './BetaPurchaseParts';
 import { ACC_CSS } from './BetaAccKit';
 import { BK_CSS, fyName, fyRange, fyStartYear, today, dmy, amt, amtZ, r2, printReport, excel } from './BetaBooksLib';
 import Gst3BCompare from './Gst3BCompare';
-import { vendorCode, withCode } from './vendorCode';
+import { vendorCode, withCode } from './vendorCode';
+import { GSTIN_CHECK } from '../../utils/gstin';
 
 const STATES = { '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh',
   10: 'Bihar', 11: 'Sikkim', 12: 'Arunachal Pradesh', 13: 'Nagaland', 14: 'Manipur', 15: 'Mizoram', 16: 'Tripura', 17: 'Meghalaya', 18: 'Assam', 19: 'West Bengal', 20: 'Jharkhand',
@@ -21,7 +22,7 @@ const STATES = { '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punja
 const norm = s => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z]/g, '');
 const CODE_BY_NAME = Object.fromEntries(Object.entries(STATES).map(([c, nm]) => [norm(nm), String(c).padStart(2, '0')]));
 Object.assign(CODE_BY_NAME, { orissa: '21', pondicherry: '34', jammuandkashmir: '01', damananddiu: '26', dadraandnagarhaveli: '26', uttaranchal: '05', newdelhi: '07' });
-const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const GSTIN_RE = GSTIN_CHECK;
 const posOf = (gstin, state) => { const g = String(gstin || '').trim().toUpperCase(); if (GSTIN_RE.test(g)) return g.slice(0, 2); return CODE_BY_NAME[norm(state)] || ''; };
 const posText = c => (c ? `${c}-${STATES[+c] || STATES[c] || ''}` : '');
 const B2CL_LIMIT = 100000;   // inter-state B2C invoices above ₹1 lakh go invoice-wise (from Aug 2024)
