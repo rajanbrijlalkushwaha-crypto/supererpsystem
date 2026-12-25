@@ -7,6 +7,28 @@ const jstore  = require('./json-store');
 const companyDir      = (companyId) => path.join(ROOT, 'Database', 'Companies', companyId);
 const companyJsonPath = (companyId) => path.join(companyDir(companyId), 'company.json');
 const companyLogoDir  = (companyId) => path.join(companyDir(companyId), 'logo');
+const companyBankDir  = (companyId) => path.join(companyDir(companyId), 'bank');
+/* the bank's cancelled cheque and payment QR (images) — printed with the sales order / bill / PI */
+const BANK_FILES = { cheque: 'chequeFileName', qr: 'qrFileName' };
+const coFiles = upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'cheque', maxCount: 1 }, { name: 'qr', maxCount: 1 }]);
+const fileOf = (req, k) => (req.files && req.files[k] && req.files[k][0]) || null;
+/* save / remove the cheque and QR images; returns the file names to keep in company.json */
+function bankFiles(req, companyId, prev = {}) {
+  const out = {};
+  Object.entries(BANK_FILES).forEach(([k, field]) => {
+    const up = fileOf(req, k);
+    if (up) {
+      if (!/^image\//.test(up.mimetype || '')) throw new Error(`The ${k === 'qr' ? 'QR code' : 'cancelled cheque'} must be an image (JPG / PNG).`);
+      const ext = (path.extname(up.originalname || '').toLowerCase().match(/^\.(png|jpe?g|webp|gif)$/) || ['.png'])[0];
+      const name = `${k}-${Date.now()}${ext}`;
+      fs.mkdirSync(companyBankDir(companyId), { recursive: true });
+      fs.writeFileSync(path.join(companyBankDir(companyId), name), up.buffer);
+      out[field] = name;
+    } else if (String(req.body[`remove_${k}`]) === 'true') out[field] = '';
+    else out[field] = prev[field] || '';
+  });
+  return out;
+}
 const db = require('../db');
 
 const router = express.Router();
@@ -33,6 +55,8 @@ const toApiRow = r => ({
   bankBranch:   r.bank_branch || r.bankBranch,
   // court jurisdiction printed on documents (city / district) — kept in the company JSON
   jurisdiction: r.jurisdiction != null ? r.jurisdiction : ((jstore.readOneCompany(r.id || r.companyId) || {}).jurisdiction || ''),
+  chequeFileName: r.chequeFileName != null ? r.chequeFileName : ((jstore.readOneCompany(r.id || r.companyId) || {}).chequeFileName || ''),
+  qrFileName: r.qrFileName != null ? r.qrFileName : ((jstore.readOneCompany(r.id || r.companyId) || {}).qrFileName || ''),
   isDefault:    r.is_default !== undefined ? !!r.is_default : !!r.isDefault,
   logoFileName: r.logo_file || r.logoFileName || '',
   createdAt:    r.created_at || r.createdAt,
@@ -52,7 +76,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST - Create company
-router.post('/', upload.single('logo'), async (req, res) => {
+router.post('/', coFiles, async (req, res) => {
   try {
     const { companyName, address, city, state, pincode, gstin, pan, email, phone, website, bankName, bankAccount, bankIfsc, bankBranch, isDefault, jurisdiction } = req.body;
 
@@ -67,7 +91,8 @@ router.post('/', upload.single('logo'), async (req, res) => {
     }
 
     let logoFile = '';
-    if (req.file) {
+    if (fileOf(req, 'logo')) {
+      req.file = fileOf(req, 'logo');
       logoFile = req.file.originalname;
       const logoDir = companyLogoDir(companyId);
       fs.mkdirSync(logoDir, { recursive: true });
@@ -86,7 +111,7 @@ router.post('/', upload.single('logo'), async (req, res) => {
     saveJson(companyJsonPath(companyId), {
       companyId, companyName, address, city, state, pincode, gstin, pan,
       email, phone, website, bankName, bankAccount, bankIfsc, bankBranch, jurisdiction: String(jurisdiction || '').trim(),
-      isDefault: isDefault === 'true', logoFileName: logoFile,
+      isDefault: isDefault === 'true', logoFileName: logoFile, ...bankFiles(req, companyId),
       createdAt: now, updatedAt: now,
     });
 
@@ -107,7 +132,7 @@ router.post('/', upload.single('logo'), async (req, res) => {
 });
 
 // PUT - Update company
-router.put('/:companyId', ownOnly, upload.single('logo'), async (req, res) => {
+router.put('/:companyId', ownOnly, coFiles, async (req, res) => {
   try {
     const { companyId } = req.params;
     const { companyName, address, city, state, pincode, gstin, pan, email, phone, website, bankName, bankAccount, bankIfsc, bankBranch, isDefault, jurisdiction } = req.body;
@@ -123,7 +148,8 @@ router.put('/:companyId', ownOnly, upload.single('logo'), async (req, res) => {
       logoFile = existing.logoFileName || '';
     }
 
-    if (req.file) {
+    if (fileOf(req, 'logo')) {
+      req.file = fileOf(req, 'logo');
       logoFile = req.file.originalname;
       const logoDir = companyLogoDir(companyId);
       fs.mkdirSync(logoDir, { recursive: true });
@@ -150,7 +176,7 @@ router.put('/:companyId', ownOnly, upload.single('logo'), async (req, res) => {
       ...prev,
       companyId, companyName, address, city, state, pincode, gstin, pan,
       email, phone, website, bankName, bankAccount, bankIfsc, bankBranch, jurisdiction: jurisdiction != null ? String(jurisdiction).trim() : (prev.jurisdiction || ''),
-      isDefault: isDefault === 'true', logoFileName: logoFile, locations,
+      isDefault: isDefault === 'true', logoFileName: logoFile, locations, ...bankFiles(req, companyId, prev),
       updatedAt: new Date().toISOString(),
     });
 
@@ -206,6 +232,18 @@ router.get('/logo/:fileName', (req, res) => {
     if (fp) res.sendFile(path.resolve(fp), { cacheControl: false, headers: { 'Cache-Control': 'private, max-age=600, stale-while-revalidate=604800' } });
     else res.status(404).json({ error: 'Logo not found' });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// GET /api/companies/bankfile/:kind?companyId= — the cancelled cheque / QR image of the login's own company
+router.get('/bankfile/:kind', (req, res) => {
+  const field = BANK_FILES[req.params.kind];
+  const companyId = String(req.query.companyId || '').replace(/[^A-Za-z0-9]/g, '');
+  if (!field || !companyId) return res.status(400).json({ error: 'kind and companyId required' });
+  if (String(companyId) !== String(req.authUser && req.authUser.companyId)) return res.status(403).json({ error: 'This login is for another company.' });
+  const name = (jstore.readOneCompany(companyId) || {})[field];
+  const fp = name && path.join(companyBankDir(companyId), path.basename(name));
+  if (!fp || !fs.existsSync(fp)) return res.status(404).json({ error: 'Not uploaded' });
+  res.sendFile(path.resolve(fp));
 });
 
 module.exports = router;

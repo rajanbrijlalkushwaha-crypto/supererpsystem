@@ -6,7 +6,7 @@ import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
 import { termsHtml } from './BetaTerms';
 import { withAddons, askAddons } from './addonLink';
-import { previewFrame, previewPdf, previewProgress, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine } from './printKit';
+import { previewFrame, previewPdf, previewProgress, withTeal, signHtml, prodText, finalPdf, partyMeta, jurLine, bankImgData, qrHtml, chequeToggle, withChequePage } from './printKit';
 
 const n = v => parseFloat(v) || 0;
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -34,6 +34,7 @@ export async function printSO({ order, company, user, addons: aoGiven }) {
       logo = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
     } catch { logo = ''; }
   }
+  const qr = await bankImgData(co, 'qr');   // the company bank's payment QR, beside the bank details
   const items = (o.items || []).filter(it => it && nameOf(it));
   const chAll = (o.charges || []).filter(c => c && n(c.amount));
   const chGst = chAll.filter(c => !c.withoutGst), chPlain = chAll.filter(c => c.withoutGst);
@@ -48,12 +49,16 @@ export async function printSO({ order, company, user, addons: aoGiven }) {
   const gst = n(o.totalGST) || r2(prodGst + chGstAmt);
   const plain = r2(chPlain.reduce((s, c) => s + n(c.amount), 0));
   const total = n(o.grandTotal) || r2(taxable + gst + plain);
-  const intra = n(o.cgst) || n(o.sgst) ? true : n(o.igst) ? false : (() => {
-    const a = key(co.state), b = key(o.customerState);
+  /* CGST + SGST only when the client is in our state, IGST for another state — worked out from the states (then the
+     GSTIN state codes); the split saved on the order is used only when neither tells (an old order may have it wrong) */
+  const bySt = (() => {
+    const a = key(co.state), b = key(o.customerState || o.billToState || o.shipToState);
     if (a && b) return a === b;
     const g1 = String(co.gstin || '').slice(0, 2), g2 = String(o.customerGstin || '').slice(0, 2);
-    return !!(g1 && g2 && g1 === g2);
+    return g1 && g2 ? g1 === g2 : null;
   })();
+  const intra = bySt !== null ? bySt : n(o.cgst) || n(o.sgst) ? true : !n(o.igst);
+  const savedOk = intra ? !!(n(o.cgst) || n(o.sgst)) : !!n(o.igst);   // the saved split matches — print its amounts
   // a charge as % of the product value: the % typed on the order, else worked out from its amount
   const chPct = c => {
     const p = c.mode === 'pct' && n(c.pct) > 0 ? n(c.pct) : (prodValue > 0 ? n(c.amount) / prodValue * 100 : 0);
@@ -178,7 +183,7 @@ tr.gt td { font-weight:bold; font-size:10pt; border-top:1px solid #000 !importan
     <tr class="gt"><td colspan="${NCOL - 1}" class="r">Product Value</td><td class="r">${amt(prodValue)}</td></tr>
     ${chGst.map(c => sumLine(chLabel(c), amt(c.amount))).join('')}
     ${chGst.length ? sumLine('Total Taxable Value', amt(taxable), 'st') : ''}
-    ${intra ? sumLine('Add: CGST', amt(n(o.cgst) || gst / 2)) + sumLine('Add: SGST', amt(n(o.sgst) || gst - r2(gst / 2))) : sumLine('Add: IGST', amt(n(o.igst) || gst))}
+    ${intra ? sumLine('Add: CGST', amt(savedOk ? n(o.cgst) : r2(gst / 2))) + sumLine('Add: SGST', amt(savedOk ? n(o.sgst) : gst - r2(gst / 2))) : sumLine('Add: IGST', amt(savedOk ? n(o.igst) : gst))}
     ${chPlain.map(c => sumLine(`Add: ${esc(c.description || c.chargeType || 'Other')} <span class="mut">(without GST)</span>`, amt(c.amount))).join('')}
     <tr class="gt"><td colspan="${NCOL - 1}" class="r">ORDER VALUE</td><td class="r">₹ ${amt(total)}</td></tr>
     <tr><td colspan="${NCOL}" class="words">Amount (in words): <b>INR ${esc(inWords(total).replace(' Rupees', ''))}</b></td></tr>
@@ -212,6 +217,12 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
   <tr><td class="pre">${nl(o.termsConditions || o.customerNotes)}</td></tr>
 </tbody></table>` : ''}
 
+${co.bankName || co.bankAccount ? `<!-- our bank details (Admin → Company) -->
+<table><tbody>
+  <tr class="sec"><td>Our Bank Details</td></tr>
+  <tr><td><div style="display:flex;gap:10px;align-items:center"><div style="flex:1">Account Name: <b>${esc(co.companyName || '')}</b> &nbsp;|&nbsp; Bank: <b>${esc(co.bankName || '')}</b><br>A/c No.: <b>${esc(co.bankAccount || '')}</b> &nbsp;|&nbsp; IFSC: <b>${esc(co.bankIfsc || '')}</b>${co.bankBranch ? ` &nbsp;|&nbsp; Branch: <b>${esc(co.bankBranch)}</b>` : ''}</div>${qrHtml(qr)}</div></td></tr>
+</tbody></table>` : ''}
+
 <!-- signatures: client acceptance | company -->
 <table class="sig">
   <colgroup><col style="width:45%"><col></colgroup>
@@ -232,7 +243,7 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
   fr.style.cssText = 'position:fixed;left:-10000px;top:0;width:194mm;height:281mm;border:0;visibility:hidden';
   document.body.appendChild(fr);
   const w = fr.contentWindow;
-  w.document.open(); w.document.write(html); w.document.close();
+  w.document.open(); w.document.write(await withChequePage(html, co)); w.document.close();
   await new Promise(r => setTimeout(r, 400));
   fillPage(w.document);
 
@@ -243,6 +254,7 @@ ${o.termsConditions || o.customerNotes ? `<!-- terms -->
   const meta = {
     sign: o.orderId ? { type: 'salesOrder', id: o.orderId, perm: 'salesOrder' } : null,
     reprint: () => printSO({ order, company, user, addons: showAo }),
+    toggles: chequeToggle(co),
     mail: {
       subject: `Order Acceptance – ${o.customerPO ? `Your PO ${poRef}` : `Our SO ${o.orderNo || o.orderId}`} – ${prodText(names)}`,
       message: `Dear ${contact || 'Sir / Madam'},\n\nThank you for your purchase order${o.customerPO ? ` no. ${poRef}` : ''}. We are pleased to confirm that we have accepted it, and it is booked with us as Sales Order ${o.orderNo || o.orderId}.\n\nThe order acceptance is attached. Please check the items, quantities, prices and delivery date, and let us know within 2 days if anything needs to be corrected.`,

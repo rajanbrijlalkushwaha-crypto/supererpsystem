@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { brandLine } from '../../utils/printBranding';
 import { fillBody } from './BetaDCPrint';
 import { Svg } from '../../components/ui/Icon';
-import { previewFrame, prodText, partyMeta, jurLine } from './printKit';
+import { previewFrame, prodText, partyMeta, jurLine, bankImgData, qrHtml, chequeToggle, chequePage, chequeCss } from './printKit';
 import { withAddons, askAddons } from './addonLink';
 
 const TEAL = '#03444f';
@@ -636,6 +636,8 @@ export async function printPI(pi, company, companyId, user, aoGiven) {
       logo = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(b); });
     } catch { logo = ''; }
   }
+  // the company bank's payment QR beside the bank details; the cancelled cheque page when ticked on the preview
+  const [qr, chq] = await Promise.all([bankImgData(co, 'qr'), chequePage(co)]);
 
   // PI split: saved breakup, or (older PIs on the grand total) the order's own taxable : GST ratio
   let bk = pi.breakup;
@@ -861,10 +863,11 @@ tr.net td { font-weight:bold; font-size:12pt; padding:6px 6px !important; backgr
   <colgroup><col style="width:56%"><col></colgroup>
   <tbody><tr>
     <td><div class="lbl">Company's Bank Details</div>
-      <table class="kv"><tr><td>Bank Name</td><td>:</td><td><b>${esc(co.bankName || '—')}</b></td></tr>
+      <div style="display:flex;gap:6px;align-items:flex-start"><table class="kv" style="flex:1"><tr><td>Bank Name</td><td>:</td><td><b>${esc(co.bankName || '—')}</b></td></tr>
         <tr><td>A/c No.</td><td>:</td><td><b>${esc(co.bankAccount || co.accountNo || '—')}</b></td></tr>
         <tr><td>IFS Code</td><td>:</td><td><b>${esc(co.bankIfsc || co.ifsc || '—')}</b></td></tr>
         <tr><td>A/c Name</td><td>:</td><td><b>${esc(co.companyName || '')}</b></td></tr></table>
+      ${qrHtml(qr)}</div>
       ${pi.remarks ? `<div style="margin-top:4px"><span class="lbl">Remarks:</span> ${esc(pi.remarks)}</div>` : ''}
       <div class="lbl" style="margin-top:5px">Declaration</div>
       <div class="mut">This Proforma Invoice is issued for payment as per the agreed terms; it is not a tax invoice. Please quote PI No. ${esc(pi.piNo || pi.piId)} with your payment.</div></td>
@@ -896,10 +899,13 @@ tr.net td { font-weight:bold; font-size:12pt; padding:6px 6px !important; backgr
       if (pageH > 0 && h > pageH && pageH / h >= 0.75) doc.body.style.zoom = String(Math.floor(pageH / h * 1000) / 1000);
       else if (h <= pageH) fillBody(doc, 283);   // shorter than a page → the blank row grows so it fills the A4 sheet
     } catch { /* print as is */ }
+    // the cancelled cheque as the last page — added after the page is measured, so it does not shrink the PI
+    if (chq) { try { const st = w.document.createElement('style'); st.textContent = chequeCss; w.document.head.appendChild(st); w.document.body.insertAdjacentHTML('beforeend', chq); } catch { /* without it */ } }
     const poRef = [o.customerPO, o.poDate && `dt. ${d(o.poDate)}`].filter(Boolean).join(' ');
     previewFrame(fr, undefined, {   // the preview: Sign · Email · Save PDF · Print
       sign: pi.piId ? { type: 'proforma', id: pi.piId, perm: 'salesBill' } : null,
       reprint: () => printPI(pi, company, companyId, user, showAo),
+      toggles: chequeToggle(co),
       to: o.billToEmail || o.email || undefined,
       mail: {
         subject: `Proforma Invoice ${pi.piNo || pi.piId} for payment${o.customerPO ? ` – your PO ${poRef}` : ''} – ${prodText(items.map(it => it.description || it.material || it.itemName))}`,

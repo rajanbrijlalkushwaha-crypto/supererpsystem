@@ -13,6 +13,9 @@ const Companies = () => {
   const [form, setForm] = useState(emptyForm());
   const [editId, setEditId] = useState(null);
   const [logo, setLogo] = useState(null);
+  // the bank's cancelled cheque and payment QR (images, printed with the sales order / bill / PI); { file, remove, had }
+  const [bankImg, setBankImg] = useState({ cheque: {}, qr: {} });
+  const setImg = (k, v) => setBankImg(b => ({ ...b, [k]: { ...b[k], ...v } }));
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -42,6 +45,7 @@ const Companies = () => {
       Object.entries(form).forEach(([k, v]) => fd.append(k, v));
       fd.append('locations', JSON.stringify(locations.filter(x => x.name.trim())));
       if (logo) fd.append('logo', logo);
+      ['cheque', 'qr'].forEach(k => { if (bankImg[k].file) fd.append(k, bankImg[k].file); else if (bankImg[k].remove) fd.append(`remove_${k}`, 'true'); });
       if (editId) {
         await axios.put(`/api/companies/${editId}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
         setMessage('Company updated successfully.');
@@ -49,7 +53,7 @@ const Companies = () => {
         await axios.post('/api/companies', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
         setMessage('Company created successfully.');
       }
-      setForm(emptyForm()); setEditId(null); setLogo(null); setShowForm(false); setLocations([]);
+      setForm(emptyForm()); setEditId(null); setLogo(null); setBankImg({ cheque: {}, qr: {} }); setShowForm(false); setLocations([]);
       fetchCompanies(); refreshCompanies();
     } catch (err) { setMessage('Error: ' + err.message); }
     finally { setLoading(false); }
@@ -58,6 +62,7 @@ const Companies = () => {
   const handleEdit = (co) => {
     setForm({ companyName: co.companyName || '', address: co.address || '', city: co.city || '', state: co.state || 'Gujarat', pincode: co.pincode || '', gstin: co.gstin || '', pan: co.pan || '', email: co.email || '', phone: co.phone || '', website: co.website || '', jurisdiction: co.jurisdiction || '', bankName: co.bankName || '', bankAccount: co.bankAccount || '', bankIfsc: co.bankIfsc || '', bankBranch: co.bankBranch || '', isDefault: co.isDefault || false });
     setLocations(Array.isArray(co.locations) ? co.locations.map(x => ({ name: x.name || '', type: x.type === 'Factory' ? 'Factory' : 'Store', address: x.address || '' })) : []);
+    setBankImg({ cheque: { had: co.chequeFileName || '' }, qr: { had: co.qrFileName || '' } });
     setEditId(co.companyId);
     setShowForm(true);
     setMessage('');
@@ -81,7 +86,7 @@ const Companies = () => {
           <span className="count-badge">{companies.length}</span>
         </h2>
         <div className="client-list-actions">
-          <button className="add-button" style={{ marginTop: 0 }} onClick={() => { setForm(emptyForm()); setEditId(null); setShowForm(true); setMessage(''); }}>
+          <button className="add-button" style={{ marginTop: 0 }} onClick={() => { setForm(emptyForm()); setEditId(null); setBankImg({ cheque: {}, qr: {} }); setShowForm(true); setMessage(''); }}>
             + Add Company
           </button>
         </div>
@@ -184,6 +189,14 @@ const Companies = () => {
                   <label>Branch Name</label>
                   <input type="text" name="bankBranch" value={form.bankBranch} onChange={handleInput} />
                 </div>
+                {[['cheque', 'Cancelled Cheque (image)'], ['qr', 'Payment QR Code (image)']].map(([k, lbl]) => (
+                  <div className="form-group" key={k}>
+                    <label>{lbl}</label>
+                    <input type="file" accept="image/*" onChange={e => setImg(k, { file: e.target.files[0] || null, remove: false })} />
+                    {bankImg[k].had && !bankImg[k].file && <span style={{ fontSize: 11.5, color: bankImg[k].remove ? '#B42318' : '#067647', marginTop: 3 }}>
+                      {bankImg[k].remove ? 'Will be removed on save' : 'Uploaded ✓'}{' '}
+                      <button type="button" className="cancel-btn" style={{ fontSize: 10.5, padding: '1px 8px' }} onClick={() => setImg(k, { remove: !bankImg[k].remove })}>{bankImg[k].remove ? 'Keep' : 'Remove'}</button></span>}
+                  </div>))}
               </div>
               <div className="form-row full">
                 <div className="form-group" style={{ flexDirection: 'row', alignItems: 'center', gap: '10px' }}>

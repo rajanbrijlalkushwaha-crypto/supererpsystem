@@ -31,6 +31,53 @@ export function logoData(co) {
   return LOGOS.get(k);
 }
 
+/* the company bank's payment QR / cancelled cheque (Admin → Company) as a data URL — kept for the session like the logo */
+export function bankImgData(co, kind) {
+  const name = co && (kind === 'qr' ? co.qrFileName : co.chequeFileName);
+  if (!name) return Promise.resolve('');
+  const k = `bank|${co.companyId}|${name}`;
+  if (!LOGOS.has(k)) {
+    LOGOS.set(k, (async () => {
+      try {
+        const b = (await axios.get(`/api/companies/bankfile/${kind}`, { params: { companyId: co.companyId, f: name }, responseType: 'blob' })).data;
+        const u = await new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => res(''); rd.readAsDataURL(b); });
+        if (!u) LOGOS.delete(k);
+        return u;
+      } catch { LOGOS.delete(k); return ''; }
+    })());
+  }
+  return LOGOS.get(k);
+}
+/* "Cancelled cheque" tick on the preview bar of the sales order / bill / PI (remembered); the cheque then prints as the last page */
+const CHQ_KEY = 'print-cancelled-cheque';
+export const chequeOn = () => { try { return localStorage.getItem(CHQ_KEY) === '1'; } catch { return false; } };
+export const chequeToggle = co => (co && co.chequeFileName ? [{ label: 'Cancelled cheque', on: chequeOn(), set: v => { try { localStorage.setItem(CHQ_KEY, v ? '1' : '0'); } catch { /* storage blocked */ } } }] : []);
+/* the QR beside the bank details */
+export const qrHtml = qr => (qr ? `<div style="text-align:center;font-size:8.5px;font-weight:700;line-height:1.2"><img src="${qr}" alt="Payment QR" style="width:24mm;height:24mm;object-fit:contain;display:block;margin:0 auto 1px">Scan to pay</div>` : '');
+/* adds the cancelled cheque page (when ticked and uploaded) at the end of a printed document */
+const CHQ_CSS = '.pb { break-before:page; page-break-before:always; } @media screen { .pb { margin:8mm -8mm 0; border-top:10px solid #E4E7EC; padding:8mm 8mm 0; } }';
+export const chequeCss = CHQ_CSS;
+export async function chequePage(co) {
+  if (!co || !co.chequeFileName || !chequeOn()) return '';
+  const img = await bankImgData(co, 'cheque');
+  if (!img) return '';
+  const row = (k, v) => (v ? `<tr><td style="padding:3px 10px 3px 0;color:#475467">${k}</td><td style="padding:3px 0"><b>${escH(v)}</b></td></tr>` : '');
+  const page = `<div class="pb chq-pg" style="font-family:Arial, sans-serif;font-size:12px;color:#000">
+  <div style="font-size:15px;font-weight:800;letter-spacing:.5px;border-bottom:1.5px solid #000;padding-bottom:5px;margin-bottom:10px">BANK DETAILS — ${escH(String(co.companyName || '').toUpperCase())}</div>
+  <table style="border-collapse:collapse;margin-bottom:12px">${row('Account name', co.companyName)}${row('Bank', co.bankName)}${row('Account no.', co.bankAccount)}${row('IFSC', co.bankIfsc)}${row('Branch', co.bankBranch)}</table>
+  <div style="font-weight:700;margin-bottom:6px">Cancelled cheque</div>
+  <img src="${img}" alt="Cancelled cheque" style="max-width:100%;max-height:150mm;border:1px solid #98A2B3;display:block">
+</div>`;
+  return page;
+}
+/* a page string with the cheque page (and its page-break style) added */
+export async function withChequePage(html, co) {
+  const page = await chequePage(co);
+  if (!page) return html;
+  const h = /\.pb\s*\{/.test(html) ? String(html) : String(html).replace('</style>', `${CHQ_CSS}\n</style>`);
+  return h.replace(/<\/body>\s*<\/html>\s*$/i, `${page}\n</body></html>`);
+}
+
 /* ── preview: Save PDF / Print / Close ── */
 const PV_CSS = `
 .cpv-ov { position:fixed; inset:0; background:rgba(16,24,40,.6); z-index:100000; display:flex; align-items:center; justify-content:center; }
