@@ -150,7 +150,13 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
   const iNet = items.reduce((s, it) => s + n(it.qty) * n(it.rate), 0);
   const cNet = chargesGst.reduce((s, c) => s + n(c.amount), 0);
   const pNet = chargesPlain.reduce((s, c) => s + n(c.amount), 0);
-  const igst = n(o.igst), cgst = n(o.cgst), sgst = n(o.sgst);
+  /* IGST for a client in another state, CGST + SGST in ours — from the states / GSTIN codes (an old order may have saved the wrong split) */
+  const stA = String(company?.state || '').trim().toLowerCase(), stB = String(o.customerState || o.billToState || o.shipToState || '').trim().toLowerCase();
+  const gA = String(company?.gstin || '').slice(0, 2), gB = String(o.customerGstin || '').slice(0, 2);
+  const intraSt = stA && stB ? stA === stB : gA && gB ? gA === gB : null;
+  const totalGst0 = n(o.totalGST) || n(o.igst) + n(o.cgst) + n(o.sgst);
+  const igst = intraSt === false ? (n(o.igst) || totalGst0) : intraSt === true ? 0 : n(o.igst);
+  const cgst = intraSt === false ? 0 : n(o.cgst), sgst = intraSt === false ? 0 : n(o.sgst);
   const totalGst = n(o.totalGST) || igst + cgst + sgst;
   const notes = (parseSpec(o.specSheet).itemNotes || []).filter(x => x && (x.text || '').trim());
   const specFiles = (o.specFiles || []).filter(Boolean);

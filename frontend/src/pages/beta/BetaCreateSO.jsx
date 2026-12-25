@@ -579,8 +579,10 @@ export default function BetaCreateSO({ companyId, company, orders = [], onSaved,
     const pNet = plain.reduce((s, c) => s + n(c.amount), 0);
     const gst = iGst + cGst;
     const coState = String(company?.state || '').trim().toLowerCase();
-    const custState = String(v.billState || '').trim().toLowerCase();
-    const intra = !coState || !custState || coState === custState;
+    const custState = String(v.billState || v.shipState || '').trim().toLowerCase();
+    // states unknown → the GSTIN state codes decide; only when nothing is known is it taken as our own state
+    const g1 = String(company?.gstin || '').slice(0, 2), g2 = String(v.billGstin || '').slice(0, 2);
+    const intra = coState && custState ? coState === custState : g1 && g2 ? g1 === g2 : true;
     return { iNet, iGst, cNet, cGst, pNet, gst, intra, grand: iNet + iGst + cNet + cGst + pNet };
   }, [items, charges, plain, company?.state, v.billState]);
 
