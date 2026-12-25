@@ -191,7 +191,7 @@ ${termsHtml(po, { pay: false, skip: ['freight'] })}
 <table><tbody>
   <tr class="sec"><td>Terms &amp; Conditions</td></tr>
   <tr><td class="pre">${po.termsConditions ? nl(po.termsConditions) : `1. Please quote our PO No. ${esc(po.poNo || po.orderId)} on your invoice, delivery challan and all letters.<br>2. Material must be as per the specification / drawing above; rejected material will be returned at your cost.<br>3. Delivery on or before the delivery date mentioned above.`}</td></tr>
-  ${po.vendorNotes ? `<tr><td><b>Note:</b> ${nl(po.vendorNotes)}</td></tr>` : ''}
+  ${po.vendorNotes ? `<tr><td><b>Note:</b> ${String(po.vendorNotes).split('\n').map(l => (/^Against PO No\./.test(l) ? `<b style="background:#FFE58F;padding:1px 3px">${esc(l)}</b>` : esc(l))).join('<br>')}</td></tr>` : ''}
 </tbody></table>
 
 <!-- signatures: vendor acceptance | company -->
