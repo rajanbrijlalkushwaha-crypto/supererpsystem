@@ -55,16 +55,20 @@ const CSS = `
 .ot-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; padding:10px 14px 0; }
 .ot-card { background:#fff; border:1px solid #EAECF0; border-radius:8px; padding:9px 12px; }
 .ot-card small { display:block; color:#667085; font-weight:600; } .ot-card b { font-size:18px; }
-.ot-body { flex:1; overflow:auto; padding:10px 14px 16px; }
-.ot-tbl { width:100%; border-collapse:separate; border-spacing:0; background:#fff; border:1px solid #EAECF0; border-radius:8px; overflow:hidden; }
-.ot-tbl th { position:sticky; top:0; z-index:1; background:#F2F7F8; color:#344054; font-weight:700; text-align:left; padding:8px 9px; border-bottom:1px solid #EAECF0; white-space:nowrap; }
-.ot-tbl td { padding:8px 9px; border-bottom:1px solid #F2F4F7; vertical-align:top; }
-.ot-tbl tr.rw { cursor:pointer; } .ot-tbl tr.rw:hover td:not(.ot-c) { background:#FAFBFC; } .ot-tbl tr.open td { background:#F8FBFB; }
+.ot-body { flex:1; min-height:0; overflow:auto; background:#fff; margin-top:8px; border-top:1px solid #A9CDD2; }
+.ot-tbl { width:100%; border-collapse:separate; border-spacing:0; background:#fff; font-size:11.5px; }
+.ot-tbl th { position:sticky; top:0; z-index:2; background:#D4EBEE; color:#000; font-weight:700; font-size:11px; text-align:left; padding:7px 6px; border-bottom:1px solid #A9CDD2; border-right:1px solid #A9CDD2; white-space:nowrap; }
+.ot-tbl td { padding:5px 6px; border-bottom:1px solid #9FC3C8; border-right:1px solid #000; vertical-align:middle; background:#fff; line-height:1.35; }
+.ot-tbl th:last-child, .ot-tbl td:last-child { border-right:none; }
+.ot-tbl tr.rw { cursor:pointer; } .ot-tbl tr.rw:hover td { background:#EAF4F5 !important; } .ot-tbl tr.open td { background:#E3F1F3 !important; }
+.ot-tbl tr.det > td { background:#F8FBFB; padding:8px 10px; }
+.ot-tbl .ot-b { height:24px; padding:0 9px; font-size:11px; }
+.ot-tbl td.no b { color:#03444f; } .ot-tbl td.no .mut { margin-left:6px; font-size:10.5px; }
 .ot-tbl .r { text-align:right; white-space:nowrap; } .ot-tbl .mut { color:#98A2B3; }
 .ot-rt { display:inline-block; padding:2px 8px; border-radius:10px; font-weight:700; font-size:11px; white-space:nowrap; }
 .ot-st { font-weight:600; } .ot-st.done { color:#067647; } .ot-st.warn { color:#B54708; } .ot-st.bad { color:#B42318; }
 .ot-adv { display:inline-block; margin-top:3px; padding:1px 7px; border-radius:9px; background:#FEF0C7; color:#93370D; font-weight:700; font-size:11px; }
-.ot-chg { margin-top:4px; padding:4px 8px; border-radius:6px; background:#FEF3F2; color:#B42318; font-weight:600; }
+.ot-chg { margin-top:3px; padding:2px 7px; font-size:11px; border-radius:6px; background:#FEF3F2; color:#B42318; font-weight:600; }
 .ot-chain { display:flex; align-items:stretch; gap:5px; padding:4px 0 8px; overflow-x:auto; }
 .ot-box { flex:1 1 0; min-width:128px; max-width:250px; padding:7px 9px; overflow-wrap:anywhere; border-radius:8px; border:1px solid #D0D5DD; background:#fff; }
 .ot-box small { display:block; color:#667085; font-weight:700; font-size:10.5px; text-transform:uppercase; letter-spacing:.3px; }
@@ -88,17 +92,18 @@ const CSS = `
 .ot-steps span { margin-left:8px; color:#667085; font-size:11px; font-weight:600; white-space:nowrap; }
 .ot-tbl tr.rw > td:first-child { white-space:nowrap; } .ot-car { display:inline-block; width:14px; color:#667085; font-weight:800; }
 .ot-box.moved { border-color:#FDB022; background:#FFFAEB; } .ot-box .ln { margin-top:3px; }
-.ot-tbl td.ot-c { min-width:100px; max-width:190px; overflow-wrap:anywhere; border-left:1px solid #F2F4F7; }
+.ot-tbl tr.rw > td:nth-child(2) { min-width:210px; } .ot-tbl tr.rw > td:nth-child(3) { min-width:150px; }
+.ot-tbl td.ot-c { min-width:90px; font-weight:600; } .ot-c .nw { white-space:nowrap; display:inline-block; }
 .ot-c i { font-style:normal; font-weight:800; margin-right:4px; } .ot-c b { font-weight:600; }
 .ot-c small { display:block; color:#667085; font-size:10.5px; margin-top:2px; font-weight:500; }
 .ot-c em { display:block; font-style:normal; font-size:10.5px; font-weight:700; margin-top:3px; }
-.ot-tbl td.ot-c.d { background:#F3FCF6; color:#067647; } .ot-tbl td.ot-c.d b { color:#101828; }
-.ot-tbl td.ot-c.c { background:#FFF6E5; color:#B54708; box-shadow:inset 0 0 0 2px #F79009; } .ot-tbl td.ot-c.c b { color:#B54708; }
+.ot-tbl td.ot-c.d { background:#F3FCF6; color:#067647; } .ot-tbl td.ot-c.d b { color:#101828; font-weight:600; }
+.ot-tbl td.ot-c.c { background:#FFF1D6; color:#B54708; } .ot-tbl td.ot-c.c b { color:#B54708; font-weight:700; }
 .ot-tbl td.ot-c.l, .ot-tbl td.ot-c.na { text-align:center; color:#D0D5DD; } .ot-c .dot { font-size:20px; line-height:12px; }
-.ot-tbl th.stp { text-align:center; white-space:normal; min-width:100px; font-size:11.5px; line-height:1.25; border-left:1px solid #E4E7EC; }
-.ot-tbl th.stp span { display:block; color:#98A2B3; font-weight:600; font-size:10px; }
+.ot-tbl th.stp { text-align:center; white-space:normal; min-width:90px; line-height:1.25; vertical-align:middle; }
+.ot-tbl th.stp span { color:#3E7C86; margin-right:3px; }
 .ot-nt { margin-top:4px; }
-.ot-tbl tr.rw > td:first-child, .ot-tbl tr.det > td { border-left:4px solid var(--sc, #D0D5DD); }
+.ot-tbl tr.rw > td:first-child, .ot-tbl tr.det > td { border-left:4px solid var(--sc, #D0D5DD); padding-left:8px; }
 .ot-tbl tr.sc-bad { --sc:#F04438; } .ot-tbl tr.sc-warn { --sc:#F79009; } .ot-tbl tr.sc-us { --sc:#2E90FA; } .ot-tbl tr.sc-done { --sc:#12B76A; } .ot-tbl tr.sc-off { --sc:#D0D5DD; }
 .ot-tip { padding:0 14px 6px; background:#fff; color:#667085; font-size:11.5px; border-bottom:1px solid #EAECF0; }
 `;
@@ -110,10 +115,8 @@ const Arr = () => <span className="ot-arr">→</span>;
 const Cell = ({ s }) => {
   if (!s || s.na) return <td className="ot-c na">—</td>;
   return (
-    <td className={`ot-c ${s.st}`}>
-      {s.st === 'l' ? <span className="dot">·</span> : <><i>{s.st === 'd' ? '✓' : '▶'}</i><b>{s.val || (s.st === 'd' ? 'Done' : 'Pending')}</b></>}
-      {s.sub && s.st !== 'l' && <small>{s.sub}</small>}
-      {s.st === 'c' && s.who && <em>{s.who}</em>}
+    <td className={`ot-c ${s.st}`} title={[s.sub, s.st === 'c' && s.who ? `Who: ${s.who}` : ''].filter(Boolean).join(' · ') || undefined}>
+      {s.st === 'l' ? <span className="dot">·</span> : <><i>{s.st === 'd' ? '✓' : '▶'}</i><b>{String(s.val || (s.st === 'd' ? 'Done' : 'Pending')).split(', ').map((x, i, a) => <span key={i} className="nw">{x}{i < a.length - 1 ? ', ' : ''}</span>)}</b></>}
     </td>
   );
 };
@@ -336,7 +339,6 @@ export default function BetaOrderTracking() {
             <button key={f.key} type="button" className={`ot-chip ${flt === f.key ? 'on' : ''}`} onClick={() => setFlt(f.key)}>{f.label}<i>{counts[f.key] || 0}</i></button>
           ))}
         </div>
-        <div className="ot-tip">Read each line left to right — every step has its own column: <b style={{ color: '#067647' }}>green ✓ = done</b> (with its number), <b style={{ color: '#B54708' }}>orange ▶ = waiting here now</b> (and who has to do it), grey · = later, — = not for this order. Click an order for full details.</div>
         <div className="ot-body">
           {!rows.length ? <div className="ot-empty">No orders here.</div> : tab === 'prop' ? (
             <table className="ot-tbl">
@@ -352,7 +354,7 @@ export default function BetaOrderTracking() {
                   return (
                     <React.Fragment key={r.orderId}>
                       <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
-                        <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo || r.orderId}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
+                        <td className="no"><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo || r.orderId}</b><span className="mut">{fdate(r.orderDate)}</span></td>
                         <td>{r.client || '—'}
                           {r.drafts.length > 0 && <div className="mut ot-nt">Draft PO: {r.drafts.join(', ')}</div>}
                           {r.chain.length > 1 && <div className="ot-chg">{r.chain.length} POs to the Partnership for one order — undo and divert again as one PO</div>}
@@ -418,8 +420,8 @@ export default function BetaOrderTracking() {
                   return (
                     <React.Fragment key={r.orderId}>
                       <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
-                        <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
-                        <td>{r.from}<div><b>{r.fromPoNo}</b></div>{r.oldPos.length > 0 && <div className="mut">Diverted — their old PO{r.oldPos.length > 1 ? 's' : ''} {r.oldPos.map(x => `${x.poNo} (${x.vendorName})`).join(', ')}</div>}</td>
+                        <td className="no"><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo}</b><span className="mut">{fdate(r.orderDate)}</span></td>
+                        <td><b>{r.fromPoNo}</b> <span className="mut">{r.from}</span></td>
                         <td>{r.endClient || '—'}
                           {r.changed && <div className="ot-chg" onClick={e => e.stopPropagation()}>{r.changed} <button type="button" className="ot-b" style={{ height: 24, marginTop: 4 }} onClick={() => seen(r)}>Checked</button></div>}</td>
                         <td className="r">₹ {money(r.value)}{n(r.value) === 0 && <div className="mut">No value on their PO</div>}</td>
