@@ -1,7 +1,9 @@
 /* Beta — HR → Payroll (/api/hr/salary, the same monthly sheet as the classic Salary page).
  * Salary = monthly salary ÷ days in the month × paid days (paid days from Attendance);
  * PF 12% of basic (capped ₹15,000), ESI 0.75% when gross ≤ ₹21,000, PT ₹200 when gross ≥ ₹12,000 — the server works it the same way on save.
- * Enter bonus, TDS, advance, other deductions and the payment; Save; Payslip, Salary register, Bank transfer list. */
+ * Enter bonus, TDS, advance, other deductions and the payment; Save; Payslip, Salary register, Bank transfer list.
+ * Paid on + Paid from (company bank / Cash) → on Save each salary paid becomes a payment entry (Account → Payment list, goes for
+ * approval); once approved it is in the books: Dr the employee's own ledger (credited with the month's net pay), Cr the bank. */
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useCompany } from '../../context/CompanyContext';
@@ -37,7 +39,7 @@ const CSS = `
 .py td select { height:26px; border:1px solid #C9D7DA; border-radius:4px; font:12px Inter, Arial, sans-serif; }
 .py tr.sel td { background:#D4EBEE !important; } .py tbody tr:hover td { background:#F0F7F8; }
 .py tfoot td { position:sticky; bottom:0; background:#F4F8F8; font-weight:800; border-top:2px solid #A9CDD2; }
-.py td.net { font-weight:800; color:#03444f; } .py td.att { color:#067647; font-size:10px; }`;
+.py td.net { font-weight:800; color:#03444f; } .py .pst { font-size:9.5px; font-weight:700; color:#B54708; margin-top:1px; } .py .pst.ok { color:#067647; } .py td.att { color:#067647; font-size:10px; }`;
 
 export default function BetaHRPayroll() {
   const { selectedCompany } = useCompany() || {};
@@ -52,9 +54,16 @@ export default function BetaHRPayroll() {
   const [selId, setSelId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  const [banks, setBanks] = useState([]);
+  const [pays, setPays] = useState({});
   const canEdit = hrCan(user, 'edit');
   const days = daysIn(month);
   useEffect(() => { if (companyId) loadEmployees(companyId).then(setEmps).catch(() => setEmps([])); }, [companyId]);
+  useEffect(() => { if (companyId) axios.get('/api/accounts/banks', { params: { companyId } }).then(r => setBanks((Array.isArray(r.data) ? r.data : []).filter(b => b.status !== 'inactive'))).catch(() => setBanks([])); }, [companyId]);
+  // the salary payment entries of this month — their status (pending approval / approved) under "Paid from"
+  const loadPays = () => companyId && axios.get('/api/accounts/payments', { params: { companyId } })
+    .then(r => setPays(Object.fromEntries((Array.isArray(r.data) ? r.data : []).filter(p => p.source === 'payroll').map(p => [String(p.paymentId), p])))).catch(() => {});
+  useEffect(() => { loadPays(); }, [companyId, month]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!companyId) return;
     setRows(null);
@@ -64,7 +73,8 @@ export default function BetaHRPayroll() {
       setAtt(tallies);
       let list = (s.data?.rows || []).map(r => ({ ...r }));
       const fresh = !s.data?.savedAt;
-      if (fresh) list = list.map(r => (tallies[String(r.employeeId)] ? { ...r, paidDays: tallies[String(r.employeeId)].paid } : r));   // a new month: paid days from attendance
+      // a new month: paid days from attendance — once the month has attendance, an employee with no day marked gets 0 paid days
+      if (fresh && Object.keys(tallies).length) list = list.map(r => ({ ...r, paidDays: tallies[String(r.employeeId)] ? tallies[String(r.employeeId)].paid : 0 }));
       setRows(list); setSavedAt(s.data?.savedAt || null); setDirty(fresh && Object.keys(tallies).length > 0);
       setNote(fresh && Object.keys(tallies).length ? { ok: true, t: `Paid days are taken from the ${monthLabel(month)} attendance. Check, then Save.` } : null);
     }).catch(e => { setRows([]); setNote({ ok: false, t: e.response?.data?.error || 'Could not load the salary sheet.' }); });
@@ -73,15 +83,17 @@ export default function BetaHRPayroll() {
   const view = useMemo(() => (rows || []).map(r => calc(empOf(r), r, days, month)), [rows, emps, days, month]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!hrCan(user, 'view')) return <div className="sb"><style>{SALES_CSS}</style><div className="sb-empty" style={{ padding: 30 }}>You are not authorized to see HR.</div></div>;
   const setCell = (id, k, x) => { setRows(rs => rs.map(r => (String(r.employeeId) === String(id) ? { ...r, [k]: x } : r))); setDirty(true); setNote(null); };
-  const fromAtt = () => { setRows(rs => rs.map(r => (att[String(r.employeeId)] ? { ...r, paidDays: att[String(r.employeeId)].paid } : r))); setDirty(true); setNote({ ok: true, t: `Paid days updated from attendance for ${Object.keys(att).length} employee(s).` }); };
-  const markPaid = () => { setRows(rs => rs.map(r => (r.paidOn ? r : { ...r, paidOn: today(), paidVia: r.paidVia || 'NEFT' }))); setDirty(true); };
+  const fromAtt = () => { setRows(rs => rs.map(r => ({ ...r, paidDays: att[String(r.employeeId)] ? att[String(r.employeeId)].paid : 0 }))); setDirty(true); setNote({ ok: true, t: `Paid days updated from attendance — ${Object.keys(att).length} employee(s) have attendance; the others get 0 paid days.` }); };
+  const markPaid = () => { setRows(rs => rs.map(r => (r.paidOn ? r : { ...r, paidOn: today(), paidVia: r.paidVia || 'NEFT', paidFrom: r.paidFrom || (banks.length === 1 ? String(banks[0].bankId) : '') }))); setDirty(true); };
   const tot = k => r2(view.reduce((t, r) => t + (Number(r[k]) || 0), 0));
   const save = async () => {
     setBusy(true);
     try {
-      const body = { companyId, rows: (rows || []).map(r => ({ employeeId: r.employeeId, ...Object.fromEntries(['paidDays', 'bonus', 'tds', 'advance', 'otherDed', 'paidOn', 'paidVia', 'paidRef', 'remark'].map(k => [k, r[k] ?? ''])) })) };
+      const body = { companyId, rows: (rows || []).map(r => ({ employeeId: r.employeeId, ...Object.fromEntries(['paidDays', 'bonus', 'tds', 'advance', 'otherDed', 'paidOn', 'paidVia', 'paidFrom', 'paidRef', 'remark'].map(k => [k, r[k] ?? ''])) })) };
       const r = await axios.post(`/api/hr/salary/${month}`, body, { params: { companyId } });
-      setRows(r.data?.sheet?.rows || rows); setSavedAt(r.data?.sheet?.savedAt); setDirty(false); setNote({ ok: true, t: `Salary sheet for ${monthLabel(month)} saved — net ₹ ${amt(tot('net'))}.` });
+      const p = r.data?.payments || {};
+      setRows(r.data?.sheet?.rows || rows); setSavedAt(r.data?.sheet?.savedAt); setDirty(false); loadPays();
+      setNote({ ok: true, t: `Salary sheet for ${monthLabel(month)} saved — net ₹ ${amt(tot('net'))}.${p.made || p.updated ? ` ${(p.made || 0) + (p.updated || 0)} salary payment(s) sent for approval (Account → Payment).` : ''}${p.removed ? ` ${p.removed} payment(s) removed.` : ''}` });
     } catch (e) { setNote({ ok: false, t: e.response?.data?.error || 'Could not save the salary sheet.' }); }
     finally { setBusy(false); }
   };
@@ -123,7 +135,7 @@ export default function BetaHRPayroll() {
         {rows === null ? <div className="sb-empty">Loading…</div> : !view.length ? <div className="sb-empty">No employee on the rolls in {monthLabel(month)}.</div> : (
           <table className="py">
             <thead><tr><th className="l">Code</th><th className="l">Employee</th><th>Days</th><th title="Monthly gross ÷ days in the month">Per day</th><th>Paid days</th><th>Basic</th><th>HRA</th><th>Conv.</th><th>Special</th><th>Other</th><th>Bonus</th><th>Gross</th>
-              <th>PF</th><th>ESI</th><th>PT</th><th>TDS</th><th>Advance</th><th>Other ded.</th><th>Net pay</th><th className="l">Paid on</th><th className="l">Via</th><th className="l">Ref / UTR</th></tr></thead>
+              <th>PF</th><th>ESI</th><th>PT</th><th>TDS</th><th>Advance</th><th>Other ded.</th><th>Net pay</th><th className="l">Paid on</th><th className="l" title="The company bank account (or Cash) the salary was paid from">Paid from</th><th className="l">Via</th><th className="l">Ref / UTR</th></tr></thead>
             <tbody>{view.map(r => (
               <tr key={r.employeeId} className={String(selId) === String(r.employeeId) ? 'sel' : ''} onClick={() => setSelId(r.employeeId)}>
                 <td className="l mono"><b>{r.empCode}</b></td><td className="l"><b>{r.name}</b><div className="att">{attText(r) || <span style={{ color: '#98A2B3' }}>no attendance</span>}</div></td>
@@ -131,11 +143,14 @@ export default function BetaHRPayroll() {
                 <td>{amt(r.basic)}</td><td>{amt(r.hra)}</td><td>{amt(r.conveyance)}</td><td>{amt(r.special)}</td><td>{amt(r.other)}</td><td>{n('bonus')(r)}</td><td><b>{amt(r.gross)}</b></td>
                 <td>{amt(r.pf)}</td><td>{amt(r.esi)}</td><td>{amt(r.pt)}</td><td>{n('tds')(r)}</td><td>{n('advance')(r)}</td><td>{n('otherDed')(r)}</td><td className="net">{amt(r.net)}</td>
                 <td className="l"><input type="date" value={r.paidOn || ''} onChange={e => setCell(r.employeeId, 'paidOn', e.target.value)} disabled={!canEdit} aria-label={`Paid on ${r.name}`} /></td>
+                <td className="l"><select value={r.paidFrom || ''} onChange={e => setCell(r.employeeId, 'paidFrom', e.target.value)} disabled={!canEdit || !!(pays[String(r.paymentId)] && pays[String(r.paymentId)].status === 'confirmed')} aria-label={`Paid from ${r.name}`} style={{ maxWidth: 170 }}>
+                  <option value="">—</option>{banks.map(b => <option key={b.bankId} value={String(b.bankId)}>{b.bankName}{b.accountNumber ? ` · ${String(b.accountNumber).slice(-4)}` : ''}</option>)}<option value="cash">Cash</option></select>
+                  {r.paymentId && pays[String(r.paymentId)] && <div className={`pst ${pays[String(r.paymentId)].status === 'confirmed' ? 'ok' : ''}`}>Payment {r.paymentId} · {pays[String(r.paymentId)].status === 'confirmed' ? 'approved' : pays[String(r.paymentId)].status}</div>}</td>
                 <td className="l"><select value={r.paidVia || ''} onChange={e => setCell(r.employeeId, 'paidVia', e.target.value)} disabled={!canEdit} aria-label={`Paid via ${r.name}`}><option value="">—</option>{['NEFT', 'RTGS', 'IMPS', 'Cheque', 'Cash', 'UPI'].map(m => <option key={m}>{m}</option>)}</select></td>
                 <td className="l"><input className="t" value={r.paidRef || ''} onChange={e => setCell(r.employeeId, 'paidRef', e.target.value)} disabled={!canEdit} aria-label={`Reference ${r.name}`} /></td>
               </tr>))}</tbody>
             <tfoot><tr><td className="l" /><td className="l">Total</td><td /><td /><td /><td>{amt(tot('basic'))}</td><td>{amt(tot('hra'))}</td><td>{amt(tot('conveyance'))}</td><td>{amt(tot('special'))}</td><td>{amt(tot('other'))}</td><td>{amt(tot('bonus'))}</td><td>{amt(tot('gross'))}</td>
-              <td>{amt(tot('pf'))}</td><td>{amt(tot('esi'))}</td><td>{amt(tot('pt'))}</td><td>{amt(tot('tds'))}</td><td>{amt(tot('advance'))}</td><td>{amt(tot('otherDed'))}</td><td className="net">{amt(tot('net'))}</td><td className="l" colSpan={3} /></tr></tfoot>
+              <td>{amt(tot('pf'))}</td><td>{amt(tot('esi'))}</td><td>{amt(tot('pt'))}</td><td>{amt(tot('tds'))}</td><td>{amt(tot('advance'))}</td><td>{amt(tot('otherDed'))}</td><td className="net">{amt(tot('net'))}</td><td className="l" colSpan={4} /></tr></tfoot>
           </table>)}
       </div>
     </div>

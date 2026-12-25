@@ -148,7 +148,7 @@ function PayList({ rows, expenses, banks, company, user, slot, companyId, onEdit
           <span className="sb-picked">{sel ? <b>{sel.paymentId}</b> : 'Select a payment'}</span>
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printPay(sel, banks, company, user, expenses)}><Svg name="file" size={13} />Print</button>
           {canAppr && <button type="button" className="sb-tbtn" disabled={!sel || sel.status !== 'pending'} onClick={() => act(sel, 'approve')}><Svg name="check" size={13} />Approve</button>}
-          {canEdit && <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>}
+          {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || sel.source === 'payroll'} title={sel && sel.source === 'payroll' ? 'Salary payment — change it in HR → Payroll' : undefined} onClick={() => onEdit(sel)}><Svg name="settings" size={13} />Edit</button>}
           {canDel && <button type="button" className="sb-tbtn del" disabled={!sel} onClick={() => setAsk(sel)}><Svg name="x" size={13} />Delete</button>}
         </div>
       </>, slot)}
@@ -167,7 +167,7 @@ function PayList({ rows, expenses, banks, company, user, slot, companyId, onEdit
             {rows === null ? <tr><td colSpan={9} className="sb-empty">Loading…</td></tr>
               : !list.length ? <tr><td colSpan={9} className="sb-empty">{q || st ? 'Nothing matches.' : 'No ledger payment yet — click “Add Ledger Payment”.'}</td></tr>
                 : list.map((p, i) => (
-                  <tr key={p.paymentId} className={selId === p.paymentId ? 'sel' : ''} onClick={() => setSelId(p.paymentId)} onDoubleClick={() => canEdit && onEdit(p)} style={{ cursor: 'pointer' }}>
+                  <tr key={p.paymentId} className={selId === p.paymentId ? 'sel' : ''} onClick={() => setSelId(p.paymentId)} onDoubleClick={() => canEdit && p.source !== 'payroll' && onEdit(p)} style={{ cursor: 'pointer' }}>
                     <td className="r">{i + 1}</td><td><b className="mono">{p.paymentId}</b></td><td className="d">{dmy(p.date)}</td>
                     <td className="b">{p.entityName || p.party}<VCode c={vendorCode(p)} /></td><td className="mono">{expList(p) || <span style={{ color: '#98A2B3' }}>On account</span>}</td>
                     <td>{p.purpose || p.notes || '—'}</td>

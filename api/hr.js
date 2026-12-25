@@ -188,9 +188,74 @@ function calcRow(emp, month, entry = {}) {
   return { employeeId: emp.id, empCode: emp.empCode, name: emp.name, department: emp.department || '', designation: emp.designation || '',
     bankName: emp.bankName || '', bankAccount: emp.bankAccount || '', ifsc: emp.ifsc || '', uan: emp.uan || '', pan: emp.pan || '',
     days, paidDays, ...earn, bonus, gross, pf, esi, pt, tds, advance, otherDed, deductions, net: r2(gross - deductions),
-    paidOn: entry.paidOn || '', paidVia: entry.paidVia || '', paidRef: entry.paidRef || '', remark: entry.remark || '' };
+    paidOn: entry.paidOn || '', paidVia: entry.paidVia || '', paidFrom: entry.paidFrom || '', paidRef: entry.paidRef || '', remark: entry.remark || '',
+    paymentId: entry.paymentId || '' };
 }
-const ENTRY_FIELDS = ['paidDays', 'bonus', 'tds', 'advance', 'otherDed', 'paidOn', 'paidVia', 'paidRef', 'remark'];
+const ENTRY_FIELDS = ['paidDays', 'bonus', 'tds', 'advance', 'otherDed', 'paidOn', 'paidVia', 'paidFrom', 'paidRef', 'remark'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = m => { const [y, mo] = m.split('-').map(Number); return `${MONTHS[mo - 1]} ${y}`; };
+/* the employee's own ledger in the books — name + code, so two people with one name stay apart */
+const empLedger = r => (r.empCode ? `${r.name} · ${r.empCode}` : String(r.name || ""));
+
+/* Salary paid = a payment entry (Account → Payment list), paid from the company bank / cash picked on the sheet.
+   It goes for approval like every payment (one person enters, another approves); once approved it is in the books:
+   Dr the employee's ledger, Cr the bank. Returns { errors } — or { apply } to write after the sheet is saved. */
+const payDir = cid => path.join(ROOT, 'Database', 'Companies', cid, 'Payments');
+const payFile = (cid, id) => path.join(payDir(cid), `${id}.json`);
+function planSalaryPayments(cid, month, rows, prev, banks) {
+  const errors = [], ops = [];
+  rows.forEach(r => {
+    const old = prev[String(r.employeeId)] || {};
+    const oldId = old.paymentId || r.paymentId || '';
+    const ex = oldId ? readJson(payFile(cid, oldId)) : null;
+    const approved = ex && /confirm|approv/i.test(String(ex.status || ''));
+    const want = !!r.paidOn && r.net > 0;
+    if (!want) {
+      if (approved) errors.push(`${r.name}: salary is paid by approved payment ${ex.paymentId} — it cannot be cleared here (an Admin can delete that payment first).`);
+      else { if (ex) ops.push({ del: ex.paymentId }); r.paymentId = ''; }
+      return;
+    }
+    if (!r.paidFrom) { errors.push(`${r.name}: pick "Paid from" — the company bank account or Cash the salary was paid from.`); return; }
+    const cash = r.paidFrom === 'cash';
+    if (!cash && !banks[String(r.paidFrom)]) { errors.push(`${r.name}: the "Paid from" bank account is not in this company.`); return; }
+    const body = { type: 'payment', entityType: 'ledger', partyKind: 'employee', source: 'payroll', employeeId: r.employeeId, empCode: r.empCode, salaryMonth: month,
+      entityName: empLedger(r), party: empLedger(r), date: r.paidOn, paymentMode: cash ? 'Cash' : (r.paidVia && r.paidVia !== 'Cash' ? r.paidVia : 'NEFT'),
+      bankId: cash ? '' : String(r.paidFrom), referenceNo: r.paidRef || '', amount: r.net.toFixed(2), linkedExpenses: [],
+      notes: `Salary for ${monthName(month)}`, purpose: `Salary for ${monthName(month)}` };
+    if (approved) {
+      const same = ['date', 'paymentMode', 'bankId', 'amount'].every(k => String(ex[k] ?? '') === String(body[k]));
+      if (!same) errors.push(`${r.name}: salary payment ${ex.paymentId} is approved — amount, date and bank cannot change now (an Admin can delete that payment first).`);
+      r.paymentId = ex.paymentId; return;
+    }
+    ops.push({ row: r, ex, body });
+  });
+  if (errors.length) return { errors };
+  return { apply: req => {
+    const out = { made: 0, updated: 0, removed: 0 };
+    fs.mkdirSync(payDir(cid), { recursive: true });
+    const now = new Date().toISOString();
+    let next = Math.max(800000, ...fs.readdirSync(payDir(cid)).map(x => parseInt(x, 10)).filter(x => !isNaN(x))) + 1;
+    ops.forEach(o => {
+      if (o.del) { try { fs.unlinkSync(payFile(cid, o.del)); out.removed++; } catch { /* already gone */ } return; }
+      if (o.ex) {
+        const changed = Object.keys(o.body).some(k => JSON.stringify(o.ex[k] ?? '') !== JSON.stringify(o.body[k]));
+        o.row.paymentId = o.ex.paymentId;
+        if (!changed && o.ex.status === 'pending') return;
+        saveJson(payFile(cid, o.ex.paymentId), { ...o.ex, ...o.body, status: 'pending', updatedAt: now, audit: pushAudit(o.ex, req, 'edited') });
+        out.updated++; return;
+      }
+      const paymentId = next++;
+      saveJson(payFile(cid, paymentId), { paymentId, companyId: cid, ...o.body, status: 'pending', createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
+      o.row.paymentId = paymentId; out.made++;
+      try {
+        const u = resolveUser(req);
+        require('./notifications').notifyApprovers({ companyId: cid, module: 'payment', recordId: paymentId, recordLabel: `Payment ${paymentId} — ${o.body.party}`,
+          message: `Salary payment ${paymentId} (${o.body.party}, ${monthName(month)}) needs your approval`, link: '/account/payment/view', createdBy: u?.name || u?.username || 'System' });
+      } catch { /* a notification is not worth failing the save */ }
+    });
+    return out;
+  } };
+}
 router.get('/salary', (req, res) => {
   const cid = need(req, res); if (!cid) return;
   const month = String(req.query.month || '');
@@ -213,9 +278,16 @@ router.post('/salary/:month', (req, res) => {
     const prev = Object.fromEntries((ex.rows || []).map(r => [String(r.employeeId), r]));
     const rows = (Array.isArray(req.body?.rows) ? req.body.rows : []).filter(r => emps[String(r.employeeId)])
       .map(r => calcRow(emps[String(r.employeeId)], month, { ...(prev[String(r.employeeId)] || {}), ...pick(r, ENTRY_FIELDS) }));
+    const banks = {};
+    try { fs.readdirSync(path.join(ROOT, 'Database', 'Companies', cid, 'Accounts', 'Banks')).filter(x => x.endsWith('.json')).forEach(x => { const b = readJson(path.join(ROOT, 'Database', 'Companies', cid, 'Accounts', 'Banks', x)); if (b && b.bankId) banks[String(b.bankId)] = b; }); } catch { /* no banks */ }
+    // a payment of an employee dropped from the sheet goes too (unless approved)
+    const gone = (ex.rows || []).filter(o => o.paymentId && !rows.some(r => String(r.employeeId) === String(o.employeeId))).map(o => ({ ...o, paidOn: '', net: 0 }));
+    const plan = planSalaryPayments(cid, month, [...rows, ...gone], prev, banks);
+    if (plan.errors) return res.status(400).json({ error: plan.errors.join('\n'), errors: plan.errors });
+    const pays = plan.apply(req);
     const sheet = { month, rows, savedAt: new Date().toISOString(), audit: ex.audit ? pushAudit(ex, req, 'edited') : [auditEntry(req, 'created')] };
     saveJson(f, sheet);
-    res.json({ success: true, sheet });
+    res.json({ success: true, sheet, payments: pays });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

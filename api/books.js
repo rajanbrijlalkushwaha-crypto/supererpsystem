@@ -200,6 +200,8 @@ function loadBooks(cid) {
           // paid against expense bills: the ledger those expenses are owed to (vendor, "expense by" or Expenses Payable)
           : p.entityType === 'ledger' && (p.linkedExpenses || []).some(x => expById[String(x.expenseId)]) ? expPartyLed(expById[String((p.linkedExpenses || []).find(x => expById[String(x.expenseId)]).expenseId)])
             : p.entityType === 'ledger' && p.partyKind === 'vendor' ? led(pn, 'sundry-cred', { kind: 'vendor' })
+              // salary paid from HR → Payroll: the employee's own ledger (the salary sheet credits it)
+              : p.entityType === 'ledger' && p.partyKind === 'employee' ? led(pn, 'employee-pay', { kind: 'employee', employeeId: p.employeeId })
               : (guess(pn) || led(rec ? 'Receipts — party not given' : 'Payments — party not given', 'suspense'));
     const bank = bankOf(p);
     const v = { vt: rec ? 'Receipt' : 'Payment', no: `${rec ? 'R' : 'P'}-${p.paymentId}`, ref: p.referenceNo || p.reference || '', date: p.date || p.transactionDate, fb: p.createdAt,
@@ -279,9 +281,11 @@ function loadBooks(cid) {
     const sh = readJson(path.join(salDir, f), null); if (!sh || !(sh.rows || []).length) return;
     const [y, m] = sh.month.split('-').map(Number), end = `${sh.month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
     const sum = k => sh.rows.reduce((t, r) => t + n(r[k]), 0);
-    voucher({ vt: 'Payroll', no: `SAL-${sh.month}`, ref: `${sh.rows.length} employees`, date: end, narr: `Salary for ${sh.month} — ${sh.rows.length} employee(s)`, src: `sal:${sh.month}` }, [
+    const mName = new Date(y, m - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+    voucher({ vt: 'Payroll', no: `SAL-${sh.month}`, ref: `${sh.rows.length} employees`, date: end, narr: `Salary for ${mName} — ${sh.rows.length} employee(s)`, src: `sal:${sh.month}` }, [
       { led: led('Salary & Wages', 'salary-exp'), dr: sum('gross') },
-      { led: led('Salary Payable', 'employee-pay'), cr: sum('net') },
+      // net pay owed to each employee on their own ledger (name · code); the salary payment debits it — the balance is the dues
+      ...sh.rows.filter(r => n(r.net)).map(r => ({ led: led(r.empCode ? `${clean(r.name)} · ${r.empCode}` : clean(r.name), 'employee-pay', { kind: 'employee', employeeId: r.employeeId }), cr: n(r.net) })),
       { led: led('PF Payable', 'duties-taxes'), cr: sum('pf') }, { led: led('ESI Payable', 'duties-taxes'), cr: sum('esi') },
       { led: led('Professional Tax Payable', 'duties-taxes'), cr: sum('pt') },
       { led: led('TDS Payable on Salary (192)', 'duties-taxes', { kind: 'tds' }), cr: sum('tds') },
