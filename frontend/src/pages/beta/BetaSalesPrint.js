@@ -4,7 +4,7 @@ import axios from 'axios';
 import { brandLine } from '../../utils/printBranding';
 import { inWords } from './BetaProforma';
 import { fillPage } from './BetaDCPrint';
-import { previewFrame, prodText, partyMeta, jurLine, logoData } from './printKit';
+import { previewFrame, prodText, partyMeta, jurLine, logoData, bankImgData, qrHtml, chequeToggle, withChequePage } from './printKit';
 import { ewayOfBill, withEwayPage } from './BetaEwayPrint';
 import { addonOwner, askAddons } from './addonLink';
 
@@ -21,8 +21,8 @@ const now = () => new Date().toLocaleString('en-IN', { day: '2-digit', month: 's
 const logoOf = co => logoData(co);
 
 /* HSN / SAC-wise tax summary under the items: on unless switched off in the print preview (kept per browser) */
-const HSN_KEY = 'erp-sb-hsn';
-const hsnOn = () => { try { return localStorage.getItem(HSN_KEY) !== '0'; } catch { return true; } };   // read once per company logo (printKit keeps it)
+const HSN_KEY = 'erp-sb-hsn2';   // the HSN summary is off unless ticked on the preview
+const hsnOn = () => { try { return localStorage.getItem(HSN_KEY) === '1'; } catch { return false; } };   // read once per company logo (printKit keeps it)
 
 /* the signature boxes stand as tall as their row (the bank details beside them are often taller), so
    "Customer's Seal & Signature" / "for <company>" stay at the top and "Authorised Signatory" at the bottom */
@@ -83,7 +83,7 @@ export async function printSalesBill({ b: bill, order, company, user, collect, e
   const co = company || {}, o = order || {};
   const showAo = await askAddons((bill.addons || []).filter(a => n(a.qty) > 0).length, 'tax invoice', { given: aoGiven, collect });
   if (showAo === null) return undefined;   // cancelled
-  const [b, logo] = await Promise.all([billFull(bill, co), logoOf(co)]);   // at the same time
+  const [b, logo, qr] = await Promise.all([billFull(bill, co), logoOf(co), bankImgData(co, 'qr')]);   // at the same time
   /* e-way bill no. on the invoice: the bill's own, else the e-way bill(s) of the DC(s) made against this bill */
   let ewb = { no: b.ewayBillNo || '', date: b.ewayGenDate || '', vehicle: b.vehicleNo || '' };
   let dcl = [];   // the DCs made against this bill (Delivery Note)
@@ -238,15 +238,15 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
 .bt { border-top:var(--ln) solid #000; }
 .bt > tbody > tr > td { border-left:var(--ln) solid #000; vertical-align:top; padding:4px 6px; }
 .bt > tbody > tr > td:first-child { border-left:0; }
-.bt tr.sgr td { border-top:var(--ln) solid #000; height:17mm; padding:4px 8px 5px; }
-.bt td.sig > div { min-height:15mm; display:flex; flex-direction:column; justify-content:space-between; }
+.bt tr.sgr td { border-top:var(--ln) solid #000; height:22mm; padding:5px 8px 5px; }
+.bt td.sig > div { min-height:20mm; height:100%; display:flex; flex-direction:column; justify-content:space-between; }
 .sig .hd { font-weight:bold; font-size:8.6pt; } .sig .sub { font-size:7.4pt; font-style:italic; color:#222; margin-top:1px; }
 .sig .ln { border-top:0.7pt solid #000; padding-top:2px; font-size:7.4pt; }
 .sig .ln[data-esig-wrap] { border-top:0; display:block; text-align:center; } /* e-signed: signature, label, name, date */
-.sig.cust .ln { display:flex; justify-content:space-between; gap:8px; } .sig.co2 > div { text-align:right; } .sig.co2 .ln { display:inline-block; min-width:45mm; text-align:center; align-self:flex-end; }
+.sig.cust .ln { display:flex; justify-content:space-between; gap:8px; } .sig.co2 > div { text-align:right; } .sig.co2 .ln { text-align:right; }
 .bk { table-layout:auto; } .bk td { padding:0 4px 0 0; vertical-align:top; } .bk td:first-child { width:96px; white-space:nowrap; }
 .dc u { text-decoration:underline; }
-.foot { text-align:center; padding:4px 0 5px; font-size:8pt; line-height:1.55; border-top:var(--ln) solid #000; }
+.foot { text-align:center; padding:4px 0; font-size:8pt; border-top:var(--ln) solid #000; }
 .pby { display:flex; justify-content:space-between; gap:10px; font-size:7.8pt; font-weight:bold; color:#000; margin-top:4px; padding-top:3px; border-top:0.6pt solid #000; letter-spacing:.1px; }
 @media print { @page { margin:8mm; size:A4 portrait; } tr { break-inside:avoid; } }
 </style></head><body>
@@ -266,18 +266,27 @@ tr.tot td { border-top:var(--ln) solid #000; padding:4px 5px; font-weight:bold; 
     ${party('Buyer (Bill to)', b.billToName || b.partyName, billAddr, b.partyGstin, b.partyState)}
   </td>
   <td><table class="rt"><tbody>
-    <tr>${cell('Invoice No.', `<span class="big">${esc(b.billNo || b.billId)}</span>`)}${cell('Dated', `<span class="big">${d(b.billDate)}</span>`)}</tr>
-    <tr>${cell('e-Way Bill No.', esc(ewb.no || ''))}${cell('e-Way Bill Date', ewb.date ? d(ewb.date) : '')}</tr>
-    <tr>${cell('Delivery Note (DC No.)', esc(dcNos))}${cell('Delivery Note Date', dcDate)}</tr>
-    <tr>${cell('Buyer’s Order No.', esc(o.customerPO || ''))}${cell('Dated', o.poDate ? d(o.poDate) : '')}</tr>
-    <tr>${cell('Other References (Our Order)', esc(b.orderNo || ''))}${cell('Mode/Terms of Payment', esc(o.paymentTerms || ''))}</tr>
-    <tr>${cell('Dispatched through', esc(through))}${cell('Destination', esc(String(own ? b.shipToCity || '' : b.shipToCity || b.billToCity || '').toUpperCase()))}</tr>
-    <tr>${cell('Bill of Lading/LR-RR No.', esc(b.lrNo || ''))}${cell('Motor Vehicle No.', esc(ewb.vehicle || ''))}</tr>
-    <tr><td colspan="2" style="height:12mm"><div class="k">Terms of Delivery</div><div class="v">${[ct.delivery, ct.freight && `Freight: ${ct.freight}`].filter(Boolean).map(esc).join('<br>')}</div></td></tr>
+    ${(() => {
+      /* only the details that have a value, two to a row (a detail and its date stay side by side) */
+      const pairs = [[['Invoice No.', `<span class="big">${esc(b.billNo || b.billId)}</span>`], ['Dated', `<span class="big">${d(b.billDate)}</span>`]],
+        [['e-Way Bill No.', esc(ewb.no || '')], ['e-Way Bill Date', ewb.date ? d(ewb.date) : '']],
+        [['Delivery Note (DC No.)', esc(dcNos)], ['Delivery Note Date', dcDate]],
+        [['Buyer’s Order No.', esc(o.customerPO || '')], ['Dated', o.poDate ? d(o.poDate) : '']],
+        [['Other References (Our Order)', esc(b.orderNo || '')], ['Mode/Terms of Payment', esc(o.paymentTerms || '')]],
+        [['Dispatched through', esc(through)], ['Destination', esc(String(own ? b.shipToCity || '' : b.shipToCity || b.billToCity || '').toUpperCase())]],
+        [['Bill of Lading/LR-RR No.', esc(b.lrNo || '')], ['Motor Vehicle No.', esc(ewb.vehicle || '')]]];
+      // an empty detail is left out; a date goes with its number (no DC no. → no DC date)
+      const isDate = k => /^Dated$|Date$/.test(k);
+      const kept = pairs.flatMap(([a, c], i) => (i === 0 ? [a, c] : [a[1] ? a : null, c[1] && (a[1] || !isDate(c[0])) ? c : null].filter(Boolean)));
+      const rows = [];
+      for (let i = 0; i < kept.length; i += 2) rows.push(`<tr>${cell(kept[i][0], kept[i][1])}${kept[i + 1] ? cell(kept[i + 1][0], kept[i + 1][1]) : '<td></td>'}</tr>`);
+      const tod = [ct.delivery, ct.freight && `Freight: ${ct.freight}`].filter(Boolean).map(esc).join('<br>');
+      return rows.join('') + (tod ? `<tr><td colspan="2"><div class="k">Terms of Delivery</div><div class="v">${tod}</div></td></tr>` : '');
+    })()}
   </tbody></table></td>
 </tr></tbody></table>
 <table class="it-t"><colgroup><col style="width:24px"><col><col style="width:62px"><col style="width:66px"><col style="width:72px"><col style="width:36px"><col style="width:34px"><col style="width:92px"></colgroup>
-  <thead><tr><th>Sl<br>No.</th><th>Description of<br>Goods and Services</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Disc. %</th><th>Amount</th></tr></thead>
+  <thead><tr><th>Sr.</th><th>Description of Goods and Services</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Disc. %</th><th>Amount</th></tr></thead>
   <tbody>
     ${goodRows}
     <tr class="fill" id="fillrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
@@ -291,7 +300,7 @@ ${hsnTable}
 <tr>
   <td class="dc">${co.pan ? `<div>Company’s PAN : <b>${esc(co.pan)}</b></div>` : ''}<div style="margin-top:${co.pan ? 4 : 0}px"><u>Declaration</u></div>
     <div>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div></td>
-  <td>${co.bankName || co.bankAccount ? `<div>Company’s Bank Details</div><table class="bk"><tr><td>Bank Name</td><td>: <b>${esc(co.bankName || '')}</b></td></tr><tr><td>A/c No.</td><td>: <b>${esc(co.bankAccount || '')}</b></td></tr><tr><td>Branch &amp; IFS Code</td><td>: <b>${esc([co.bankBranch, co.bankIfsc].filter(Boolean).join(' & '))}</b></td></tr></table>` : ''}</td>
+  <td>${co.bankName || co.bankAccount ? `<div style="display:flex;gap:6px;align-items:flex-start"><div style="flex:1"><div>Company’s Bank Details</div><table class="bk"><tr><td>Bank Name</td><td>: <b>${esc(co.bankName || '')}</b></td></tr><tr><td>A/c No.</td><td>: <b>${esc(co.bankAccount || '')}</b></td></tr><tr><td>Branch &amp; IFS Code</td><td>: <b>${esc([co.bankBranch, co.bankIfsc].filter(Boolean).join(' & '))}</b></td></tr></table></div>${qrHtml(qr)}</div>` : ''}</td>
 </tr>
 <tr class="sgr">
   <td class="sig cust"><div><div><div class="hd">Customer’s Seal &amp; Signature</div><div class="sub">Received the above goods in good order and condition.</div></div>
@@ -299,7 +308,7 @@ ${hsnTable}
   <td class="sig co2"><div><div class="hd">for ${esc(String(co.companyName || co.name || '').toUpperCase())}</div><div class="ln">Authorised Signatory</div></div></td>
 </tr>
 </tbody></table>
-<div class="foot">${jurLine(co) ? `<b>${esc(jurLine(co))}</b><br>` : ''}This is a Computer Generated Invoice</div>
+<div class="foot">${jurLine(co) ? `<b>${esc(jurLine(co))}</b> &nbsp;|&nbsp; ` : ''}This is a Computer Generated Invoice</div>
 </div></div>
 <div class="pby"><span>${brandLine(user)}</span><span>Printed: ${esc(now())}</span></div>
 </body></html>`;
@@ -308,7 +317,7 @@ ${hsnTable}
   const meta = {
     sign: bill.billId ? { type: 'salesBill', id: bill.billId, perm: 'salesBill' } : null,
     reprint: () => printSalesBill({ b: bill, order, company, user, addons: showAo }),
-    toggles: [{ label: 'HSN summary', on: hsnOn(), set: v => { try { localStorage.setItem(HSN_KEY, v ? '1' : '0'); } catch { /* storage blocked */ } } }],
+    toggles: [{ label: 'HSN summary', on: hsnOn(), set: v => { try { localStorage.setItem(HSN_KEY, v ? '1' : '0'); } catch { /* storage blocked */ } } }, ...chequeToggle(co)],
     to: o.billToEmail || o.email || undefined,
     mail: {
       subject: `Tax Invoice ${b.billNo || b.billId}${o.customerPO ? ` against your PO ${poRef}` : ''} – ${prodText(goods.map(li => li.description))}`,
@@ -317,5 +326,5 @@ ${hsnTable}
         ['Products', goods.map(li => `${li.description} — ${n(li.qty)} ${li.unit || ''}`.trim()).join('\n')], ['Invoice amount', `₹ ${amt(payable)}`], ['E-way bill', b.ewayBillNo || ''], ['Payment terms', o.paymentTerms || '']],
     },
   };
-  return printHtml(withEwayPage(html, ewayPage ? ewayOfBill(b, co) : null), `sb-bill-frame${collect ? '-c' : ''}`, collect, meta);
+  return printHtml(await withChequePage(withEwayPage(html, ewayPage ? ewayOfBill(b, co) : null), co), `sb-bill-frame${collect ? '-c' : ''}`, collect, meta);
 }
