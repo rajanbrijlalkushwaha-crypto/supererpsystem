@@ -59,7 +59,7 @@ const CSS = `
 .ot-tbl { width:100%; border-collapse:separate; border-spacing:0; background:#fff; border:1px solid #EAECF0; border-radius:8px; overflow:hidden; }
 .ot-tbl th { position:sticky; top:0; z-index:1; background:#F2F7F8; color:#344054; font-weight:700; text-align:left; padding:8px 9px; border-bottom:1px solid #EAECF0; white-space:nowrap; }
 .ot-tbl td { padding:8px 9px; border-bottom:1px solid #F2F4F7; vertical-align:top; }
-.ot-tbl tr.rw { cursor:pointer; } .ot-tbl tr.rw:hover td { background:#FAFBFC; } .ot-tbl tr.open td { background:#F8FBFB; }
+.ot-tbl tr.rw { cursor:pointer; } .ot-tbl tr.rw:hover td:not(.ot-c) { background:#FAFBFC; } .ot-tbl tr.open td { background:#F8FBFB; }
 .ot-tbl .r { text-align:right; white-space:nowrap; } .ot-tbl .mut { color:#98A2B3; }
 .ot-rt { display:inline-block; padding:2px 8px; border-radius:10px; font-weight:700; font-size:11px; white-space:nowrap; }
 .ot-st { font-weight:600; } .ot-st.done { color:#067647; } .ot-st.warn { color:#B54708; } .ot-st.bad { color:#B42318; }
@@ -88,104 +88,70 @@ const CSS = `
 .ot-steps span { margin-left:8px; color:#667085; font-size:11px; font-weight:600; white-space:nowrap; }
 .ot-tbl tr.rw > td:first-child { white-space:nowrap; } .ot-car { display:inline-block; width:14px; color:#667085; font-weight:800; }
 .ot-box.moved { border-color:#FDB022; background:#FFFAEB; } .ot-box .ln { margin-top:3px; }
-.ot-trk { display:flex; flex-wrap:wrap; align-items:center; row-gap:5px; padding:0 0 2px; }
-.ot-ts { display:flex; align-items:center; gap:6px; padding:4px 8px; border-radius:8px; border:1px solid #EAECF0; background:#FCFCFD; flex:none; max-width:210px; }
-.ot-ts i { font-style:normal; width:18px; height:18px; border-radius:50%; background:#EAECF0; color:#667085; font-size:10px; font-weight:800; display:flex; align-items:center; justify-content:center; flex:none; }
-.ot-ts small { display:block; font-size:9.5px; font-weight:700; color:#98A2B3; text-transform:uppercase; letter-spacing:.3px; white-space:nowrap; }
-.ot-ts b { display:block; font-size:11.5px; font-weight:600; color:#98A2B3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:175px; }
-.ot-ts.d { border-color:#ABEFC6; background:#F6FEF9; } .ot-ts.d i { background:#12B76A; color:#fff; } .ot-ts.d small { color:#067647; } .ot-ts.d b { color:#101828; }
-.ot-ts.c { border-color:#F79009; background:#FFFAEB; box-shadow:0 0 0 2px #FEF0C7; } .ot-ts.c i { background:#F79009; color:#fff; } .ot-ts.c small { color:#B54708; } .ot-ts.c b { color:#B54708; }
-.ot-tl { width:14px; height:2px; background:#D0D5DD; flex:none; } .ot-tl.d { background:#12B76A; }
-.ot-trk + .ot-trk { margin-top:5px; }
-.ot-tbl tr.rw > td { border-bottom:0; padding-bottom:4px; }
-.ot-tbl tr.trk { cursor:pointer; } .ot-tbl tr.trk > td { padding-top:0; padding-bottom:10px; border-bottom:1px solid #EAECF0; }
-.ot-tbl tr.rw > td:first-child, .ot-tbl tr.trk > td:first-child, .ot-tbl tr.det > td { border-left:4px solid var(--sc, #D0D5DD); }
+.ot-tbl td.ot-c { min-width:100px; max-width:190px; overflow-wrap:anywhere; border-left:1px solid #F2F4F7; }
+.ot-c i { font-style:normal; font-weight:800; margin-right:4px; } .ot-c b { font-weight:600; }
+.ot-c small { display:block; color:#667085; font-size:10.5px; margin-top:2px; font-weight:500; }
+.ot-c em { display:block; font-style:normal; font-size:10.5px; font-weight:700; margin-top:3px; }
+.ot-tbl td.ot-c.d { background:#F3FCF6; color:#067647; } .ot-tbl td.ot-c.d b { color:#101828; }
+.ot-tbl td.ot-c.c { background:#FFF6E5; color:#B54708; box-shadow:inset 0 0 0 2px #F79009; } .ot-tbl td.ot-c.c b { color:#B54708; }
+.ot-tbl td.ot-c.l, .ot-tbl td.ot-c.na { text-align:center; color:#D0D5DD; } .ot-c .dot { font-size:20px; line-height:12px; }
+.ot-tbl th.stp { text-align:center; white-space:normal; min-width:100px; font-size:11.5px; line-height:1.25; border-left:1px solid #E4E7EC; }
+.ot-tbl th.stp span { display:block; color:#98A2B3; font-weight:600; font-size:10px; }
+.ot-nt { margin-top:4px; }
+.ot-tbl tr.rw > td:first-child, .ot-tbl tr.det > td { border-left:4px solid var(--sc, #D0D5DD); }
 .ot-tbl tr.sc-bad { --sc:#F04438; } .ot-tbl tr.sc-warn { --sc:#F79009; } .ot-tbl tr.sc-us { --sc:#2E90FA; } .ot-tbl tr.sc-done { --sc:#12B76A; } .ot-tbl tr.sc-off { --sc:#D0D5DD; }
-.ot-nx { display:flex; align-items:flex-start; gap:6px; font-weight:600; color:#344054; line-height:1.35; }
-.ot-who { flex:none; padding:1px 7px; border-radius:9px; font-size:10.5px; font-weight:800; white-space:nowrap; }
-.ot-who.us { background:#EFF8FF; color:#175CD3; } .ot-who.ap { background:#FFFAEB; color:#B54708; } .ot-who.pt { background:#F4F3FF; color:#5925DC; } .ot-who.ok { background:#ECFDF3; color:#067647; } .ot-who.off { background:#F2F4F7; color:#667085; }
-.ot-ps { display:inline-block; padding:0 6px; border-radius:8px; font-size:10.5px; font-weight:700; background:#F2F4F7; color:#475467; }
-.ot-ps.approved { background:#ECFDF3; color:#067647; } .ot-ps.pending { background:#FFFAEB; color:#B54708; } .ot-ps.draft { background:#F2F4F7; color:#667085; }
 .ot-tip { padding:0 14px 6px; background:#fff; color:#667085; font-size:11.5px; border-bottom:1px solid #EAECF0; }
 `;
 
 const Box = ({ title, ok, wait, children }) => <div className={`ot-box ${ok ? 'ok' : wait ? 'wait' : 'no'}`}><small>{title}</small>{children}</div>;
 const Arr = () => <span className="ot-arr">→</span>;
-/* the order's steps in one line: done = green ✓, the one waiting now = orange ▶, the rest grey */
-const Track = ({ steps }) => {
-  const cur = steps.findIndex(x => !x.ok);
+/* one step of an order = one cell: done (green ✓ and its number), waiting now (orange ▶ and who has to do it),
+   later (grey ·), or not for this order (—) */
+const Cell = ({ s }) => {
+  if (!s || s.na) return <td className="ot-c na">—</td>;
   return (
-    <div className="ot-trk">
-      {steps.map((x, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && <span className={`ot-tl ${x.ok ? 'd' : ''}`} />}
-          <div className={`ot-ts ${x.ok ? 'd' : i === cur ? 'c' : ''}`} title={`${x.label}: ${x.val || (x.ok ? 'done' : 'pending')}`}>
-            <i>{x.ok ? '✓' : i === cur ? '▶' : i + 1}</i>
-            <div><small>{x.label}</small><b>{x.val || (x.ok ? 'Done' : i === cur ? 'Pending now' : '—')}</b></div>
-          </div>
-        </React.Fragment>
-      ))}
-    </div>
+    <td className={`ot-c ${s.st}`}>
+      {s.st === 'l' ? <span className="dot">·</span> : <><i>{s.st === 'd' ? '✓' : '▶'}</i><b>{s.val || (s.st === 'd' ? 'Done' : 'Pending')}</b></>}
+      {s.sub && s.st !== 'l' && <small>{s.sub}</small>}
+      {s.st === 'c' && s.who && <em>{s.who}</em>}
+    </td>
   );
 };
-/* what has to happen next, and who does it */
-const WHO = { us: 'Us', ap: 'Approver', pt: 'Partnership', ok: 'Done', off: '—' };
-const Next = ({ who, text, by }) => <div className="ot-nx"><span className={`ot-who ${who}`}>{by || WHO[who]}</span><span>{text}</span></div>;
+/* the first step not done is the one waiting now */
+const mark = steps => { let cur = false; return steps.map(x => { if (!x || x.na) return x; if (x.ok) return { ...x, st: 'd' }; if (!cur) { cur = true; return { ...x, st: 'c', val: x.now || '' }; } return { ...x, st: 'l' }; }); };
+const nos = (l, k) => l.map(x => x && x[k]).filter(Boolean).join(', ');
+const vpTxt = vs => vs.map(v => `${v.poNo}${v.status !== 'approved' ? ` (${v.status})` : ''}`).join(', ');
 const scOf = step => (step === 'done' ? 'sc-done' : step === 'route' ? 'sc-bad' : step === 'cancelled' ? 'sc-off' : step === 'clientbill' ? 'sc-us' : 'sc-warn');
-const nos = (l, k) => l.map(x => x[k]).filter(Boolean).join(', ');
-/* Prop: the steps of each PO to the Partnership (or of a direct order) */
-function propTracks(r) {
-  const cb = { label: 'Our bill to client', val: nos(r.clientBills, 'billNo'), ok: r.clientBills.length > 0 };
-  if (!r.chain.length) {
-    if (r.route === 'none') return [[{ label: 'Client order', val: r.orderNo, ok: true }, { label: 'Route', val: 'Give a PO', ok: false }, { label: 'Vendor / Partnership', ok: false }, cb]];
-    return [[{ label: 'Client order', val: r.orderNo, ok: true }, { label: 'Our vendor PO', val: nos(r.direct, 'poNo'), ok: true }, cb]];
-  }
-  return r.chain.map(c => [
-    { label: 'Client order', val: r.orderNo, ok: true },
-    ...(c.diverts.length ? [{ label: 'Old vendor PO moved', val: nos(c.diverts, 'poNo'), ok: true }] : []),
-    { label: 'Our PO to Partnership', val: c.poNo, ok: true },
-    { label: 'Approved', val: c.status === 'approved' ? 'Approved' : cap(c.status), ok: c.status === 'approved' },
-    { label: 'Partnership order', val: c.partnerSo ? c.partnerSo.orderNo : '', ok: !!c.partnerSo },
-    { label: 'Partnership vendor PO', val: c.vendorPos.map(v => `${v.poNo}${v.status !== 'approved' ? ` (${v.status})` : ''}`).join(', '), ok: c.vendorPos.some(v => v.status === 'approved') },
-    { label: 'Partnership bill to us', val: nos(c.partnerBills, 'billNo'), ok: c.partnerBills.length > 0 },
+/* Prop: PO to Partnership | approved | Partnership order | Partnership vendor PO | Partnership bill to us | our bill to client */
+function propCells(r) {
+  const ch = r.chain; const all = f => ch.length > 0 && ch.every(f);
+  const cb = { ok: r.clientBills.length > 0, val: nos(r.clientBills, 'billNo'), now: 'Pending', who: 'Us — make the bill' };
+  if (!ch.length && r.route === 'none') return mark([{ ok: false, now: 'Give a PO', who: 'Us — divert to Partnership or our own vendor' }, {}, {}, {}, {}, cb]);
+  if (!ch.length) return mark([{ ok: true, val: nos(r.direct, 'poNo'), sub: 'Direct — our own vendor' }, { na: true }, { na: true }, { na: true }, { na: true }, cb]);
+  const vps = ch.flatMap(c => c.vendorPos);
+  const moved = ch.flatMap(c => c.diverts);
+  return mark([
+    { ok: true, val: nos(ch, 'poNo'), sub: `${ch.map(c => c.margin).join(' / ')}% margin${moved.length ? ` · moved from ${nos(moved, 'poNo')}` : ''}` },
+    { ok: all(c => c.status === 'approved'), val: 'Approved', now: 'Pending', who: 'Approver — another user' },
+    { ok: all(c => !!c.partnerSo), val: nos(ch.map(c => c.partnerSo), 'orderNo'), now: 'Pending', who: 'Made by itself on approval' },
+    { ok: all(c => c.vendorPos.some(v => v.status === 'approved')), val: vpTxt(vps), now: vps.length ? vpTxt(vps) : 'Pending', who: 'Partnership has to do' },
+    { ok: all(c => c.partnerBills.length > 0), val: nos(ch.flatMap(c => c.partnerBills), 'billNo'), now: 'Pending', who: 'Partnership has to do' },
     cb,
   ]);
 }
-function propNext(r) {
-  const c = r.chain.find(x => x.status !== 'approved') || r.chain.find(x => !x.vendorPos.length) || r.chain.find(x => !x.partnerBills.length) || r.chain[0];
-  switch (r.step) {
-    case 'route': return { who: 'us', text: 'Give a PO — divert to the Partnership, or our own vendor PO' };
-    case 'approval': return { who: 'ap', text: `Approve PO ${c ? c.poNo : ''} — by another user (not the one who made it)` };
-    case 'vendorpo': return { who: 'pt', text: `Partnership has to give its vendor PO${c && c.partnerSo ? ` (their order ${c.partnerSo.orderNo})` : ''}` };
-    case 'partnerbill': return { who: 'pt', text: 'Partnership has to send the material and bill us' };
-    case 'clientbill': return { who: 'us', text: 'Make our bill to the client' };
-    case 'done': return { who: 'ok', text: 'Nothing pending' };
-    default: return { who: 'off', text: STEP[r.step] || r.step };
-  }
-}
-/* Partnership: the steps of an order that came from Prop */
-function partTracks(r) {
-  const booked = r.bills.length > 0 && r.bills.every(b => b.propEntry && b.propEntry.status === 'approved');
-  return [[
-    { label: `PO from ${r.from || 'Prop'}`, val: r.fromPoNo, ok: true },
-    ...(r.oldPos.length ? [{ label: 'Their old vendor PO moved', val: nos(r.oldPos, 'poNo'), ok: true }] : []),
-    { label: 'Our order', val: r.orderNo, ok: true },
-    { label: 'Our vendor PO', val: r.vendorPos.map(v => `${v.poNo}${v.status !== 'approved' ? ` (${v.status})` : ''}`).join(', '), ok: r.vendorPos.some(v => v.status === 'approved') && !(r.toCarry || []).length },
-    { label: 'Material sent (DC)', val: nos(r.dcs, 'dcNo'), ok: r.dcs.length > 0 },
-    { label: `Our bill to ${r.from || 'Prop'}`, val: nos(r.bills, 'billNo'), ok: r.bills.length > 0 },
-    { label: `Booked in ${r.from || 'Prop'}`, val: r.bills.map(b => (b.propEntry ? `${b.propEntry.billNo}${b.propEntry.status !== 'approved' ? ' (awaiting approval)' : ''}` : '')).filter(Boolean).join(', '), ok: booked },
-  ]];
-}
-function partNext(r) {
+/* Partnership: our vendor PO | material sent (DC) | our bill to Prop | booked in Prop */
+function partCells(r) {
   const from = r.from || 'Prop';
-  if (r.step === 'cancelled') return { who: 'off', text: 'Cancelled' };
-  if ((r.toCarry || []).length) return { who: 'us', text: `Make our vendor PO${r.toCarry.length > 1 ? 's' : ''} from their old PO ${r.toCarry.join(', ')}` };
-  if (!r.vendorPos.length) return { who: 'us', text: 'Give our vendor PO (PO › Order Pending)' };
-  if (!r.vendorPos.some(v => v.status === 'approved')) return { who: 'ap', text: `Approve our vendor PO ${nos(r.vendorPos, 'poNo')} — by another user` };
-  if (!r.dcs.length && !r.bills.length) return { who: 'us', text: `Send the material (DC) and bill ${from}` };
-  if (!r.bills.length) return { who: 'us', text: `Make our bill to ${from}` };
-  if (!r.bills.every(b => b.propEntry && b.propEntry.status === 'approved')) return { who: 'pt', by: from, text: `${from} has to approve the purchase entry of our bill` };
-  return { who: 'ok', text: 'Nothing pending' };
+  if (r.step === 'cancelled') return [{ na: true }, { na: true }, { na: true }, { na: true }];
+  const carry = (r.toCarry || []).length;
+  const booked = r.bills.length > 0 && r.bills.every(b => b.propEntry && b.propEntry.status === 'approved');
+  return mark([
+    { ok: r.vendorPos.some(v => v.status === 'approved') && !carry, val: vpTxt(r.vendorPos), now: r.vendorPos.length ? vpTxt(r.vendorPos) : 'Pending',
+      who: carry ? 'Us — press "Make vendor PO"' : r.vendorPos.length ? 'Approver — another user' : 'Us — PO › Order Pending' },
+    { ok: r.dcs.length > 0, val: nos(r.dcs, 'dcNo'), now: 'Pending', who: 'Us — send the material' },
+    { ok: r.bills.length > 0, val: nos(r.bills, 'billNo'), now: 'Pending', who: `Us — bill ${from}` },
+    { ok: booked, val: nos(r.bills.map(b => b.propEntry), 'billNo'), now: r.bills.some(b => b.propEntry) ? 'Awaiting approval' : 'Not booked', who: `${from} has to do` },
+  ]);
 }
 
 export default function BetaOrderTracking() {
@@ -370,31 +336,30 @@ export default function BetaOrderTracking() {
             <button key={f.key} type="button" className={`ot-chip ${flt === f.key ? 'on' : ''}`} onClick={() => setFlt(f.key)}>{f.label}<i>{counts[f.key] || 0}</i></button>
           ))}
         </div>
-        <div className="ot-tip">Each order shows its steps in one line — <b style={{ color: '#067647' }}>green ✓ = done</b>, <b style={{ color: '#B54708' }}>orange ▶ = waiting now</b>, grey = later. "Next step" says what is pending and who has to do it. Click an order for full details.</div>
+        <div className="ot-tip">Read each line left to right — every step has its own column: <b style={{ color: '#067647' }}>green ✓ = done</b> (with its number), <b style={{ color: '#B54708' }}>orange ▶ = waiting here now</b> (and who has to do it), grey · = later, — = not for this order. Click an order for full details.</div>
         <div className="ot-body">
           {!rows.length ? <div className="ot-empty">No orders here.</div> : tab === 'prop' ? (
             <table className="ot-tbl">
-              <thead><tr><th>Order</th><th>Client</th><th className="r">Order value</th><th>Route</th><th>PO to Partnership</th><th>Next step</th><th className="r">Action</th></tr></thead>
+              <thead><tr><th>Order</th><th>Client</th><th className="r">Order value</th>
+                <th className="stp"><span>1</span>Our PO to Partnership</th><th className="stp"><span>2</span>PO approved</th><th className="stp"><span>3</span>Partnership order</th>
+                <th className="stp"><span>4</span>Partnership vendor PO</th><th className="stp"><span>5</span>Partnership bill to us</th><th className="stp"><span>6</span>Our bill to client</th><th className="r">Action</th></tr></thead>
               <tbody>
                 {rows.map(r => {
                   const o = open[r.orderId]; const rt = ROUTE[r.route] || ROUTE.none;
                   const freeQty = Math.max(0, n(r.soQty) - n(r.onPo));
                   const tog = () => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }));
-                  const nx = propNext(r); const sc = scOf(r.step);
+                  const sc = scOf(r.step);
                   return (
                     <React.Fragment key={r.orderId}>
                       <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
                         <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo || r.orderId}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
-                        <td>{r.client || '—'}</td>
-                        <td className="r">₹ {money(r.value)}</td>
-                        <td><span className="ot-rt" style={{ color: rt[1], background: rt[2] }}>{rt[0]}</span>
-                          {(r.oldPos || []).length > 0 && <div className="mut">Diverted from {r.oldPos.map(x => x.poNo).join(', ')}</div>}</td>
-                        <td>{r.chain.length ? r.chain.map(c => <div key={c.poId}><b>{c.poNo}</b> <span className={`ot-ps ${c.status}`}>{cap(c.status)}</span> <span className="mut">· {c.margin}% margin</span></div>) : <span className="mut">—</span>}
-                          {r.drafts.length > 0 && <div className="mut">Draft: {r.drafts.join(', ')}</div>}
-                          {r.chain.length > 1 && <div className="ot-chg">2 POs to the Partnership for one order — undo and divert again as one PO</div>}</td>
-                        <td><Next {...nx} />
-                          {n(r.advanceLeft) > 0.5 && <div><span className="ot-adv">Advance with vendor ₹ {money(r.advanceLeft)}</span></div>}
+                        <td>{r.client || '—'}
+                          {r.drafts.length > 0 && <div className="mut ot-nt">Draft PO: {r.drafts.join(', ')}</div>}
+                          {r.chain.length > 1 && <div className="ot-chg">{r.chain.length} POs to the Partnership for one order — undo and divert again as one PO</div>}
+                          {n(r.advanceLeft) > 0.5 && <div className="ot-nt"><span className="ot-adv">Advance with vendor ₹ {money(r.advanceLeft)}</span></div>}
                           {r.chain.some(c => c.partnerSo?.changed) && <div className="ot-chg">Changed after the Partnership gave its vendor PO</div>}</td>
+                        <td className="r">₹ {money(r.value)}</td>
+                        {propCells(r).map((x, i) => <Cell key={i} s={x} />)}
                         <td className="r" onClick={e => e.stopPropagation()}>
                           {!r.chain.length && canPo && (r.direct.some(d => d.qty - d.divertedQty > 0)
                             ? <button type="button" className="ot-b warn" onClick={() => startDivert(r)} title={`The whole order on one PO to the Partnership — our vendor PO${r.direct.length > 1 ? 's' : ''} ${r.direct.map(d => d.poNo).join(', ')} move${r.direct.length > 1 ? '' : 's'} with it`}>Divert order to Partnership</button>
@@ -402,8 +367,7 @@ export default function BetaOrderTracking() {
                           {r.chain.length > 0 && isAdmin && <button type="button" className="ot-b" disabled={undoing === r.orderId} onClick={() => undo(r)} title="Delete our PO to the Partnership, its order and its vendor POs — to divert again">{undoing === r.orderId ? 'Undoing…' : 'Undo divert'}</button>}
                         </td>
                       </tr>
-                      <tr className={`trk ${sc}`} onClick={tog}><td /><td colSpan={6}>{propTracks(r).map((t, i) => <Track key={i} steps={t} />)}</td></tr>
-                      {o && <tr className={`det ${sc}`}><td colSpan={7}>
+                      {o && <tr className={`det ${sc}`}><td colSpan={10}>
                         {r.chain.length === 0 && r.direct.length === 0 && <div className="mut">No PO yet for this order.</div>}
                         {r.chain.map(c => (
                           <div key={c.poId}>
@@ -442,28 +406,29 @@ export default function BetaOrderTracking() {
             </table>
           ) : (
             <table className="ot-tbl">
-              <thead><tr><th>Our order</th><th>From / their PO</th><th>End client</th><th className="r">Value</th><th>Next step</th><th className="r">Action</th></tr></thead>
+              <thead><tr><th>Our order</th><th>From / their PO</th><th>End client</th><th className="r">Value</th>
+                <th className="stp"><span>1</span>Our vendor PO</th><th className="stp"><span>2</span>Material sent (DC)</th><th className="stp"><span>3</span>Our bill to {(cfg?.props || []).map(x => x.companyName).join(', ') || 'Prop'}</th><th className="stp"><span>4</span>Booked in {(cfg?.props || []).map(x => x.companyName).join(', ') || 'Prop'}</th><th className="r">Action</th></tr></thead>
               <tbody>
                 {rows.map(r => {
                   const o = open[r.orderId];
                   const vpOk = r.vendorPos.some(v => v.status === 'approved');
                   const tog = () => setOpen(x => ({ ...x, [r.orderId]: !x[r.orderId] }));
-                  const nx = partNext(r); const sc = nx.who === 'ok' ? 'sc-done' : nx.who === 'off' ? 'sc-off' : nx.who === 'us' ? 'sc-us' : 'sc-warn';
+                  const cells = partCells(r); const cur = cells.find(x => x && x.st === 'c');
+                  const sc = r.step === 'cancelled' ? 'sc-off' : !cur ? 'sc-done' : /^Us/.test(cur.who || '') ? 'sc-us' : 'sc-warn';
                   return (
                     <React.Fragment key={r.orderId}>
                       <tr className={`rw ${sc} ${o ? 'open' : ''}`} onClick={tog}>
                         <td><span className="ot-car">{o ? '▾' : '▸'}</span><b>{r.orderNo}</b><div className="mut" style={{ paddingLeft: 14 }}>{fdate(r.orderDate)}</div></td>
                         <td>{r.from}<div><b>{r.fromPoNo}</b></div>{r.oldPos.length > 0 && <div className="mut">Diverted — their old PO{r.oldPos.length > 1 ? 's' : ''} {r.oldPos.map(x => `${x.poNo} (${x.vendorName})`).join(', ')}</div>}</td>
-                        <td>{r.endClient || '—'}</td>
-                        <td className="r">₹ {money(r.value)}{n(r.value) === 0 && <div className="mut">No value on their PO</div>}</td>
-                        <td><Next {...nx} />
+                        <td>{r.endClient || '—'}
                           {r.changed && <div className="ot-chg" onClick={e => e.stopPropagation()}>{r.changed} <button type="button" className="ot-b" style={{ height: 24, marginTop: 4 }} onClick={() => seen(r)}>Checked</button></div>}</td>
+                        <td className="r">₹ {money(r.value)}{n(r.value) === 0 && <div className="mut">No value on their PO</div>}</td>
+                        {cells.map((x, i) => <Cell key={i} s={x} />)}
                         <td className="r" onClick={e => e.stopPropagation()}>
                           {(r.toCarry || []).length > 0 && canPo && <button type="button" className="ot-b pri" disabled={carrying === r.orderId} onClick={() => carry(r)} title="Same vendor, items and rates as their old PO — one vendor PO for each">{carrying === r.orderId ? 'Making…' : `Make vendor PO${r.toCarry.length > 1 ? 's' : ''} (from ${r.toCarry.join(', ')})`}</button>}
                         </td>
                       </tr>
-                      <tr className={`trk ${sc}`} onClick={tog}><td /><td colSpan={5}>{partTracks(r).map((t, i) => <Track key={i} steps={t} />)}</td></tr>
-                      {o && <tr className={`det ${sc}`}><td colSpan={6}>
+                      {o && <tr className={`det ${sc}`}><td colSpan={9}>
                         <div className="ot-chain">
                           <Box title={`Their PO (${r.from || 'Prop'})`} ok>{r.fromPoNo}<div className="mut">{fdate(r.fromPoDate)}</div><div className="mut">For {r.endClient || 'their client'}</div></Box><Arr />
                           {r.oldPos.length > 0 && <><div className="ot-box moved"><small>Their old vendor PO{r.oldPos.length > 1 ? 's' : ''} — moved to us</small>{r.oldPos.map(x => <div key={x.poNo} className="ln">{x.poNo}<div className="mut">{x.vendorName}{x.poDate ? ` · ${fdate(x.poDate)}` : ''}</div></div>)}<div className="mut">Advance stays with {r.from || 'Prop'}</div></div><Arr /></>}
