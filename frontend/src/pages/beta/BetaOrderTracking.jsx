@@ -49,13 +49,14 @@ const CSS = `
 .ot-b { height:30px; padding:0 12px; border:1px solid #D0D5DD; background:#fff; border-radius:6px; font:600 12px inherit; cursor:pointer; color:#344054; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
 .ot-b:hover { background:#F9FAFB; } .ot-b.pri { background:#5925DC; border-color:#5925DC; color:#fff; } .ot-b.pri:hover { background:#4A1FB8; }
 .ot-b.warn { background:#fff; border-color:#F79009; color:#B54708; } .ot-b:disabled { opacity:.5; cursor:not-allowed; }
-.ot-fl { display:flex; flex-wrap:wrap; gap:6px; padding:8px 14px; background:#fff; border-bottom:1px solid #EAECF0; }
+.ot-fl { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 14px; background:#fff; border-bottom:1px solid #EAECF0; }
+.ot-kpi { margin-left:auto; color:#475467; font-weight:600; font-size:12px; white-space:nowrap; } .ot-kpi b { font-size:13px; margin-left:3px; } .ot-kpi .sep { color:#D0D5DD; margin:0 9px; }
 .ot-chip { height:26px; padding:0 10px; border-radius:13px; border:1px solid #D0D5DD; background:#fff; font:600 11.5px inherit; cursor:pointer; color:#475467; }
 .ot-chip.on { background:#E8F3F4; border-color:#03444f; color:#03444f; } .ot-chip i { font-style:normal; margin-left:5px; padding:0 6px; border-radius:8px; background:#F2F4F7; }
 .ot-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; padding:10px 14px 0; }
 .ot-card { background:#fff; border:1px solid #EAECF0; border-radius:8px; padding:9px 12px; }
 .ot-card small { display:block; color:#667085; font-weight:600; } .ot-card b { font-size:18px; }
-.ot-body { flex:1; min-height:0; overflow:auto; background:#fff; margin-top:8px; border-top:1px solid #A9CDD2; }
+.ot-body { flex:1; min-height:0; overflow:auto; background:#fff; }
 .ot-tbl { width:100%; border-collapse:separate; border-spacing:0; background:#fff; font-size:11.5px; }
 .ot-tbl th { position:sticky; top:0; z-index:2; background:#D4EBEE; color:#000; font-weight:700; font-size:11px; text-align:left; padding:7px 6px; border-bottom:1px solid #A9CDD2; border-right:1px solid #A9CDD2; white-space:nowrap; }
 .ot-tbl td { padding:5px 6px; border-bottom:1px solid #9FC3C8; border-right:1px solid #000; vertical-align:middle; background:#fff; line-height:1.35; }
@@ -325,19 +326,12 @@ export default function BetaOrderTracking() {
       {tab === 'margin' && <Margin rows={mg} q={q} />}
 
       {data && (isProp || partnerRows.length > 0) && (tab === 'prop' || tab === 'partner') && <>
-        {tab === 'prop' && isProp && (
-          <div className="ot-cards">
-            <div className="ot-card"><small>Client orders</small><b>{counts.all || 0}</b></div>
-            <div className="ot-card"><small>Route not decided</small><b style={{ color: '#B42318' }}>{counts.route || 0}</b></div>
-            <div className="ot-card"><small>Via Partnership — in progress</small><b style={{ color: '#5925DC' }}>{(counts.approval || 0) + (counts.vendorpo || 0) + (counts.partnerbill || 0)}</b></div>
-            <div className="ot-card"><small>Client bill pending</small><b style={{ color: '#B54708' }}>{counts.clientbill || 0}</b></div>
-            <div className="ot-card"><small>Our advance with vendors (diverted)</small><b style={{ color: '#93370D' }}>₹ {money(advTotal)}</b></div>
-          </div>
-        )}
         <div className="ot-fl" role="tablist" aria-label="Filter">
           {FILTERS.filter(f => tab === 'prop' || ['all', 'vendorpo', 'partnerbill', 'diverted', 'done'].includes(f.key)).map(f => (
             <button key={f.key} type="button" className={`ot-chip ${flt === f.key ? 'on' : ''}`} onClick={() => setFlt(f.key)}>{f.label}<i>{counts[f.key] || 0}</i></button>
           ))}
+          {tab === 'prop' && isProp && <span className="ot-kpi">Via Partnership — in progress <b style={{ color: '#5925DC' }}>{(counts.approval || 0) + (counts.vendorpo || 0) + (counts.partnerbill || 0)}</b>
+            <span className="sep">|</span>Our advance with vendors <b style={{ color: '#93370D' }}>₹ {money(advTotal)}</b></span>}
         </div>
         <div className="ot-body">
           {!rows.length ? <div className="ot-empty">No orders here.</div> : tab === 'prop' ? (
