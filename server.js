@@ -131,6 +131,7 @@ app.use('/api/office',            require('./api/office'));
 app.use('/api/whatsapp',          require('./api/whatsapp'));       // each user's own WhatsApp (linked once, kept on the server)         // Office Suite: letters (Word) and sheets (Excel) kept with an order
 app.use('/api/mail',              require('./api/mail'));           // e-mail a printed document (PDF) with To / CC and files
 app.use('/api/sign',              require('./api/signing'));        // my signature + who signed a document (prepared / reviewed / approved)
+app.use('/api/couriers',          require('./api/couriers'));        // couriers sent: against an order or without one, receipt + POD files
 app.use('/api/warranty-certs',    require('./api/warrantyCerts'));   // Warranty Certificates
 app.use('/api/completion-certs',  require('./api/completionCerts')); // Completion Certificates
 app.use('/api/insurance',         require('./api/insurance'));       // Insurance policies + claims

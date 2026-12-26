@@ -4,7 +4,7 @@ export const ALL_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve'];
 
 export const GROUP_ORDER = [
   'Dashboard','CRM','Vendor','Inventory',
-  'Sales Order','Sales Bill','Purchase Order','Purchase Bill',
+  'Sales Order','Sales Bill','Courier','Purchase Order','Purchase Bill',
   'Manufacturing','Account','HR','Insurance','Stock','GST','Projects','Communication','Other','Admin',
 ];
 
@@ -30,6 +30,9 @@ export const MODULES = [
 
   /* Sales Bill & Dispatch */
   { key:'salesBill',       label:'Sales Bill / Tax Invoice', group:'Sales Bill',     navKey:'dispatch',      actions:['view','create','edit','delete','approve'] },
+
+  /* Courier — a new menu: shown only to those given it (grantOnly) */
+  { key:'courier',         label:'Courier (sent, receipt, POD)', group:'Courier',  navKey:'courier',       actions:['view','create','edit','delete'], grantOnly:true },
 
   /* Purchase Order */
   { key:'purchaseOrder',   label:'Purchase Order',           group:'Purchase Order', navKey:'purchase',      actions:['view','create','edit','delete','approve'] },
@@ -87,11 +90,14 @@ export const MODULES = [
   { key:'userMgmt',        label:'User Management',          group:'Admin',          navKey:'admin',         actions:['view','create','edit','delete'] },
 ];
 
-/** True if user can perform action on module. Admin always true. null permissions = full access except approve (backward compat). */
+/* new menus: a user without a permission list does NOT get these — they show only once the admin ticks them */
+export const GRANT_ONLY = new Set(MODULES.filter(m => m.grantOnly).map(m => m.key));
+
+/** True if user can perform action on module. Admin always true. null permissions = full access except approve and the grant-only menus (backward compat). */
 export const can = (user, moduleKey, action = 'view') => {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  if (user.permissions == null) return action !== 'approve';
+  if (user.permissions == null) return action !== 'approve' && !GRANT_ONLY.has(moduleKey);
   return !!(user.permissions[moduleKey]?.[action]);
 };
 

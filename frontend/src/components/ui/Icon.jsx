@@ -5,6 +5,7 @@ import React from 'react';
 export const ICON_PATHS = {
   dashboard: 'M3 3h8v8H3z M13 3h8v5h-8z M13 10h8v11h-8z M3 13h8v8H3z',
   folder:    'M3 6.5h6l2 2h10V19H3z',
+  truck:     'M2 6h12v10H2z M14 9.5h4l3 3.5v3h-7z M4.5 18a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0 M15.5 18a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
   users:     'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1 M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7 M22 19v-1a4 4 0 0 0-3-3.9 M16 4.1a3.5 3.5 0 0 1 0 6.8',
   cart:      'M2.5 4h2.2l2.4 11h11.2L21 7.5H5.8 M9 20.2h.01 M18 20.2h.01',
   box:       'M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8',
