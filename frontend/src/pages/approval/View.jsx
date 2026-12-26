@@ -30,11 +30,13 @@ const MODULE_COLOR = {
   purchasebill: { bg:'#f0fdf4', color:'#166534' },
   vendor:       { bg:'#fdf4ff', color:'#7e22ce' },
   client:       { bg:'#fff7ed', color:'#c2410c' },
+  jobsheet:     { bg:'#fef3c7', color:'#a16207' },
 };
 
 const STATUS_STYLE = {
   pending:   { bg:'#fef3c7', color:'#92400e', border:'#fde68a', label:'Pending'   },
   draft:     { bg:'#f3f4f6', color:'#6b7280', border:'#d1d5db', label:'Draft'     },
+  submitted: { bg:'#fef3c7', color:'#92400e', border:'#fde68a', label:'Submitted' },
   approved:  { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Approved'  },
   active:    { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Active'    },
   confirmed: { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Confirmed' },
@@ -58,6 +60,7 @@ const ALL_MODULES = [
   { key:'purchasebill',  label:'Purchase Bill',   permKey:'purchaseBill'  },
   { key:'vendor',        label:'Vendor',          permKey:'vendor'        },
   { key:'client',        label:'Client',          permKey:'client'        },
+  { key:'jobsheet',      label:'Job Sheet',       permKey:'jobSheets'     },
 ];
 
 /* Check if current user can approve a module */
@@ -81,6 +84,7 @@ const attachmentUrl = (module, refId, att, cid) => {
     purchasebill:  `/api/bills/${refId}/download/${f}`,
     vendor:        `/api/vendors/${refId}/download/${f}`,
     client:        `/api/clients/${refId}/download/${f}`,
+    jobsheet:      `/api/manufacturing/job-sheets/${refId}/docs/${f}`,
   }[module];
   return base ? `${base}?companyId=${cid}` : null;
 };
@@ -300,7 +304,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, m
   const raw = item.rawData || {};
   const mc  = MODULE_COLOR[item.module] || { bg:'#f3f4f6', color:'#374151' };
   const sst = STATUS_STYLE[(item.status||'').toLowerCase()] || STATUS_STYLE.pending;
-  const isPend = ['pending','draft'].includes((item.status||'').toLowerCase());
+  const isPend = ['pending','draft','submitted'].includes((item.status||'').toLowerCase());
   const [more, setMore] = useState(false);
 
   useEffect(() => {
@@ -323,6 +327,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, m
     salesbill:     ['billNo','billDate','partyName','partyGstin','gstType','billToName','billToAddress','shipToAddress','ewayBillNo','irnNo'],
     purchasebill:  ['billNo','billDate','vendorBillNo','partyName','partyGstin','gstType'],
     vendor:        ['vendorName','vendorCode','businessType','pan','gstin','gstType','address','city','state','pincode','country','contactPerson','mobile','altMobile','email','website','bankName','accountHolder','accountNo','ifsc','branch','paymentTerms','creditLimit','paymentModes','remarks'],
+    jobsheet:      ['jobNo','soNumber','customerName','locationName','startDate','dueDate','specifications','workInstructions','notes'],
     client:        ['companyName','clientName','clientCode','gstin','gstType','pan','address','city','state','pincode','contactPerson','mobile','email','paymentTerms','creditLimit','remarks'],
   };
   const hl = HIGHLIGHTS[item.module] || [];
@@ -756,14 +761,14 @@ export default function ApprovalView() {
     } catch(e){ showToast('Error: '+e.message,false); }
   };
 
-  const isPending = item => ['pending','draft'].includes((item.status||'').toLowerCase());
+  const isPending = item => ['pending','draft','submitted'].includes((item.status||'').toLowerCase());
 
   /* ── Bulk selection ── */
   const keyOf = it => `${it.module}:${it.refId}`;
 
   /* Only pending rows the user is allowed to approve can be selected */
   const selectableRows = useMemo(
-    () => filtered.filter(it => ['pending','draft'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),   // own entries: Reject only (Approve skips them)
+    () => filtered.filter(it => ['pending','draft','submitted'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),   // own entries: Reject only (Approve skips them)
     [filtered, user]
   );
 

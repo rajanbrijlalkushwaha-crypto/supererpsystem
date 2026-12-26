@@ -3,7 +3,30 @@ const path = require('path');
 const fs = require('fs');
 const db = require('../db');
 const jstore = require('./json-store');
-const { ROOT, upload, saveUploadedFiles, auditEntry, pushAudit, approvingNow, selfApprovalError } = require('./helpers');
+const { ROOT, upload, saveUploadedFiles, auditEntry, pushAudit, approvingNow, selfApprovalError, resolveUser } = require('./helpers');
+const { notifyApprovers } = require('./notifications');
+
+/* Job sheet products: each one carries its own specs — text (outputItems[].specs) and / or reference photos / files
+   (attachments with forItem = the product's key). A job sheet is sent for approval only when every product has one. */
+const itemKey = it => String((it && (it.itemCode || it.itemName)) || '').toLowerCase().trim();
+const tagFiles = (req, saved) => {
+  const raw = req.body.attachmentItems;
+  const tags = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
+  return saved.map((a, i) => (tags[i] ? { ...a, forItem: String(tags[i]).toLowerCase().trim() } : a));
+};
+const specsMissing = (outputItems, attachments) => (Array.isArray(outputItems) ? outputItems : [])
+  .filter(it => (Number(it.mfgQty != null ? it.mfgQty : it.qty) || 0) > 0)
+  .filter(it => !String(it.specs || '').trim() && !(attachments || []).some(a => a.forItem && a.forItem === itemKey(it)))
+  .map(it => it.itemName || it.itemCode);
+const specsError = list => (list.length ? `Add the specs (text) or a reference photo / file for every product before sending it for approval — missing for: ${list.join(', ')}.` : '');
+/* a job sheet just sent for approval → the approvers (Job Sheets "approve" permission, or admin) are told */
+const tellApprovers = (req, companyId, id, jobNo, customerName) => {
+  try {
+    const u = resolveUser(req);
+    notifyApprovers({ companyId, module: 'jobsheet', recordId: id, recordLabel: `Job sheet ${jobNo}`,
+      message: `Job sheet ${jobNo}${customerName ? ` (${customerName})` : ''} needs your approval`, link: '/beta/mfg/job-sheet', createdBy: u ? (u.name || u.username) : '' });
+  } catch { /* the job sheet is saved; the notice is a help */ }
+};
 
 const router = express.Router();
 
@@ -572,15 +595,20 @@ router.post('/job-sheets', upload.array('attachmentFiles'), async (req, res) => 
     const workInstructions = req.body.workInstructions || '';
     const bom         = jp('bom',  []);
     const outputItems = jp('outputItems', []);
+    if (status === 'submitted') {
+      const tagged = (() => { const raw = req.body.attachmentItems; return (raw == null ? [] : Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(x => ({ forItem: String(x).toLowerCase().trim() })); })();
+      const err = specsError(specsMissing(outputItems, tagged));
+      if (err) return res.status(400).json({ error: err });
+    }
 
-    /* save uploaded files to docs folder */
+    /* save uploaded files to docs folder (a product's reference file keeps which product it is for) */
     const saveFiles = (id) => {
       if (!req.files?.length) return [];
       const docsPath = path.join(jsDir(companyId), String(id), 'docs');
       fs.mkdirSync(docsPath, { recursive: true });
       const rawNames = req.body.attachmentNames;
       const names = rawNames ? (Array.isArray(rawNames) ? rawNames : [rawNames]) : [];
-      return saveUploadedFiles(req.files, docsPath, names);
+      return tagFiles(req, saveUploadedFiles(req.files, docsPath, names));
     };
 
     if (db.connected) {
@@ -604,6 +632,7 @@ router.post('/job-sheets', upload.array('attachmentFiles'), async (req, res) => 
       await db.query('UPDATE manufacturing_job_sheets SET job_no = ? WHERE id = ?', [jobNo, id]);
       const attachments = saveFiles(id);
       if (attachments.length) await db.query('UPDATE manufacturing_job_sheets SET attachments=? WHERE id=?', [JSON.stringify(attachments), id]);
+      if (status === 'submitted') tellApprovers(req, companyId, id, jobNo, customerName);
       return res.json({ success: true, id, jobNo, attachments, message: `Job Sheet ${jobNo} created` });
     }
 
@@ -620,11 +649,13 @@ router.post('/job-sheets', upload.array('attachmentFiles'), async (req, res) => 
       status: status === 'approved' ? 'pending' : status,   // maker-checker: another user approves it
       bom, outputItems, notes,
       specifications, workInstructions, attachments,
+      createdBy: (resolveUser(req) || {}).name || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       audit: [auditEntry(req, 'created')],
     };
     saveJobSheetJson(companyId, id, record);
+    if (record.status === 'submitted') tellApprovers(req, companyId, id, jobNo, customerName);
     res.json({ success: true, id, jobNo, attachments, message: `Job Sheet ${jobNo} created` });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -668,12 +699,21 @@ router.put('/job-sheets/:id', upload.array('attachmentFiles'), async (req, res) 
       fs.mkdirSync(docsPath, { recursive: true });
       const rawNames = req.body.attachmentNames;
       const names = rawNames ? (Array.isArray(rawNames) ? rawNames : [rawNames]) : [];
-      return saveUploadedFiles(req.files, docsPath, names);
+      return tagFiles(req, saveUploadedFiles(req.files, docsPath, names));
     };
 
     const id = req.params.id;
+    const keptAtts = Array.isArray(existingAtts) ? existingAtts : [];
+    if (status === 'submitted') {   // every product needs its specs or a reference file (old + the ones coming now)
+      const raw = req.body.attachmentItems;
+      const coming = (raw == null ? [] : Array.isArray(raw) ? raw : [raw]).filter(Boolean).map(x => ({ forItem: String(x).toLowerCase().trim() }));
+      const err = specsError(specsMissing(outputItems, [...keptAtts, ...coming]));
+      if (err) return res.status(400).json({ error: err });
+    }
+    const fp0 = jsFile(companyId, id);
+    const wasStatus = fs.existsSync(fp0) ? (JSON.parse(fs.readFileSync(fp0, 'utf-8')).status || '') : '';
     const newAtts = saveFiles(id);
-    const allAtts = [...(Array.isArray(existingAtts) ? existingAtts : []), ...newAtts];
+    const allAtts = [...keptAtts, ...newAtts];
 
     if (db.connected) {
       await ensureTables();
@@ -695,6 +735,7 @@ router.put('/job-sheets/:id', upload.array('attachmentFiles'), async (req, res) 
           id, companyId,
         ]
       );
+      if (status === 'submitted' && wasStatus !== 'submitted') tellApprovers(req, companyId, id, req.body.jobNo || `#${id}`, customerName);
       return res.json({ success: true, attachments: allAtts, message: 'Job sheet updated' });
     }
 
@@ -719,6 +760,7 @@ router.put('/job-sheets/:id', upload.array('attachmentFiles'), async (req, res) 
       updatedAt: new Date().toISOString(),
     };
     saveJobSheetJson(companyId, id, updated);
+    if (updated.status === 'submitted' && existing.status !== 'submitted') tellApprovers(req, companyId, id, existing.jobNo || `#${id}`, customerName);
     res.json({ success: true, attachments: allAtts, message: 'Job sheet updated' });
   } catch (e) {
     res.status(400).json({ error: e.message });

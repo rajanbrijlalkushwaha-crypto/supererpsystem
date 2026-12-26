@@ -256,7 +256,7 @@ ${DOC_CSS}
 
 /* ───────── Sign: show the PDF pages, the user drags the signature where it should go ───────── */
 let pdfjsP = null;
-function loadPdfjs() {
+export function loadPdfjs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   if (!pdfjsP) {
     pdfjsP = (async () => {

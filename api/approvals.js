@@ -188,6 +188,23 @@ const MODULES = [
   },
 ];
 
+/* Job sheets (Manufacturing) — read straight from their files: ManufacturingJobSheets/{id}/{id}.json.
+   Only a job sheet sent for approval ("submitted") is listed; a draft is not. */
+const jobSheetFile = (co, id) => path.join(coBase(co), 'ManufacturingJobSheets', String(id), `${id}.json`);
+const readJobSheets = co => {
+  const dir = path.join(coBase(co), 'ManufacturingJobSheets');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(x => /^\d+$/.test(x)).map(x => { try { return JSON.parse(fs.readFileSync(jobSheetFile(co, x), 'utf-8')); } catch { return null; } }).filter(Boolean);
+};
+MODULES.push({
+  key: 'jobsheet', label: 'Job Sheet',
+  reader: readJobSheets,
+  getFile: (co, rec) => jobSheetFile(co, rec.id),
+  idField: 'id', refField: 'jobNo', partyField: 'customerName', amtField: null, dateField: 'createdAt',
+  pendingStatuses: ['submitted'],
+  approvedStatus: 'approved',
+});
+
 const cid = req => req.query.companyId || req.body?.companyId || '';
 
 /* ─────────────────────────────────────────────

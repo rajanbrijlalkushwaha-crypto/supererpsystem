@@ -1,5 +1,6 @@
 /**
- * couriers.js — Couriers we send: against a sales order, or without any order.
+ * couriers.js — Couriers we send (outward: against a sales order, or without any order) and couriers we receive
+ *   (inward: against a sales order, a purchase order, or without any order).
  *
  * Stored at Database/Companies/{co}/Couriers/{id}/{id}.json, its files in Database/Companies/{co}/Couriers/{id}/files/
  *   { courierId: 970001…, sentDate, orderId, orderNo, orderDate, clientName, sentTo, address, phone,
@@ -42,17 +43,20 @@ function listAll(co) {
 /* the form comes as multipart: the fields in "data" (JSON), the files in "receipt" / "pod" */
 const bodyOf = req => { try { return typeof req.body?.data === 'string' ? JSON.parse(req.body.data) : (req.body || {}); } catch { return {}; } };
 function clean(b) {
-  const delivered = b.status === 'delivered';
+  const inward = b.direction === 'in';
+  const delivered = !inward && b.status === 'delivered';
   return {
+    direction: inward ? 'in' : 'out', orderKind: inward && b.orderKind === 'po' && b.orderId ? 'po' : b.orderId ? 'so' : '',
     sentDate: s(b.sentDate, 10), orderId: s(b.orderId, 30), orderNo: s(b.orderNo, 60), orderDate: s(b.orderDate, 10), clientName: s(b.clientName, 200),
     sentTo: s(b.sentTo, 200), address: s(b.address, 500), phone: s(b.phone, 60),
     courierName: s(b.courierName, 100), docketNo: s(b.docketNo, 80), contents: s(b.contents, 500),
     packets: Math.max(0, Math.round(n(b.packets))), weight: s(b.weight, 30), charges: n(b.charges), remarks: s(b.remarks, 1000),
-    status: delivered ? 'delivered' : 'sent', deliveredOn: delivered ? s(b.deliveredOn, 10) : '', receivedBy: delivered ? s(b.receivedBy, 120) : '',
+    status: inward ? 'received' : delivered ? 'delivered' : 'sent', deliveredOn: delivered ? s(b.deliveredOn, 10) : '', receivedBy: inward || delivered ? s(b.receivedBy, 120) : '',
   };
 }
-const check = b => (!b.sentDate ? 'Enter the date it was sent.' : !b.courierName ? 'Pick the courier company (or Other and type its name).'
-  : !b.docketNo ? 'Enter the docket / AWB no.' : !b.sentTo ? 'Enter who it is sent to.'
+const IN = b => b.direction === 'in';
+const check = b => (!b.sentDate ? (IN(b) ? 'Enter the date it was received.' : 'Enter the date it was sent.') : !b.courierName ? 'Pick the courier company (or Other and type its name).'
+  : !b.docketNo && b.courierName !== 'By Hand' ? 'Enter the docket / AWB no.' : !b.sentTo ? (IN(b) ? 'Enter who it came from.' : 'Enter who it is sent to.')
     : b.status === 'delivered' && !b.deliveredOn ? 'Enter the delivery date.' : b.status === 'delivered' && b.deliveredOn < b.sentDate ? 'The delivery date is before the date it was sent.' : '');
 const badFile = req => ['receipt', 'pod'].flatMap(k => (req.files?.[k] || [])).find(f => !OK_EXT.test(f.originalname || ''));
 /* write the uploaded files of one kind; returns their entries */
@@ -98,7 +102,7 @@ router.post('/', guard('create'), withFiles, (req, res) => {
     const bad = badFile(req); if (bad) return res.status(400).json({ error: `"${bad.originalname}" — only PDF, image, Word, Excel or mail files can be attached.` });
     const courierId = listAll(co).reduce((m, r) => Math.max(m, r.courierId || 0), BASE) + 1;
     const now = new Date().toISOString();
-    const rec = { courierId, ...body, receipts: saveFiles(req, co, courierId, 'receipt'), pods: saveFiles(req, co, courierId, 'pod'),
+    const rec = { courierId, ...body, receipts: saveFiles(req, co, courierId, 'receipt'), pods: body.direction === 'in' ? [] : saveFiles(req, co, courierId, 'pod'),
       createdBy: who(req), createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] };
     writeJSON(file(co, courierId), rec);
     res.json(rec);

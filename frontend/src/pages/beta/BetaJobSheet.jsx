@@ -30,15 +30,33 @@ const mfgQty = it => Number(it.mfgQty != null ? it.mfgQty : it.qty) || 0;
 const required = js => { const o = js.outputItems || []; return o.length ? o.reduce((t, it) => t + mfgQty(it), 0) : Number(js.qtyRequired) || 0; };
 const overdue = js => js.dueDate && js.dueDate < today() && !['completed', 'cancelled', 'rejected'].includes(js.status);
 /* the full record as multipart — the server replaces every field on save, so a status change sends everything */
-const toFd = (js, companyId, over = {}, files = [], names = []) => {
+const toFd = (js, companyId, over = {}, files = [], names = [], forItems = []) => {
   const r = { ...js, ...over }, fd = new FormData();
   const put = (k, v) => fd.append(k, v == null ? '' : String(v));
   put('companyId', companyId);
   ['soId', 'soNumber', 'customerName', 'locationId', 'locationName', 'itemName', 'itemCode', 'qtyRequired', 'qtyProduced', 'uom', 'dueDate', 'startDate', 'endDate', 'status', 'notes', 'specifications', 'workInstructions'].forEach(k => put(k, r[k] ?? ''));
   fd.append('bom', JSON.stringify(r.bom || [])); fd.append('outputItems', JSON.stringify(r.outputItems || [])); fd.append('existingAttachments', JSON.stringify(r.attachments || []));
-  files.forEach((f, i) => { fd.append('attachmentFiles', f); fd.append('attachmentNames', names[i] || f.name); });
+  files.forEach((f, i) => { fd.append('attachmentFiles', f); fd.append('attachmentNames', names[i] || f.name); fd.append('attachmentItems', forItems[i] || ''); });   // forItems: the product a reference file is for ('' = the whole job)
+  if (r.jobNo) put('jobNo', r.jobNo);
   return fd;
 };
+const SPEC_CSS = `
+.js-spec td { background:#F7FBFB; border-top:0 !important; padding-top:2px !important; padding-bottom:7px !important; }
+.js-spec.need td { background:#FFFBF5; }
+.js-sp { display:flex; gap:8px; align-items:flex-start; }
+.js-sp .lb { font-size:11.5px; font-weight:700; color:#03444f; padding-top:7px; white-space:nowrap; } .js-sp .lb i { color:#D92D20; font-style:normal; }
+.js-sp textarea { flex:1; min-width:260px; min-height:34px; padding:6px 8px; border:1px solid #C9D7DA; border-radius:4px; font:12.5px Inter, Arial, sans-serif; resize:vertical; }
+.js-sp .fl { flex:1; display:flex; flex-wrap:wrap; gap:5px; align-items:center; padding-top:3px; }
+.js-chip { display:inline-flex; align-items:center; gap:4px; max-width:220px; padding:3px 4px 3px 8px; border:1px solid #C9D7DA; border-radius:4px; background:#fff; font-size:11.5px; color:#03444f; }
+.js-chip.new { background:#EFF8FF; border-color:#B2DDFF; color:#175CD3; }
+.js-chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+.js-chip button { border:0; background:none; color:#667085; cursor:pointer; font-size:13px; line-height:1; } .js-chip button:hover { color:#B42318; }
+.js-add { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px dashed #03444f; border-radius:4px; background:#fff; color:#03444f; font:600 11.5px Inter, Arial, sans-serif; cursor:pointer; white-space:nowrap; }
+.js-add:hover { background:#EAF4F5; }
+.js-warn { font-size:11px; color:#B54708; margin:3px 0 0 48px; }
+`;
+/* a product's own specs: its text, or a reference photo / file kept for it — every product needs one before it is sent for approval */
+const hasSpecs = (it, atts) => !!String(it.specs || '').trim() || (atts || []).some(a => a.forItem && a.forItem === keyOf(it));
 
 export default function BetaJobSheet() {
   const navigate = useNavigate();
@@ -80,7 +98,7 @@ export default function BetaJobSheet() {
   const locCan = a => can(user, 'mfgLocations', a) || can(user, 'jobSheets', a);
   return (
     <div className="sb">
-      <style>{SALES_CSS + PX_CSS + ACC_CSS + '.js-bar { height:6px; background:#EAECF0; border-radius:99px; overflow:hidden; margin-top:3px; } .js-bar i { display:block; height:100%; background:#067647; }'}</style>
+      <style>{SALES_CSS + PX_CSS + ACC_CSS + SPEC_CSS + '.js-bar { height:6px; background:#EAECF0; border-radius:99px; overflow:hidden; margin-top:3px; } .js-bar i { display:block; height:100%; background:#067647; }'}</style>
       <div className="sb-tabs" role="tablist">
         {[['list', 'Job Sheets'], ...(canAdd || editing ? [['create', editing ? `Edit ${editing.jobNo}` : 'Create Job Sheet']] : []), ['locations', locEdit ? (locEdit === 'new' ? 'Add location' : `Edit ${locEdit.name}`) : 'Locations']].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={cur === k} className={`sb-tab${cur === k ? ' on' : ''}`} onClick={() => go(k)}>{l}{k === 'list' && rows && <span className="n">{rows.length}</span>}{k === 'locations' && !locEdit && <span className="n">{locations.length}</span>}</button>
@@ -115,7 +133,7 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
     && hit(`${j.jobNo} ${j.soNumber} ${j.customerName} ${j.locationName} ${(j.outputItems || []).map(i => i.itemName).join(' ')} ${j.itemName} ${(j.bom || []).map(b => b.material).join(' ')} ${j.notes}`, w))
     .sort((a, b) => (b.id || 0) - (a.id || 0)), [all, st, w.join(' ')]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(j => j.id === selId) || null;
-  const canEdit = can(user, 'jobSheets', 'edit'), canDel = can(user, 'jobSheets', 'delete'), canAppr = can(user, 'mfgOrders', 'edit') || user?.role === 'admin';
+  const canEdit = can(user, 'jobSheets', 'edit'), canDel = can(user, 'jobSheets', 'delete'), canAppr = can(user, 'jobSheets', 'approve') || can(user, 'mfgOrders', 'edit') || user?.role === 'admin';
   const update = async (j, over, text) => {
     setBusy(true);
     try { await axios.put(`/api/manufacturing/job-sheets/${j.id}`, toFd(j, companyId, over), { params: { companyId } }); setAsk(null); onChanged(text); }
@@ -152,7 +170,7 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
           <span className="sb-picked">{sel ? <b>{sel.jobNo}</b> : 'Select a job sheet'}</span>
           <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printJobSheet({ js: sel, company, user })}><Svg name="file" size={13} />Print</button>
           {canEdit && sel?.status === 'pending' && <button type="button" className="sb-tbtn" disabled={busy} onClick={() => update(sel, { status: 'submitted' }, `${sel.jobNo} sent for approval.`)}><Svg name="arrow" size={13} />Submit</button>}
-          {canAppr && <button type="button" className="sb-tbtn" disabled={!sel || !['pending', 'submitted'].includes(sel.status) || busy} onClick={() => approve(sel)}><Svg name="check" size={13} />Approve</button>}
+          {canAppr && <button type="button" className="sb-tbtn" disabled={!sel || sel.status !== 'submitted' || busy} title={sel?.status === 'pending' ? 'A draft is approved only after it is submitted' : undefined} onClick={() => approve(sel)}><Svg name="check" size={13} />Approve</button>}
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || sel.status !== 'approved' || busy} onClick={() => update(sel, { status: 'in-progress', startDate: sel.startDate || today() }, `${sel.jobNo} started.`)} title="Production started"><Svg name="clock" size={13} />Start</button>}
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || !['approved', 'in-progress'].includes(sel.status)} onClick={() => { setProd(q(sel.qtyProduced || required(sel))); setAsk({ j: sel, what: 'produce' }); }}><Svg name="box" size={13} />Production</button>}
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || !['approved', 'in-progress'].includes(sel.status)} onClick={() => navigate(`/beta/mfg/issue?tab=create&job=${sel.id}`)} title="Issue raw material from store to this job"><Svg name="cart" size={13} />Issue</button>}
@@ -212,6 +230,19 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
   const [picked, setPicked] = useState(() => Object.fromEntries((e0.outputItems || []).map(it => [keyOf(it), String(mfgQty(it))])));
   const [bom, setBom] = useState(() => ((e0.bom || []).length ? e0.bom.map(b => ({ k: bid++, ...b, qty: String(b.qty ?? ''), availableQty: String(b.availableQty ?? '') })) : [blankBom()]));
   const [files, setFiles] = useState([]);
+  // per product: its specs text, new reference files (uploaded on save), and saved files taken away
+  const [specs, setSpecs] = useState(() => Object.fromEntries((e0.outputItems || []).map(it => [keyOf(it), it.specs || ''])));
+  const [itemFiles, setItemFiles] = useState({});
+  const [goneAtt, setGoneAtt] = useState([]);
+  const keptAtts = (e0.attachments || []).filter(a => !goneAtt.includes(a.fileName));
+  const viewAtt = async a => {
+    const w = window.open('', '_blank');
+    try {
+      const r = await axios.get(`/api/manufacturing/job-sheets/${e0.id}/docs/${encodeURIComponent(a.fileName)}`, { params: { companyId }, responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([r.data], { type: /\.pdf$/i.test(a.fileName) ? 'application/pdf' : (r.data.type || 'application/octet-stream') }));
+      if (w) w.location.href = url; else window.open(url, '_blank');
+    } catch { if (w) w.close(); setMsg({ k: 'err', t: 'Could not open the file.' }); }
+  };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
@@ -272,17 +303,25 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
     if (over) return setMsg({ k: 'err', t: `${over.itemName}: only ${q(over.pendingQty)} is left to make${over.onPo ? ` — ${q(over.onPo)} is on a purchase order (bought from a vendor)` : ''}${over.alreadyMfg ? `, ${q(over.alreadyMfg)} on other job sheets` : ''}.` });
     if (chosen.some(it => !(Number(picked[keyOf(it)]) > 0))) return setMsg({ k: 'err', t: 'Every ticked product needs a qty.' });
     if (v.startDate && v.dueDate && v.dueDate < v.startDate) return setMsg({ k: 'err', t: 'The due date is before the start date.' });
+    const out = chosen.map(it => ({ ...it, qty: Number(picked[keyOf(it)]) || 0, mfgQty: Number(picked[keyOf(it)]) || 0, specs: String(specs[keyOf(it)] || '').trim() }));
+    if (status === 'submitted') {
+      const comingTags = Object.entries(itemFiles).filter(([, l]) => l.length).map(([k]) => ({ forItem: k }));
+      const miss = out.filter(it => !hasSpecs(it, [...keptAtts, ...comingTags]));
+      if (miss.length) return setMsg({ k: 'err', t: `Add the specs (text) or a reference photo / file for every product before sending it for approval — missing for: ${miss.map(it => it.itemName).join(', ')}. (Save draft keeps it without.)` });
+    }
     setBusy(true);
     const loc = [...locations, ...added].find(l => String(l.id) === v.locationId);
-    const out = chosen.map(it => ({ ...it, qty: Number(picked[keyOf(it)]) || 0, mfgQty: Number(picked[keyOf(it)]) || 0 }));
     const first = out[0] || {};
     const rec = { ...e0, soId, soNumber: so ? String(so.orderNo || '').trim() : e0.soNumber || '', customerName: so ? so.customerName || so.party || '' : e0.customerName || '',
       locationId: v.locationId ? Number(v.locationId) : 0, locationName: loc ? loc.name : (v.locationId ? e0.locationName : ''),
       itemName: first.itemName || '', itemCode: first.itemCode || '', qtyRequired: first.mfgQty || 0, uom: first.uom || '', qtyProduced: e0.qtyProduced || 0, endDate: e0.endDate || '',
       dueDate: v.dueDate, startDate: v.startDate, status, notes: v.notes.trim(), specifications: v.specifications.trim(), workInstructions: v.workInstructions.trim(),
-      bom: bom.filter(b => b.material.trim()).map(({ k, ...b }) => ({ ...b, material: b.material.trim(), qty: Number(b.qty) || 0, availableQty: b.availableQty === '' ? '' : Number(b.availableQty) || 0 })), outputItems: out, attachments: e0.attachments || [] };
+      bom: bom.filter(b => b.material.trim()).map(({ k, ...b }) => ({ ...b, material: b.material.trim(), qty: Number(b.qty) || 0, availableQty: b.availableQty === '' ? '' : Number(b.availableQty) || 0 })), outputItems: out, attachments: keptAtts };
+    // the job's own files, then each ticked product's reference files (tagged with the product)
+    const perItem = chosen.flatMap(it => (itemFiles[keyOf(it)] || []).map(f => [f, keyOf(it)]));
+    const allFiles = [...files, ...perItem.map(x => x[0])], tags = [...files.map(() => ''), ...perItem.map(x => x[1])];
     try {
-      const fd = toFd(rec, companyId, {}, files, files.map(f => f.name));
+      const fd = toFd(rec, companyId, {}, allFiles, allFiles.map(f => f.name), tags);
       const r = edit ? await axios.put(`/api/manufacturing/job-sheets/${edit.id}`, fd, { params: { companyId } }) : await axios.post('/api/manufacturing/job-sheets', fd, { params: { companyId } });
       onSaved(`${edit ? 'Updated' : 'Created'} job sheet ${edit ? edit.jobNo : r.data?.jobNo || ''}${status === 'submitted' ? ' — sent for approval' : ''}.`);
     } catch (e) { setMsg({ k: 'err', t: e.response?.data?.error || 'Could not save the job sheet.' }); }
@@ -305,10 +344,10 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
           </tbody></table></div>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="info" size={13} /></span><b>Specifications &amp; work instructions</b></div>
           <div style={{ padding: 8, display: 'grid', gap: 6 }}>
-            <textarea className="ac-ta" value={v.specifications} onChange={set('specifications')} placeholder="Size, material grade, colour, drawing no. / revision…" aria-label="Specifications" />
+            <textarea className="ac-ta" value={v.specifications} onChange={set('specifications')} placeholder="Common specs for the whole job (optional) — each product has its own specs below" aria-label="Specifications" />
             <textarea className="ac-ta" value={v.workInstructions} onChange={set('workInstructions')} placeholder="Steps for the shop floor: cutting, welding, painting, testing, packing…" aria-label="Work instructions" />
             <label className="sf-lnk" style={{ cursor: 'pointer' }}>+ Attach drawing / file<input type="file" multiple hidden onChange={e => { const l = [...(e.target.files || [])]; e.target.value = ''; setFiles(x => [...x, ...l]); }} /></label>
-            {[...(e0.attachments || []).map(a => a.name || a.fileName), ...files.map(f => `${f.name} (on save)`)].map((n, i) => <div key={i} style={{ fontSize: 12, color: '#475467' }}>📎 {n}</div>)}
+            {[...keptAtts.filter(a => !a.forItem).map(a => a.name || a.fileName), ...files.map(f => `${f.name} (on save)`)].map((n, i) => <div key={i} style={{ fontSize: 12, color: '#475467' }}>📎 {n}</div>)}
           </div></div>
       </div>
       {newLoc && <div className="sf-card" style={{ padding: 8 }}><div style={{ font: '700 13px Inter, Arial, sans-serif', color: '#03444f', margin: '2px 2px 8px' }}>New manufacturing location — full address</div>
@@ -316,11 +355,31 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
       <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="box" size={13} /></span><b>Products to make</b><span className="grow" /><span style={{ fontSize: 12, color: '#fff' }}>{chosen.length} ticked</span></div>
         {!so ? <div className="sf-empty">{edit && e0.outputItems?.length ? `${e0.outputItems.map(i => `${i.itemName} × ${q(mfgQty(i))}`).join(', ')} — pick the order again to change the products.` : 'Pick the sales order to see its products.'}</div> : !items.length ? <div className="sf-empty">This order has no products.</div> : (
           <table className="ac-lines"><thead><tr><th style={{ width: 34 }} /><th>Product</th><th className="r">SO qty</th><th className="r">On PO (bought)</th><th className="r">On other job sheets</th><th className="r">Pending</th><th className="r" style={{ width: 130 }}>Make in this job</th><th>Unit</th></tr></thead>
-            <tbody>{items.map(it => { const k = keyOf(it), on = picked[k] !== undefined; return (
-              <tr key={k} style={!it.pendingQty && !on ? { color: '#98A2B3' } : undefined}><td style={{ textAlign: 'center' }}><input type="checkbox" checked={on} disabled={!it.pendingQty && !on} onChange={() => toggle(it)} style={{ width: 15, height: 15, accentColor: '#03444f' }} aria-label={`Make ${it.itemName}`} /></td>
+            <tbody>{items.map(it => { const k = keyOf(it), on = picked[k] !== undefined; return (<React.Fragment key={k}>
+              <tr style={!it.pendingQty && !on ? { color: '#98A2B3' } : undefined}><td style={{ textAlign: 'center' }}><input type="checkbox" checked={on} disabled={!it.pendingQty && !on} onChange={() => toggle(it)} style={{ width: 15, height: 15, accentColor: '#03444f' }} aria-label={`Make ${it.itemName}`} /></td>
                 <td><b>{it.itemName}</b>{it.bom.length > 0 && <span style={{ fontSize: 11, color: '#667085' }}> · BOM {it.bom.length}</span>}</td><td className="r">{q(it.soQty)}</td><td className="r" style={it.onPo ? { color: '#B54708', fontWeight: 600 } : undefined}>{q(it.onPo)}</td><td className="r">{q(it.alreadyMfg)}</td>
                 <td className="r"><b>{q(it.pendingQty)}</b>{!it.pendingQty && (it.onPo && !it.alreadyMfg ? <span style={{ fontSize: 11, color: '#B54708' }}> · on PO</span> : ' ✓')}</td>
-                <td>{on ? <input className="num" inputMode="decimal" value={picked[k]} onChange={e => setPicked(p => ({ ...p, [k]: num(e.target.value) }))} aria-label={`Qty ${it.itemName}`} /> : ''}</td><td>{it.uom}</td></tr>); })}</tbody>
+                <td>{on ? <input className="num" inputMode="decimal" value={picked[k]} onChange={e => setPicked(p => ({ ...p, [k]: num(e.target.value) }))} aria-label={`Qty ${it.itemName}`} /> : ''}</td><td>{it.uom}</td></tr>
+              {on && (() => {
+                const saved = keptAtts.filter(a => a.forItem === k), fresh = itemFiles[k] || [];
+                const ok = !!String(specs[k] || '').trim() || saved.length + fresh.length > 0;
+                return (
+                  <tr className={`js-spec${ok ? '' : ' need'}`}><td /><td colSpan={7}>
+                    <div className="js-sp">
+                      <span className="lb">Specs <i>*</i></span>
+                      <textarea rows={2} value={specs[k] || ''} onChange={e => { const x = e.target.value; setSpecs(s => ({ ...s, [k]: x })); setMsg(null); }}
+                        placeholder={`Specs for ${it.itemName} — size, material, thickness, colour, drawing no. … (or attach a reference photo / file)`} aria-label={`Specs for ${it.itemName}`} />
+                      <div className="fl">
+                        {saved.map(a => <span key={a.fileName} className="js-chip"><span onClick={() => viewAtt(a)} title="Open">{a.name || a.fileName}</span><button type="button" onClick={() => setGoneAtt(g => [...g, a.fileName])} aria-label={`Remove ${a.name}`}>×</button></span>)}
+                        {fresh.map((f, i) => <span key={`${f.name}-${i}`} className="js-chip new" title="Uploads on save"><span>{f.name}</span><button type="button" onClick={() => setItemFiles(m => ({ ...m, [k]: (m[k] || []).filter((_, j) => j !== i) }))} aria-label={`Remove ${f.name}`}>×</button></span>)}
+                        <label className="js-add">📎 Photo / file<input type="file" multiple hidden accept="image/*,.pdf,.dwg,.dxf,.doc,.docx,.xls,.xlsx" onChange={e => { const l = [...(e.target.files || [])]; e.target.value = ''; if (l.length) { setItemFiles(m => ({ ...m, [k]: [...(m[k] || []), ...l] })); setMsg(null); } }} /></label>
+                      </div>
+                    </div>
+                    {!ok && <div className="js-warn">Needed before “Submit for approval” — write the specs or attach a reference photo / file.</div>}
+                  </td></tr>
+                );
+              })()}
+            </React.Fragment>); })}</tbody>
           </table>)}
       </div>
       <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="box" size={13} /></span><b>Materials (BOM)</b><span className="grow" />

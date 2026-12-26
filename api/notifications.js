@@ -27,6 +27,7 @@ const PERMISSION_MODULE = {
   deposit: 'accDeposit',    payment: 'accPayment',
   receipt: 'accReceipt',    journal: 'accJournal',
   expense: 'accExpense',    creditnote: 'accCreditNote', debitnote: 'accDebitNote',
+  jobsheet: 'jobSheets',
 };
 
 /* Users allowed to approve a given module — admins always qualify;

@@ -42,7 +42,7 @@ export const MODULES = [
 
   /* Manufacturing */
   { key:'mfgOrders',       label:'Manufacturing Orders',     group:'Manufacturing',  navKey:'mfg',           actions:['view','create','edit','delete'] },
-  { key:'jobSheets',       label:'Job Sheets',               group:'Manufacturing',  navKey:'mfg',           actions:['view','create','edit','delete'] },
+  { key:'jobSheets',       label:'Job Sheets',               group:'Manufacturing',  navKey:'mfg',           actions:['view','create','edit','delete','approve'] },
   { key:'mfgLocations',    label:'Mfg Locations',            group:'Manufacturing',  navKey:'mfg',           actions:['view','create','edit','delete'] },
 
   /* Account */
