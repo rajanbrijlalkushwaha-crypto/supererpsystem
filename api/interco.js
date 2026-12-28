@@ -447,6 +447,38 @@ router.get('/vendor-advance', (req, res) => {
   res.json(advancesOf(cid, p => String(p.vendorId) === vid || String(p.vendorCode) === vid));
 });
 
+/* GET /api/interco/via — sales orders of this company (as Partnership) that are Prop's orders → the end client, for our lists only
+   (documents keep Prop as the customer). Auto-made orders carry interco; orders typed in by hand are matched by
+   customer = the Prop firm and Customer PO = a Prop PO number. → { [orderId]: { endClient, fromCompany, fromSoNo, fromPoNo } } */
+const keyNo = v => low(v).replace(/[\s\-_/.]/g, '');
+router.get('/via', (req, res) => {
+  try {
+    const cid = tenant.cidNow(); const out = {};
+    const props = propsOf(cid); if (!props.length) return res.json(out);
+    const sos = jstore.readAll('SalesOrder', cid);
+    const byPo = {}; const propCos = props.map(p => ({ cid: p, co: readCo(p) }));
+    propCos.forEach(({ cid: p, co }) => {
+      const sosP = {}; jstore.readAll('SalesOrder', p).forEach(s => { sosP[String(s.orderId)] = s; });
+      jstore.readAll('PurchaseOrder', p).forEach(po => {
+        if (isOff(po.status) || !po.poNo) return;
+        const so = po.linkedSalesOrderId ? sosP[String(po.linkedSalesOrderId)] : null;
+        if (!so) return;
+        byPo[`${p}|${keyNo(po.poNo)}`] = { endClient: so.customerName || so.party || '', fromCompany: co.companyName || p, fromSoNo: so.orderNo || '', fromPoNo: po.poNo };
+      });
+    });
+    sos.forEach(o => {
+      const ic = o.interco;
+      if (ic && ic.kind === 'from-partner') { out[String(o.orderId)] = { endClient: ic.endClient || '', fromCompany: ic.fromCompany || '', fromSoNo: ic.fromSoNo || '', fromPoNo: ic.fromPoNo || '' }; return; }
+      if (!o.customerPO) return;
+      const g = String(o.customerGstin || o.partyGstin || o.gstin || '').toUpperCase().trim();
+      const from = propCos.find(({ co }) => (g && g === gstOf(co)) || (low(co.companyName) && low(o.customerName || o.party) === low(co.companyName)));
+      const hit = from && byPo[`${from.cid}|${keyNo(o.customerPO)}`];
+      if (hit) out[String(o.orderId)] = hit;
+    });
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 /* GET /api/interco/tracking — every order with its chain across both companies */
 router.get('/tracking', (req, res) => {
   try { res.json(trackingOf(tenant.cidNow())); } catch (e) { res.status(500).json({ error: e.message }); }

@@ -129,7 +129,9 @@ export default function BetaPO() {
     if (!companyId) return;
     const p = { params: { companyId } };
     axios.get('/api/purchase-orders', p).then(r => setPos(Array.isArray(r.data) ? r.data : [])).catch(() => setPos([]));
-    axios.get('/api/sales-orders', p).then(r => setOrders(Array.isArray(r.data) ? r.data : [])).catch(() => setOrders([]));
+    Promise.all([axios.get('/api/sales-orders', p), axios.get('/api/interco/via', p).then(x => x.data || {}).catch(() => ({}))])
+      .then(([r, via]) => setOrders((Array.isArray(r.data) ? r.data : []).map(o => (via[String(o.orderId)] ? { ...o, _via: via[String(o.orderId)] } : o))))
+      .catch(() => setOrders([]));
     axios.get('/api/vendors', p).then(r => setVendors(Array.isArray(r.data) ? r.data : [])).catch(() => setVendors([]));
     axios.get('/api/manufacturing/job-sheets', p).then(r => setJobs(Array.isArray(r.data) ? r.data : [])).catch(() => setJobs([]));
     axios.get('/api/accounts/expenses', p).then(r => setBuys(Array.isArray(r.data) ? r.data.filter(e => e && e.directBuy) : [])).catch(() => setBuys([]));
@@ -323,7 +325,8 @@ function DirectBuy({ o, i, row, companyId, onClose, onSaved }) {
 }
 
 /* an order that came from Prop (we are its Partnership): the end client and Prop's order no. */
-const viaOf = so => { const ic = so && so.interco; return ic && ic.kind === 'from-partner' ? ic : null; };
+/* _via from /api/interco/via also finds orders typed in by hand (customer = Prop, Customer PO = Prop's PO no.) */
+const viaOf = so => { const ic = so && so.interco; return (so && so._via) || (ic && ic.kind === 'from-partner' ? ic : null); };
 const viaText = so => { const ic = viaOf(so); return ic ? ` ${ic.endClient || ''} ${ic.fromSoNo || ''} ${ic.fromPoNo || ''}` : ''; };
 const ClientCell = ({ so }) => {
   const ic = viaOf(so);

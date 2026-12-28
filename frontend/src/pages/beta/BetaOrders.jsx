@@ -68,12 +68,16 @@ const dateForms = d => {
 };
 /* all searchable text of one order (lower case) */
 const searchText = o => [
-  o.orderId, o.orderNo, o.customerName, o.party, o.customerCode, o.customerPO, o.quotationRef, o.status,
+  o.orderId, o.orderNo, o.customerName, o.party, viaOf(o) && viaOf(o).endClient, viaOf(o) && viaOf(o).fromSoNo, o.customerCode, o.customerPO, o.quotationRef, o.status,
   dateForms(o.orderDate), dateForms(o.poDate), dateForms(o.dueDate || o.deliveryDate),
   ...soItems(o).map(it => it.name), o.grandTotal,
 ].filter(x => x != null && x !== '').join(' ').toLowerCase();
 
 const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/* an order that came from Prop (we are its Partnership): the end client and Prop's order no. — like the PO list.
+   _via comes from /api/interco/via (also finds orders typed in by hand: customer = Prop, Customer PO = Prop's PO no.) */
+const viaOf = o => { const ic = o && o.interco; return (o && o._via) || (ic && ic.kind === 'from-partner' ? ic : null); };
 
 /* Order list print — A4 landscape, same look as the Beta documents (Arial, thin black lines, grey heads).
    One block per order: order no + date, client with its PO, then one line per product. */
@@ -107,7 +111,7 @@ async function printOrderList({ rows, company, user, totValue, totGrand, filter,
     return lines.map((it, j) => `<tr class="${j === 0 ? 'top' : ''}${off}${i % 2 ? ' alt' : ''}">`
       + (j === 0 ? `<td rowspan="${n}" class="c">${i + 1}</td>
           <td rowspan="${n}" class="nw"><b>${esc(o.orderNo)}</b><div class="sm">${d(o.orderDate)}</div></td>
-          <td rowspan="${n}"><b>${esc(o.customerName || o.party)}</b>${o.customerPO ? `<div class="sm">PO: ${esc(o.customerPO)}${o.poDate ? ' · ' + d(o.poDate) : ''}</div>` : o.quotationRef ? `<div class="sm">Quote: ${esc(o.quotationRef)}${o.quotationDate ? ' · ' + d(o.quotationDate) : ''}</div>` : ''}</td>
+          <td rowspan="${n}"><b>${esc(viaOf(o) ? viaOf(o).endClient || '—' : o.customerName || o.party)}</b>${viaOf(o) ? `<div class="sm">Via ${esc(viaOf(o).fromCompany || o.customerName || 'Prop')}${viaOf(o).fromSoNo ? ' · Order ' + esc(viaOf(o).fromSoNo) : ''}</div>` : ''}${o.customerPO ? `<div class="sm">PO: ${esc(o.customerPO)}${o.poDate ? ' · ' + d(o.poDate) : ''}</div>` : o.quotationRef ? `<div class="sm">Quote: ${esc(o.quotationRef)}${o.quotationDate ? ' · ' + d(o.quotationDate) : ''}</div>` : ''}</td>
           <td rowspan="${n}" class="c nw">${d(o.dueDate || o.deliveryDate) || '—'}</td>` : '')
       + (it ? `<td>${esc(it.name)}</td><td class="r">${esc(fmtQty(it.qty))}${it.unit ? ' <span class="u">' + esc(it.unit) + '</span>' : ''}</td><td class="r">${rate(it.rate)}</td><td class="c">${it.gst ? it.gst + '%' : ''}</td>`
         : '<td colspan="4" class="c sm">No product</td>')
@@ -303,7 +307,11 @@ export default function BetaOrders() {
     if (!reload) setOrders(null);
     setErr('');
     axios.get('/api/sales-orders', { params: { companyId } })
-      .then(r => setOrders(Array.isArray(r.data) ? r.data : []))
+      .then(async r => {
+        const list = Array.isArray(r.data) ? r.data : [];
+        const via = await axios.get('/api/interco/via', { params: { companyId } }).then(x => x.data || {}).catch(() => ({}));
+        setOrders(list.map(o => (via[String(o.orderId)] ? { ...o, _via: via[String(o.orderId)] } : o)));
+      })
       .catch(e => { setOrders([]); setErr(e.response?.data?.error || 'Could not load sales orders.'); });
   }, [companyId, reload]);
 
@@ -558,7 +566,7 @@ export default function BetaOrders() {
                       {j === 0 && <>
                         <td rowSpan={n} className="no" title={o.orderNo || ''}>{dash(o.orderNo)}</td>
                         <td rowSpan={n}>{sdate(o.orderDate)}</td>
-                        <td rowSpan={n} className="wr">{dash(name)}</td>
+                        <td rowSpan={n} className="wr">{viaOf(o) ? <>{dash(viaOf(o).endClient)}<span style={{ display: 'block', marginTop: 2, fontSize: 11, color: '#5925DC', fontWeight: 600 }}>Via {viaOf(o).fromCompany || name || 'Prop'}{viaOf(o).fromSoNo ? <> · Order <b>{viaOf(o).fromSoNo}</b></> : null}</span></> : dash(name)}</td>
                         <td rowSpan={n} className="wr">{o.customerPO ? o.customerPO : o.quotationRef ? <span title="No client PO — our quotation ref."><span style={{ color: '#667085' }}>Quote: </span>{o.quotationRef}</span> : dash('')}</td>
                         <td rowSpan={n}>{sdate(o.poDate)}</td>
                         <td rowSpan={n}>{sdate(due)}{o.dpExtensions?.length > 0 && <br />}<DpTag o={o} /></td>
