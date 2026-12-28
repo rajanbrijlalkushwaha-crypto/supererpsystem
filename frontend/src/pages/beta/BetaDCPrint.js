@@ -136,7 +136,7 @@ export async function printDC({ dc, company, user, withValue: wv, collect, ewayB
   // misc items: sent with this DC but not in the order — free of cost, listed last
   const misc = (dc.miscItems || []).filter(m => m && n(m.qty) > 0);
   misc.forEach(m => { sl += 1; seq.push({ m, no: sl }); });
-  const miscName = m => `<b>${esc(m.itemName || '')}</b> <span class="ao">(Misc — not in the order · free of cost)</span>${m.reason ? `<div class="ao">${esc(m.reason)}</div>` : ''}`;
+  const miscName = m => `<b>${esc(m.itemName || '')}</b> <span class="ao">(Consumable item)</span>${m.reason ? `<div class="ao">${esc(m.reason)}</div>` : ''}`;
   const aoName = x => `${x.sub ? '↳ ' : ''}<b>${esc(x.a.description)}</b> <span class="ao">(Add-on${x.sub ? '' : ' · with the order'})</span>${x.a.remarks ? `<div class="ao">${esc(x.a.remarks)}</div>` : ''}`;
   const coAddr = tidy([co.address, co.city, [co.state, co.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
   const billAddr = tidy([dc.billingAddress, dc.billingCity, [dc.billingState, dc.billingPincode].filter(Boolean).join(' - ')].filter(Boolean).join(', '));
