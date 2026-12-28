@@ -15,7 +15,7 @@ const HEAD = 'linear-gradient(90deg, #1B7682 0%, #3C9AA4 100%)';
 
 const STATUS = {
   approved: ['Approved', '#16A34A'], completed: ['Completed', '#0E7490'], 'in-progress': ['In progress', '#2563EB'],
-  pending: ['Pending', '#F79009'], draft: ['Draft', '#667085'], rejected: ['Rejected', '#D92D20'], cancelled: ['Cancelled', '#B42318'],
+  pending: ['Pending', '#F79009'], draft: ['Draft', '#667085'], rejected: ['Rejected', '#D92D20'], cancelled: ['Cancelled', '#B42318'], 'cancel-requested': ['Cancel requested', '#DC6803'],
 };
 
 const n = v => parseFloat(v) || 0;
@@ -45,6 +45,8 @@ const CSS = `
 .ov-x { width:30px; padding:0; justify-content:center; font-size:18px; }
 .ov-ask { display:flex; align-items:center; gap:8px; padding:9px 14px; background:#FEF3F2; border-bottom:1px solid #FECDCA; font-size:12.5px; color:#7A271A; flex-shrink:0; }
 .ov-ask span { flex:1; }
+.ov-reason { width:240px; height:28px; border:1px solid #FDA29B; border-radius:5px; padding:0 8px; font:inherit; font-size:12.5px; background:#fff; color:#101828; }
+.ov-cxq { padding:8px 14px; background:#FFFAEB; border-bottom:1px solid #FEDF89; font-size:12.5px; color:#93370D; flex-shrink:0; }
 .ov-abtn { height:28px; padding:0 12px; border:1px solid #FECDCA; border-radius:2px; background:#fff; color:#344054; cursor:pointer; font:600 12px ${F}; }
 .ov-abtn.danger { background:#B42318; border-color:#B42318; color:#fff; }
 .ov-note { padding:8px 14px; font-size:12.5px; font-weight:500; flex-shrink:0; }
@@ -131,6 +133,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
   useEffect(() => { let on = true; latestClientPatch(order, companyId).then(fields => { if (on) setPatch({ id: String(order.orderId), fields }); }); return () => { on = false; }; }, [order, companyId]);
   const o = patch && patch.id === String(order.orderId) ? { ...order, ...patch.fields } : order;
   const [ask, setAsk] = useState(false);
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
   const [printing, setPrinting] = useState(false);
@@ -144,6 +147,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
 
   const st = STATUS[o.status] || STATUS.draft;
   const cancelled = o.status === 'cancelled';
+  const cancelAsked = o.status === 'cancel-requested';
   const items = (o.items || []).filter(it => it && (it.description || it.material || it.itemName));
   const chargesGst = (o.charges || []).filter(c => c && !c.withoutGst);
   const chargesPlain = (o.charges || []).filter(c => c && c.withoutGst);
@@ -170,9 +174,11 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
       const fd = new FormData();
       fd.append('companyId', companyId);
       fd.append('status', 'cancelled');
-      await axios.put(`/api/sales-orders/${o.orderId}`, fd, { params: { companyId }, headers: { 'Content-Type': 'multipart/form-data' } });
-      onChanged({ ...o, status: 'cancelled' });
-      setNote({ ok: true, text: `Order ${o.orderNo || o.orderId} cancelled.` });
+      fd.append('cancelReason', reason.trim());
+      const r = await axios.put(`/api/sales-orders/${o.orderId}`, fd, { params: { companyId }, headers: { 'Content-Type': 'multipart/form-data' } });
+      const st = (r.data && r.data.status) || 'cancel-requested';
+      onChanged({ ...o, status: st, cancelRequest: { reason: reason.trim(), at: new Date().toISOString() } });
+      setNote({ ok: true, text: st === 'cancelled' ? `Order ${o.orderNo || o.orderId} cancelled.` : `Cancel request for order ${o.orderNo || o.orderId} sent for approval — it is cancelled once another user approves it in Approvals.` });
       setAsk(false);
     } catch (e) {
       setNote({ ok: false, text: e.response?.data?.error || 'Could not cancel the order. Try again.' });
@@ -196,18 +202,20 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
           <span className="ov-st" style={{ background: st[1] }}>{st[0]}</span>
           <h2>{o.orderNo || `SO ${o.orderId}`}</h2>
           <span className="sub">SO ID {o.orderId} · {o.customerName || o.party || '—'}</span>
-          <button type="button" className="ov-btn" onClick={onEdit} disabled={busy || cancelled} title={cancelled ? 'A cancelled order cannot be edited' : 'Edit this order'}><Svg name="settings" size={14} />Edit</button>
+          <button type="button" className="ov-btn" onClick={onEdit} disabled={busy || cancelled || cancelAsked} title={cancelled ? 'A cancelled order cannot be edited' : cancelAsked ? 'A cancel request is waiting for approval' : 'Edit this order'}><Svg name="settings" size={14} />Edit</button>
           <button type="button" className="ov-btn" onClick={doPrint} disabled={printing}><Svg name="file" size={14} />{printing ? 'Preparing…' : 'Print'}</button>
-          <button type="button" className="ov-btn warn" onClick={() => setAsk(true)} disabled={busy || cancelled}>{cancelled ? 'Cancelled' : 'Cancel Order'}</button>
+          <button type="button" className="ov-btn warn" onClick={() => { setReason(''); setAsk(true); }} disabled={busy || cancelled || cancelAsked} title={cancelAsked ? 'Waiting for approval' : 'Ask to cancel — another user approves it'}>{cancelled ? 'Cancelled' : cancelAsked ? 'Cancel requested' : 'Cancel Order'}</button>
           <button type="button" className="ov-btn ov-x" onClick={onClose} aria-label="Close">×</button>
         </div>
         {ask && (
           <div className="ov-ask" role="alertdialog" aria-label="Confirm cancel">
-            <span><b>Cancel order {o.orderNo || o.orderId}?</b> It stays in the list marked as cancelled; nothing else is deleted.</span>
+            <span><b>Cancel order {o.orderNo || o.orderId}?</b> It goes for approval — cancelled once another user approves it; nothing is deleted.</span>
+            <input className="ov-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (optional)" maxLength={300} aria-label="Reason for cancel" />
             <button type="button" className="ov-abtn" onClick={() => setAsk(false)} disabled={busy}>Keep order</button>
-            <button type="button" className="ov-abtn danger" onClick={cancelOrder} disabled={busy}>{busy ? 'Cancelling…' : 'Yes, cancel order'}</button>
+            <button type="button" className="ov-abtn danger" onClick={cancelOrder} disabled={busy}>{busy ? 'Sending…' : 'Send cancel for approval'}</button>
           </div>
         )}
+        {cancelAsked && !note && <div className="ov-cxq" role="status"><b>Cancel requested</b>{o.cancelRequest?.by?.name ? <> by {o.cancelRequest.by.name}</> : null}{o.cancelRequest?.reason ? <> — {o.cancelRequest.reason}</> : null}. Waiting for another user to approve it in Approvals (reject keeps the order).</div>}
         {note && <div className={`ov-note ${note.ok ? 'ok' : 'err'}`} role="status">{note.text}</div>}
 
         <div className="ov-body">

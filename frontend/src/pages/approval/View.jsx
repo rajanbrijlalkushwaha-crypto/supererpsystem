@@ -37,6 +37,7 @@ const STATUS_STYLE = {
   pending:   { bg:'#fef3c7', color:'#92400e', border:'#fde68a', label:'Pending'   },
   draft:     { bg:'#f3f4f6', color:'#6b7280', border:'#d1d5db', label:'Draft'     },
   submitted: { bg:'#fef3c7', color:'#92400e', border:'#fde68a', label:'Submitted' },
+  'cancel-requested': { bg:'#fee4e2', color:'#b42318', border:'#fecdca', label:'Cancel requested' },
   approved:  { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Approved'  },
   active:    { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Active'    },
   confirmed: { bg:'#dcfce7', color:'#15803d', border:'#86efac', label:'Confirmed' },
@@ -304,7 +305,7 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, m
   const raw = item.rawData || {};
   const mc  = MODULE_COLOR[item.module] || { bg:'#f3f4f6', color:'#374151' };
   const sst = STATUS_STYLE[(item.status||'').toLowerCase()] || STATUS_STYLE.pending;
-  const isPend = ['pending','draft','submitted'].includes((item.status||'').toLowerCase());
+  const isPend = ['pending','draft','submitted','cancel-requested'].includes((item.status||'').toLowerCase());
   const [more, setMore] = useState(false);
 
   useEffect(() => {
@@ -429,7 +430,14 @@ function PreviewModal({ item, cid, onClose, onApprove, onReject, canDoApprove, m
             </div>
           )}
 
-          <ChangesBox lc={item.lastChange} />
+          {String(item.status).toLowerCase() === 'cancel-requested' && (
+            <div style={{ margin:'0 0 12px', padding:'10px 14px', borderRadius:8, background:'#FEF3F2', border:'1px solid #FECDCA', color:'#7A271A', fontSize:13 }}>
+              <b>Cancel requested</b>{raw.cancelRequest?.by?.name ? <> by <b>{raw.cancelRequest.by.name}</b></> : null}
+              {raw.cancelRequest?.at ? <> on {new Date(raw.cancelRequest.at).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}</> : null}
+              {raw.cancelRequest?.reason ? <> — reason: <b>{raw.cancelRequest.reason}</b></> : null}.
+              <div style={{ marginTop:4, fontSize:12 }}>Approve = the order is cancelled. Reject = the order stays as it was ({raw.cancelRequest?.prevStatus || 'approved'}).</div>
+            </div>)}
+          {String(item.status).toLowerCase() !== 'cancel-requested' && <ChangesBox lc={item.lastChange} />}
 
           {/* money at a glance */}
           {amts.length > 1 && (
@@ -761,14 +769,14 @@ export default function ApprovalView() {
     } catch(e){ showToast('Error: '+e.message,false); }
   };
 
-  const isPending = item => ['pending','draft','submitted'].includes((item.status||'').toLowerCase());
+  const isPending = item => ['pending','draft','submitted','cancel-requested'].includes((item.status||'').toLowerCase());
 
   /* ── Bulk selection ── */
   const keyOf = it => `${it.module}:${it.refId}`;
 
   /* Only pending rows the user is allowed to approve can be selected */
   const selectableRows = useMemo(
-    () => filtered.filter(it => ['pending','draft','submitted'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),   // own entries: Reject only (Approve skips them)
+    () => filtered.filter(it => ['pending','draft','submitted','cancel-requested'].includes((it.status||'').toLowerCase()) && canApprove(user, it.module)),   // own entries: Reject only (Approve skips them)
     [filtered, user]
   );
 

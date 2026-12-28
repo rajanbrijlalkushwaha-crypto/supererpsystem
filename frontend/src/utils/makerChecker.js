@@ -21,7 +21,9 @@ function makersOf(rec) {
 /* true when this login entered the record */
 export function enteredByMe(rec, user) {
   if (!rec || !user) return false;
-  return makersOf(rec).some(m => {
+  /* a cancel request: the entry is the request — only whoever asked to cancel may not approve it */
+  const who = rec.status === 'cancel-requested' && rec.cancelRequest ? [rec.cancelRequest.by].filter(Boolean) : makersOf(rec);
+  return who.some(m => {
     if (m.id != null && user.id != null) return String(m.id) === String(user.id);
     if (m.username) return low(m.username) === low(user.username) || low(m.username) === low(user.name);
     return !!m.name && low(m.name) !== 'system' && (low(m.name) === low(user.name) || low(m.name) === low(user.username));

@@ -38,6 +38,7 @@ const STATUS = {
   draft:         { label: 'Draft',       short: 'D', bg: '#667085' },
   rejected:      { label: 'Rejected',    short: 'R', bg: '#D92D20' },
   cancelled:     { label: 'Cancelled',   short: 'X', bg: '#B42318' },
+  'cancel-requested': { label: 'Cancel requested (waiting for approval)', short: 'X?', bg: '#DC6803' },
 };
 
 /* [header, width] — fixed widths so the list fits one screen */
@@ -503,7 +504,7 @@ export default function BetaOrders() {
             <div className="bo-tools">
               <span className="bo-picked">{so ? <>Selected: <b>{so.orderNo || so.orderId}</b></> : 'Click an order to select'}</span>
               {canApproveSO && <button type="button" className="bo-tbtn" disabled={!so || apprBusy || !['pending', 'draft'].includes(so.status)} title={so && !['pending', 'draft'].includes(so.status) ? 'Only a pending order can be approved' : 'Approve this order'} onClick={() => { setNote(null); doApprove(so); }} style={{ color: '#067647', borderColor: '#16A34A' }}><Svg name="check" size={13} />{apprBusy ? 'Approving…' : 'Approve'}</button>}
-              <button type="button" className="bo-tbtn" disabled={!so || so.status === 'cancelled'} onClick={() => { setNote(null); setEditing(so); }} title={so?.status === 'cancelled' ? 'A cancelled order cannot be edited' : 'Edit this order'}><Svg name="settings" size={13} />Edit</button>
+              <button type="button" className="bo-tbtn" disabled={!so || so.status === 'cancelled' || so.status === 'cancel-requested'} onClick={() => { setNote(null); setEditing(so); }} title={so?.status === 'cancelled' ? 'A cancelled order cannot be edited' : so?.status === 'cancel-requested' ? 'A cancel request is waiting for approval' : 'Edit this order'}><Svg name="settings" size={13} />Edit</button>
               <button type="button" className="bo-tbtn" disabled={!so} onClick={() => printInPlace(so, selectedCompany || {}, authUser).catch(() => setNote({ ok: false, text: 'Could not prepare the print.' }))}><Svg name="file" size={13} />Print</button>
               <button type="button" className="bo-tbtn del" disabled={!so} onClick={() => { setNote(null); setAskDel(so); }}><Svg name="x" size={13} />Delete</button>
             </div>

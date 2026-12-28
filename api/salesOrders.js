@@ -374,6 +374,24 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
     mergeIntoMeta(attMeta, saveUploadedFiles(attFiles2, docsPath));
 
     const status = str('status') || ex.status || 'draft';
+    /* cancel goes for approval: the order becomes 'cancel-requested'; Approvals → approve = cancelled, reject = back as it was */
+    if (ex.status === 'cancel-requested') return res.status(400).json({ error: `A cancel request is pending for order ${ex.orderNo || orderId} — it must be approved or rejected in Approvals first.` });
+    if (status === 'cancelled' && ex.status !== 'cancelled') {
+      const u = resolveUser(req); const now = new Date().toISOString(); const reason = str('cancelReason').trim();
+      const rec = { ...ex, status: 'cancel-requested', updatedAt: now,
+        cancelRequest: { by: u ? { id: u.id, name: u.name || u.username, username: u.username } : { name: 'System' }, at: now, reason, prevStatus: ex.status || 'draft' },
+        audit: pushAudit(ex, req, 'cancel requested', { from: ex.status || 'draft', to: 'cancel-requested', reason }) };
+      if (db.connected) { try { await db.query('UPDATE sales_orders SET status=?, data=? WHERE id=? AND company_id=?', ['cancel-requested', JSON.stringify(rec), orderId, companyId]); } catch { /* file is the record */ } }
+      saveJson(soJsonPath(companyId, orderId), rec);
+      notifyApprovers({
+        companyId, module: 'salesorder', recordId: orderId,
+        recordLabel: `Sales Order ${ex.orderNo || orderId} — ${ex.customerName || 'Customer'}`,
+        message: `Cancel requested for Sales Order ${ex.orderNo || orderId} (${ex.customerName || 'Customer'})${reason ? ` — ${reason}` : ''} — needs your approval`,
+        link: '/beta/admin/approvals',
+        createdBy: (u && (u.name || u.username)) || 'System',
+      });
+      return res.json({ success: true, status: 'cancel-requested', message: 'Cancel request sent for approval' });
+    }
     if (approvingNow(ex.status, status)) {   // maker-checker: the person who entered it may not approve it
       const own = selfApprovalError(req, ex);
       if (own) return res.status(403).json({ error: own, selfApproval: true });

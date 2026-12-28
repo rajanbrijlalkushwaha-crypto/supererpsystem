@@ -9,7 +9,26 @@
 const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
-const { ROOT, selfApprovalError } = require('./helpers');
+const { ROOT, selfApprovalError, resolveUser, pushAudit } = require('./helpers');
+
+/* ── a sales order someone asked to cancel (status 'cancel-requested', cancelRequest {by, at, reason, prevStatus}) ──
+   approve → cancelled; reject → back to the status it had. Whoever asked for the cancel may not approve it. */
+const sameUser = (u, by) => !!(u && by) && (by.id != null && u.id != null ? String(by.id) === String(u.id)
+  : String(by.username || by.name || '').trim().toLowerCase() === String(u.username || '').trim().toLowerCase()
+    || (!!by.name && String(by.name).trim().toLowerCase() === String(u.name || '').trim().toLowerCase()));
+function cancelOutcome(req, current, action, by, reason, now) {
+  const cr = current.cancelRequest || {};
+  if (action === 'approve') {
+    if (sameUser(resolveUser(req), cr.by)) return { error: 'You asked to cancel this order, so you cannot approve the cancel. Another user must approve it (one person enters, another approves).', selfApproval: true };
+    return { updated: { ...current, status: 'cancelled', cancelledBy: by, cancelledAt: now, cancelRequest: { ...cr, approvedBy: by, approvedAt: now }, updatedAt: now,
+      audit: pushAudit(current, req, 'cancel approved', { from: 'cancel-requested', to: 'cancelled' }) } };
+  }
+  const back = cr.prevStatus && cr.prevStatus !== 'cancel-requested' ? cr.prevStatus : 'approved';
+  const { cancelRequest, ...rest } = current;
+  return { updated: { ...rest, status: back, cancelRejected: { ...cr, rejectedBy: by, rejectedAt: now, rejectReason: reason }, updatedAt: now,
+    audit: pushAudit(current, req, 'cancel rejected', { from: 'cancel-requested', to: back, reason }) } };
+}
+const isCancelReq = (moduleKey, rec) => moduleKey === 'salesorder' && String(rec && rec.status || '').toLowerCase() === 'cancel-requested';
 const sqlite   = require('./sqlite');
 
 const router = express.Router();
@@ -121,7 +140,7 @@ const MODULES = [
       return null;
     },
     idField: 'orderId', refField: 'orderNo', partyField: 'customerName', amtField: 'grandTotal', dateField: 'orderDate',
-    pendingStatuses: ['pending'],   // a draft is not sent for approval yet
+    pendingStatuses: ['pending', 'cancel-requested'],   // a draft is not sent for approval yet; cancel-requested = someone asked to cancel it
     approvedStatus: 'approved',
   },
   {
@@ -246,7 +265,8 @@ router.get('/', (req, res) => {
         results.push({
           approvalId,
           module:    mod.key,
-          moduleLabel: mod.label,
+          moduleLabel: isCancelReq(mod.key, rec) ? `${mod.label} — Cancel` : mod.label,
+          cancelRequest: isCancelReq(mod.key, rec) ? rec.cancelRequest || {} : null,
           subType:   mod.subTypeField ? rec[mod.subTypeField] : null,
           refId,
           refNo:     rec[mod.refField] || refId,
@@ -254,7 +274,7 @@ router.get('/', (req, res) => {
           amount:    mod.amtField    ? (rec[mod.amtField]   || 0) : null,
           date:      rec[mod.dateField] || rec.createdAt || '',
           status:    rec.status || 'pending',
-          submittedBy: rec.createdBy || rec.submittedBy || '',
+          submittedBy: isCancelReq(mod.key, rec) ? ((rec.cancelRequest && rec.cancelRequest.by && (rec.cancelRequest.by.name || rec.cancelRequest.by.username)) || '') : rec.createdBy || rec.submittedBy || '',
           approvedBy:  rec.approvedBy || '',
           approvedAt:  rec.approvedAt || '',
           rejectedBy:  rec.rejectedBy || '',
@@ -306,6 +326,12 @@ router.put('/approve', (req, res) => {
     if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found: ' + filePath });
 
     const current = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    if (isCancelReq(moduleKey, current)) {
+      const out = cancelOutcome(req, current, 'approve', approvedBy, '', new Date().toISOString());
+      if (out.error) return res.status(403).json({ error: out.error, selfApproval: true });
+      fs.writeFileSync(filePath, JSON.stringify(out.updated, null, 2)); sqlite.indexFile(filePath);
+      return res.json({ success: true, approvalId: getOrAssign(co, moduleKey, refId), status: 'cancelled' });
+    }
     const own = selfApprovalError(req, current);
     if (own) return res.status(403).json({ error: own, selfApproval: true });
     const updated = {
@@ -349,8 +375,14 @@ router.put('/reject', (req, res) => {
     const filePath = mod.getFile(co, record);
     if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
 
+    const cur0 = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    if (isCancelReq(moduleKey, cur0)) {
+      const out = cancelOutcome(req, cur0, 'reject', rejectedBy, reason, new Date().toISOString());
+      fs.writeFileSync(filePath, JSON.stringify(out.updated, null, 2)); sqlite.indexFile(filePath);
+      return res.json({ success: true, status: out.updated.status });
+    }
     const updated = {
-      ...JSON.parse(fs.readFileSync(filePath, 'utf-8')),
+      ...cur0,
       status: 'rejected',
       rejectedBy,
       rejectedAt:   new Date().toISOString(),
@@ -411,9 +443,11 @@ router.put('/bulk', (req, res) => {
 
         try {
           const current = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-          const own = action === 'approve' && selfApprovalError(req, current);
+          const cx = isCancelReq(moduleKey, current) ? cancelOutcome(req, current, action, by, reason, now) : null;
+          if (cx && cx.error) { failed.push({ module: moduleKey, refId, error: cx.error, selfApproval: true }); continue; }
+          const own = !cx && action === 'approve' && selfApprovalError(req, current);
           if (own) { failed.push({ module: moduleKey, refId, error: own, selfApproval: true }); continue; }
-          const updated = action === 'approve'
+          const updated = cx ? cx.updated : action === 'approve'
             ? { ...current, status: mod.approvedStatus, approvedBy: by, approvedAt: now, updatedAt: now }
             : { ...current, status: 'rejected', rejectedBy: by, rejectedAt: now, rejectReason: reason, updatedAt: now };
           fs.writeFileSync(filePath, JSON.stringify(updated, null, 2));
