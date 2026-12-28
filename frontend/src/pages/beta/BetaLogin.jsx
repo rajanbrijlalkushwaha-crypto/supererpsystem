@@ -8,9 +8,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useVendorAuth } from '../../context/VendorAuthContext';
 import AuthShell, { Field, Alert, Btn, Svg } from '../../components/auth/AuthShell';
 import { setUiVersion } from '../../utils/uiVersion';
-import axios from 'axios';
 
-const REMEMBER_KEY = 'login-remember';   // { mode, id, cid } — the user name / email and company, never the password
+const REMEMBER_KEY = 'login-remember';   // { mode, id, cid } — the user name / email and the last company, never the password
 const readRemember = () => { try { return JSON.parse(localStorage.getItem(REMEMBER_KEY)) || null; } catch { return null; } };
 
 export default function BetaLogin() { return <LoginScreen />; }
@@ -30,16 +29,10 @@ export function LoginScreen({ classic = false }) {
   const [msg, setMsg]           = useState(() => { try { const t = sessionStorage.getItem('erp_logout_msg'); if (t) { sessionStorage.removeItem('erp_logout_msg'); return { text: t }; } } catch { /* storage blocked */ } return null; });
   const [phase, setPhase]       = useState(null);   // null | 'busy' | 'done'
   const [errN, setErrN]         = useState(0);      // counts errors — shakes the form
-  // every company has its own users: the company is chosen on every sign-in (kept selected only with Remember Me)
-  const [companies, setCompanies] = useState([]);
-  const [cid, setCid]           = useState(saved?.cid || '');
-  useEffect(() => {
-    axios.get('/api/auth/companies').then(r => {
-      const l = Array.isArray(r.data) ? r.data : [];
-      setCompanies(l);
-      setCid(c => (l.some(x => x.companyId === c) ? c : ''));
-    }).catch(() => setCompanies([]));
-  }, []);
+  // no company to pick before signing in: the server finds where this login is. One company → straight in;
+  // the same login in several companies → they are listed here to choose from (step 2)
+  const [choices, setChoices]   = useState(null);   // [{ companyId, companyName }] | null
+  const [pickBusy, setPickBusy] = useState('');     // companyId being opened
 
   // this person chose the new UI — the forgot / reset pages bring them back here
   useEffect(() => { if (!classic) setUiVersion('beta'); }, [classic]);
@@ -50,40 +43,47 @@ export function LoginScreen({ classic = false }) {
   const vendorMode = mode === 'vendor';
   const pick = m => {
     if (m === mode) return;
-    setMode(m); setId(saved?.mode === m ? saved.id : ''); setPassword(''); setMsg(null);
+    setMode(m); setId(saved?.mode === m ? saved.id : ''); setPassword(''); setMsg(null); setChoices(null);
     setTimeout(() => idRef.current?.focus(), 0);
   };
 
-  const submit = async e => {
-    if (e) e.preventDefault();
+  /* sign in — companyId only once a company is picked from the list */
+  const signIn = async companyId => {
     const v = id.trim();
-    if (!cid) {
-      setErrN(n => n + 1);
-      setMsg({ text: 'Choose the company to sign in to.' });
-      return;
-    }
-    const companyId = cid;
-    if (!v || !password) {
-      setErrN(n => n + 1);
-      setMsg({ text: vendorMode ? 'Enter your registered email and password.' : 'Enter your user name and password.' });
-      return;
-    }
-    setMsg(null); setPhase('busy');
+    setMsg(null);
+    if (companyId) setPickBusy(companyId); else setPhase('busy');
     try {
-      if (vendorMode) await vendorLogin(v, password, companyId);
-      else { await login(v, password, companyId); if (classic) setUiVersion('classic'); }
+      const r = vendorMode ? await vendorLogin(v, password, companyId) : await login(v, password, companyId);
+      if (!vendorMode && classic) setUiVersion('classic');
+      const usedCid = companyId || (r && r.companyId) || '';
       try {
-        if (remember) localStorage.setItem(REMEMBER_KEY, JSON.stringify({ mode, id: v, cid }));
+        if (remember) localStorage.setItem(REMEMBER_KEY, JSON.stringify({ mode, id: v, cid: usedCid }));
         else localStorage.removeItem(REMEMBER_KEY);
       } catch { /* storage blocked — not needed to sign in */ }
       setPhase('done');
       setTimeout(() => navigate(vendorMode ? '/vendor-portal' : '/dashboard', { replace: true }), 400);
     } catch (err) {
-      setPhase(null);
+      setPhase(null); setPickBusy('');
+      const list = err.response?.status === 409 && err.response.data?.chooseCompany;
+      if (Array.isArray(list) && list.length) {
+        // the company used last time first
+        setChoices([...list].sort((a, b) => (b.companyId === saved?.cid) - (a.companyId === saved?.cid) || String(a.companyName).localeCompare(String(b.companyName))));
+        return;
+      }
       setErrN(n => n + 1);
       setMsg({ text: err.response?.data?.error || 'Sign-in failed. Check your details and try again.' });
     }
   };
+  const submit = e => {
+    if (e) e.preventDefault();
+    if (!id.trim() || !password) {
+      setErrN(n => n + 1);
+      setMsg({ text: vendorMode ? 'Enter your registered email and password.' : 'Enter your user name and password.' });
+      return;
+    }
+    signIn('');
+  };
+  const back = () => { setChoices(null); setPassword(''); setMsg(null); setPhase(null); setTimeout(() => pwdRef.current?.focus(), 0); };
 
   const switchLook = () => { if (classic) navigate('/beta/login'); else { setUiVersion('classic'); navigate('/login'); } };
 
@@ -91,17 +91,32 @@ export function LoginScreen({ classic = false }) {
     <AuthShell
       shakeKey={errN}
       top={classic ? <>Classic look<span style={{ opacity: .4 }}>|</span><button type="button" className="as-link" onClick={switchLook}>Try the new look</button></> : null}
-      title="Welcome Back!"
-      subtitle={vendorMode ? 'Sign in to the Super ERP supplier portal' : 'Sign in to your Super ERP account'}
+      title={choices ? 'Choose company' : 'Welcome back'}
+      subtitle={choices ? <>Signed in as <b>{id.trim()}</b> — pick the company to open</> : vendorMode ? 'Sign in to the Super ERP supplier portal' : 'Sign in to your Super ERP account'}
       mode={vendorMode ? <><Svg name="store" size={13} /> Supplier login</> : null}
     >
+      {choices ? (
+        <div className="as-anim" key="co">
+          <Alert msg={msg} />
+          <div className="as-cos" role="list">
+            {choices.map(c => {
+              const nm = c.companyName || c.companyId;
+              const ini = nm.replace(/^m\/?s\.?\s*/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+              const last = c.companyId === saved?.cid;
+              return (
+                <button key={c.companyId} type="button" role="listitem" className={`as-cop${last ? ' last' : ''}`} disabled={!!pickBusy || phase === 'done'} onClick={() => signIn(c.companyId)}>
+                  <i>{ini || 'C'}</i>
+                  <span><b>{nm}</b>{last && <small>Last used</small>}</span>
+                  {pickBusy === c.companyId ? <span className="as-spin dark" /> : <Svg name="chevRight" size={18} />}
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" className="as-back" onClick={back} disabled={!!pickBusy}><span style={{ display: "inline-flex", transform: "rotate(180deg)" }}><Svg name="arrow" size={15} /></span> Use a different login</button>
+        </div>
+      ) : (
       <form onSubmit={submit} autoComplete="off" noValidate className="as-anim" key={mode}>
         <Alert msg={msg} />
-        <Field id="bl-co" icon="biz" type="select" aria-label="Company" value={cid} bad={!cid && !!msg && /company/i.test(msg.text)}
-          onChange={e => { setCid(e.target.value); setMsg(null); }}>
-          <option value="">Choose company…</option>
-          {companies.map(c => <option key={c.companyId} value={c.companyId}>{c.companyName}</option>)}
-        </Field>
         <Field id="bl-id" ref={idRef} icon={vendorMode ? 'mail' : 'user'} aria-label={vendorMode ? 'Email address' : 'User name'}
           type={vendorMode ? 'email' : 'text'} placeholder={vendorMode ? 'Email Address' : 'User Name'}
           value={id} onChange={e => { setId(e.target.value); setMsg(null); }} />
@@ -129,6 +144,7 @@ export function LoginScreen({ classic = false }) {
           ? <div className="as-foot">New supplier?<button type="button" className="as-link" onClick={() => navigate('/vendor-register')}>Sign Up</button></div>
           : <div className="as-foot">Supplier without an account?<button type="button" className="as-link" onClick={() => navigate('/vendor-register')}>Sign Up</button></div>}
       </form>
+      )}
     </AuthShell>
   );
 }
