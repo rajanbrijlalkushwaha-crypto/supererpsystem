@@ -50,6 +50,7 @@ export const classify = (name, partyType) => {
   if (partyType === 'client') return 'Clients';
   if (partyType === 'vendor') return 'Vendors';
   if (partyType === 'bank')   return 'Bank & Cash';
+  if (partyType === 'employee') return 'Employees';
   const n = name.toLowerCase();
   if (n.startsWith('bank -') || n === 'cash') return 'Bank & Cash';
   if (n.includes('gst'))  return 'GST';
@@ -68,9 +69,10 @@ export const GC = {
   'Assets & Liabilities':{ bg:'#fff7ed', color:'#9a3412', dot:'#ea580c' },
   'Clients':             { bg:'#ecfeff', color:'#164e63', dot:'#06b6d4' },
   'Vendors':             { bg:'#f0fdf4', color:'#14532d', dot:'#059669' },
+  'Employees':           { bg:'#fdf4ff', color:'#86198f', dot:'#c026d3' },
   'Other':               { bg:'#f8fafc', color:'#475569', dot:'#94a3b8' },
 };
-export const ALL_GROUPS = ['All','Bank & Cash','Trading','GST','Clients','Vendors','Expenses','Income & Equity','Assets & Liabilities','Other'];
+export const ALL_GROUPS = ['All','Bank & Cash','Trading','GST','Clients','Vendors','Employees','Expenses','Income & Equity','Assets & Liabilities','Other'];
 
 /* ════════════════════════════════════════════════════════
    PRINT HELPERS
@@ -104,7 +106,8 @@ export const srcLabel = s =>
   s==='credit-note'      ? 'Credit Note'      :
   s==='debit-note'       ? 'Debit Note'       :
   s==='security-deposit' ? 'Security Deposit' :
-  s==='expense'          ? 'Expense'          : 'Journal';
+  s==='expense'          ? 'Expense'          :
+  s==='payroll'          ? 'Payroll'          : 'Journal';
 
 /* Narration / description line for a printed statement row */
 /* kept short: bills show the party's own bill no. (+ PO), payments/receipts show

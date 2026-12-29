@@ -15,7 +15,7 @@ import { ACC_CSS, words, hit } from './BetaAccKit';
 import { codesOfName } from './vendorCode';
 import {
   BK_CSS, useBooks, fyList, fyName, fyRange, fyStartYear, today, dmy, amt, amtZ, dc, r2,
-  balances, groupRows, profitLoss, balanceSheet, statement, voucherLines, ageing, BUCKETS, tdsLines, printReport, excel, inGroup,
+  balances, groupRows, profitLoss, balanceSheet, statement, ledgerVoucherLines, ageing, BUCKETS, tdsLines, printReport, excel, inGroup,
 } from './BetaBooksLib';
 
 const TITLES = { ledger: 'Ledger', chart: 'Chart of Accounts', trial: 'Trial Balance', pl: 'Profit & Loss', bs: 'Balance Sheet', cash: 'Cash / Bank Book', ageing: 'Ageing', tds: 'TDS' };
@@ -167,7 +167,7 @@ function Statement({ books, name, from, to, slot, company, user, period, back })
                     <td>{dmy(p.date)}</td><td>{p.vt}</td><td><b>{p.no}</b></td><td title={p.other}>{p.other}</td><td title={p.narr}>{p.narr}</td>
                     <td className="r">{amtZ(p.dr)}</td><td className="r">{amtZ(p.cr)}</td><td className="r">{dc(p.run)}</td>
                   </tr>
-                  {openNo === k && voucherLines(books, p).map((x, j) => <tr key={j} className="sub"><td /><td /><td>{x.ref}</td><td style={pad(1)}>{x.dr ? 'Dr' : 'Cr'} &nbsp;{x.led}</td><td /><td className="r">{amtZ(x.dr)}</td><td className="r">{amtZ(x.cr)}</td><td /></tr>)}
+                  {openNo === k && ledgerVoucherLines(books, p).map((x, j) => <tr key={j} className="sub"><td /><td /><td>{x.ref}</td><td style={pad(1)}>{x.dr ? 'Dr' : 'Cr'} &nbsp;{x.led}</td><td /><td className="r">{amtZ(x.dr)}</td><td className="r">{amtZ(x.cr)}</td><td /></tr>)}
                 </React.Fragment>
               );
             })}

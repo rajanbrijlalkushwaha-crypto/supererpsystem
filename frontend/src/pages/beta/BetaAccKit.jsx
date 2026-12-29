@@ -133,17 +133,30 @@ export async function uploadAttach(entity, id, files, companyId) {
   catch { return ' The files could not be uploaded — open it again and attach them.'; }
 }
 
-/* ledger names for journal lines / expense "by": clients, vendors and ledger accounts grouped */
-export async function loadLedgerGroups(companyId) {
+/* ledger names for journal lines / expense "by": clients, vendors and ledger accounts grouped.
+   opts.employees — also the employees (HR); opts.partiesFirst — Vendors, Employees, Clients before the ledger groups */
+const EMP_OFF = ['left', 'inactive', 'relieved', 'resigned', 'terminated', 'deleted'];
+export async function loadLedgerGroups(companyId, opts = {}) {
   const get = u => axios.get(u, { params: { companyId } }).then(r => (Array.isArray(r.data) ? r.data : [])).catch(() => []);
-  const [acc, cl, ve] = await Promise.all([get('/api/ledger/accounts'), get('/api/clients'), get('/api/vendors')]);
+  const [acc, cl, ve, em] = await Promise.all([get('/api/ledger/accounts'), get('/api/clients'), get('/api/vendors'), opts.employees ? get('/api/hr/employees') : Promise.resolve([])]);
   const groups = [];
   const byGroup = {};
   acc.forEach(a => { if (!a.name) return; const g = a.groupName || 'Ledger Accounts'; (byGroup[g] = byGroup[g] || []).push({ key: `L${a.id || a.name}`, label: a.name, sub: a.code || '', kind: 'ledger', raw: a }); });
   Object.keys(byGroup).sort().forEach(g => groups.push({ group: g, items: byGroup[g].sort((x, y) => x.label.localeCompare(y.label)) }));
   const cls = cl.map(c => ({ key: `C${c.clientId}`, label: c.clientName || c.companyName || '', sub: c.city || '', kind: 'client', raw: c })).filter(x => x.label).sort((x, y) => x.label.localeCompare(y.label));
   const ves = ve.map(v => ({ key: `V${v.vendorId}`, label: v.vendorName || v.companyName || '', sub: v.city || '', kind: 'vendor', raw: v })).filter(x => x.label).sort((x, y) => x.label.localeCompare(y.label));
+  const ems = em.filter(x => x && !EMP_OFF.includes(String(x.status || '').toLowerCase()))
+    .map(x => ({ key: `E${x.id || x.employeeId || x.empCode}`, label: x.name || x.employeeName || x.fullName || '', sub: [x.empCode, x.designation || x.department].filter(Boolean).join(' · '), kind: 'employee', raw: x }))
+    .filter(x => x.label).sort((x, y) => x.label.localeCompare(y.label));
+  if (opts.partiesFirst) {
+    const front = [];
+    if (ves.length) front.push({ group: 'Vendors', items: ves });
+    if (ems.length) front.push({ group: 'Employees', items: ems });
+    if (cls.length) front.push({ group: 'Clients', items: cls });
+    return { groups: [...front, ...groups], ledgers: acc, clients: cl, vendors: ve, employees: em };
+  }
   if (cls.length) groups.push({ group: 'Clients', items: cls });
   if (ves.length) groups.push({ group: 'Vendors', items: ves });
-  return { groups, ledgers: acc, clients: cl, vendors: ve };
+  if (ems.length) groups.push({ group: 'Employees', items: ems });
+  return { groups, ledgers: acc, clients: cl, vendors: ve, employees: em };
 }

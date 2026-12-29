@@ -18,6 +18,31 @@ import {
 } from '../account/ledger/View';
 
 const amt = v => (parseFloat(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/* every ledger of the books (Books → Ledger) that this list does not have yet — Sales, Purchase, GST, Round Off,
+   employees, expense heads … — added from the posted books, so both screens show the same ledgers.
+   Banks are not added again (they are here as "Bank - …"). */
+const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const SRC = { Sales: 'sales-bill', Purchase: 'purchase-bill', Receipt: 'receipt', Payment: 'payment', 'Credit Note': 'credit-note', 'Debit Note': 'debit-note', Expense: 'expense', Payroll: 'payroll' };
+const PTYPE = { client: 'client', vendor: 'vendor', employee: 'employee', bank: 'bank', cash: 'bank' };
+function fromBooks(list, books) {
+  if (!books || !Array.isArray(books.ledgers)) return list;
+  const have = new Set();
+  list.forEach(l => { have.add(norm(l.ledger)); if (l.bankType || l.partyType === 'bank') have.add(norm(String(l.ledger).replace(/^bank\s*-\s*/i, ''))); });
+  const byLed = {};
+  (books.postings || []).forEach(p => { (byLed[p.led] = byLed[p.led] || []).push(p); });
+  const extra = [];
+  books.ledgers.forEach(b => {
+    const ps = byLed[b.name] || [];
+    if (!ps.length) return;
+    if (have.has(norm(b.name)) || ((b.kind === 'bank' || b.kind === 'cash') && have.has(norm(String(b.name).replace(/\s*·\s*\d+$/, ''))))) return;
+    const entries = ps.map(p => ({ date: p.date, narration: p.narr || '', refNo: p.no || '', debit: n(p.dr), credit: n(p.cr), source: SRC[p.vt] || 'journal',
+      against: p.other || '', mode: p.mode || '', vendorBillNo: p.ref || '', fileNo: '', status: 'posted', fromBooks: true }));
+    const dr = entries.reduce((t, e) => t + e.debit, 0), cr = entries.reduce((t, e) => t + e.credit, 0);
+    extra.push({ ledger: b.name, totalDebit: dr, totalCredit: cr, balance: +(n(b.opening) + dr - cr).toFixed(2), entries,
+      partyType: PTYPE[b.kind] || null, fromBooks: true, party: b.gstin || b.phone ? { gstin: b.gstin || '', mobile: b.phone || '', city: b.city || '', state: b.state || '' } : undefined });
+  });
+  return [...list, ...extra.sort((x, y) => x.ledger.localeCompare(y.ledger))];
+}
 const n = v => parseFloat(v) || 0;
 /* the summary print in the Beta colours (teal) instead of the classic blue */
 const TEAL_MAP = { '#133d80': '#03444f', '#e0e7ff': '#D4EBEE', '#c7d2fe': '#A9CDD2', '#f0f4ff': '#F0F7F7', '#1e40af': '#03444f', '#7c3aed': '#0E7490', '#6d28d9': '#0E7490' };
@@ -69,8 +94,9 @@ export default function BetaAccLedger() {
     if (!cid) return;
     setErr(''); setLedgers(null);
     try {
-      const { data } = await axios.get('/api/accounts/ledger', { params: { companyId: cid } });
-      setLedgers(Array.isArray(data) ? data : []); setSel(new Set());
+      const [{ data }, books] = await Promise.all([axios.get('/api/accounts/ledger', { params: { companyId: cid } }),
+        axios.get('/api/books', { params: { companyId: cid } }).then(r => r.data).catch(() => null)]);
+      setLedgers(fromBooks(Array.isArray(data) ? data : [], books)); setSel(new Set());
     } catch (e) { setErr(e.response?.data?.error || 'Could not load the ledgers.'); setLedgers([]); }
   }, [cid]);
   useEffect(() => { load(); }, [load]);

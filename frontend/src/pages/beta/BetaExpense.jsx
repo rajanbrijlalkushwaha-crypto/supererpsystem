@@ -17,6 +17,7 @@ import { PX_CSS } from './BetaPurchaseParts';
 import { printDepList, printVoucher, inWords, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, r2, today, words, hit, Pill, Picker, AttachBox, uploadAttach, loadLedgerGroups } from './BetaAccKit';
 import { vendorCode, withCode, VCode } from './vendorCode';
+import { soLines, soItemName, DIRECT_CAT } from './BetaPOForm';
 
 const GST_RATES = ['0', '5', '12', '18', '28'];
 const RCM_RATES = ['5', '12', '18', '28'];
@@ -206,13 +207,15 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
     paidTo: e0.vendor || '', vendorId: e0.vendorId ? String(e0.vendorId) : '', vendorName: e0.vendorName || '', soId: e0.soId ? String(e0.soId) : '',
     ledgerId: e0.ledgerId ? String(e0.ledgerId) : '', ledgerName: e0.ledgerName || '',
     rcm: !!e0.rcm, rcmRate: String(e0.rcmRate || '18'), rcmInter: !!e0.rcmInter,
-    pGstin: e0.partyGstin || '', pAddress: e0.partyAddress || '', pPhone: e0.partyPhone || '', pKind: e0.partyKind || '' }));
+    pGstin: e0.partyGstin || '', pAddress: e0.partyAddress || '', pPhone: e0.partyPhone || '', pKind: e0.partyKind || '', empId: e0.employeeId ? String(e0.employeeId) : '',
+    // material bought for one product of the order (e.g. from an unregistered seller) — counts as bought for that product, no PO due for it
+    dbLine: e0.directBuy && Number.isInteger(Number(e0.directBuy.soLine)) ? String(e0.directBuy.soLine) : '', dbQty: e0.directBuy ? String(e0.directBuy.qty || '') : '', dbRate: e0.directBuy ? String(e0.directBuy.rate || '') : '' }));
   const [lg, setLg] = useState({ groups: [], vendors: [] });
   const [files, setFiles] = useState([]);
   const [atts, setAtts] = useState(e0.attachments || []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
-  useEffect(() => { if (companyId) loadLedgerGroups(companyId).then(setLg); }, [companyId]);
+  useEffect(() => { if (companyId) loadLedgerGroups(companyId, { employees: true, partiesFirst: true }).then(setLg); }, [companyId]);
   const set = k => e => { const x = e.target.value; setV(o => ({ ...o, [k]: x })); setMsg(null); };
   const K = KINDS[v.kind];
   const base = Number(v.amount) || 0, gstAmt = v.rcm ? 0 : r2(base * (Number(v.gst) || 0) / 100), total = r2(base + gstAmt);
@@ -224,7 +227,12 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
   const vendorGroups = useMemo(() => [{ group: 'Vendors', items: lg.vendors.map(x => ({ key: String(x.vendorId), label: x.vendorName || x.companyName || '', sub: x.city || '' })).filter(x => x.label) }], [lg.vendors]);
   const soLabel = so ? `${String(so.orderNo || so.orderId).trim()} — ${so.customerName || so.clientName || ''}` : (v.soId && e0.orderNo ? `${e0.orderNo} — ${e0.clientName || ''}` : '');
   const switchKind = k => { setV(o => ({ ...o, kind: k, category: '', pGstin: '', pAddress: '', pPhone: '', pKind: '' })); setMsg(null); };
-  const fillParty = (raw, kind) => { const i = infoOf(raw); setV(x => ({ ...x, pGstin: i.gstin, pAddress: i.address, pPhone: i.phone, pKind: kind })); };
+  const fillParty = (raw, kind) => { const i = infoOf(raw); setV(x => ({ ...x, pGstin: i.gstin, pAddress: i.address, pPhone: i.phone, pKind: kind, empId: kind === 'employee' ? String(raw?.id || raw?.employeeId || '') : '' })); };
+  /* a party typed by hand (not in any list — e.g. an unregistered shop): no GSTIN, kind 'other' */
+  const typed = (k, val) => setV(o => ({ ...o, [k]: val, vendorId: '', ledgerId: '', empId: '', pKind: 'other', ...(o.pKind && o.pKind !== 'other' ? { pGstin: '', pAddress: '', pPhone: '' } : {}) }));
+  const lines = so ? soLines(so) : [];
+  const dbIt = v.dbLine !== '' ? lines[Number(v.dbLine)] || null : null;
+  const setDb = (k, val) => setV(o => { const x = { ...o, [k]: val }; const q = Number(x.dbQty) || 0, r = Number(x.dbRate) || 0; return q > 0 && r > 0 ? { ...x, amount: String(r2(q * r)) } : x; });
   const cl = so ? infoOf({ address: so.address, city: so.customerCity, state: so.customerState, pincode: so.customerPincode, gstin: so.customerGstin }) : null;
 
   const save = async () => {
@@ -233,7 +241,9 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
     if (!(base > 0)) return setMsg({ k: 'err', t: 'Enter the amount.' });
     if (v.kind === 'manufacturing' && !v.vendorName.trim()) return setMsg({ k: 'err', t: 'Pick the vendor / party for a manufacturing expense.' });
     if (v.kind === 'order' && !v.soId) return setMsg({ k: 'err', t: 'Pick the sales order.' });
-    if (v.kind === 'order' && !v.ledgerName) return setMsg({ k: 'err', t: 'Pick “Expense by” (who spent it — ledger, vendor or client).' });
+    if (v.kind === 'order' && !v.ledgerName.trim()) return setMsg({ k: 'err', t: 'Pick “Expense by” (vendor, employee, ledger or client) — or type the shop / person.' });
+    if (dbIt && !(Number(v.dbQty) > 0)) return setMsg({ k: 'err', t: `Enter the qty of ${soItemName(dbIt)} bought.` });
+    if (dbIt && !(Number(v.dbRate) > 0)) return setMsg({ k: 'err', t: `Enter the rate of ${soItemName(dbIt)}.` });
     // the bill copy and supporting documents go with the expense (and print with its voucher)
     if (!files.length && !atts.length && !window.confirm('No bill copy or supporting document is attached.\n\nAttach them with “+ Attach file” — they print with the expense voucher.\n\nSave without documents?')) return setMsg({ k: 'err', t: 'Attach the bill copy / supporting documents below, then save.' });
     setBusy(true);
@@ -249,9 +259,13 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
       soId: v.kind === 'office' ? '' : v.soId, orderNo: v.kind === 'office' ? '' : (so ? String(so.orderNo || '').trim() : (v.soId ? e0.orderNo || '' : '')),
       clientName: v.kind === 'office' ? '' : (so ? so.customerName || so.clientName || '' : (v.soId ? e0.clientName || '' : '')),
       ledgerId: v.kind === 'order' ? v.ledgerId : v.kind === 'office' && v.pKind === 'ledger' ? v.ledgerId : '',
-      ledgerName: v.kind === 'order' ? v.ledgerName : v.kind === 'office' && v.pKind === 'ledger' ? v.paidTo.trim() : '',
+      ledgerName: v.kind === 'order' ? v.ledgerName.trim() : v.kind === 'office' && (v.pKind === 'ledger' || v.pKind === 'employee') ? v.paidTo.trim() : '',
       // full details kept on the expense (printed on the voucher)
-      partyKind: v.kind === 'manufacturing' ? 'vendor' : v.kind === 'office' ? 'other' : v.pKind || 'ledger',
+      partyKind: v.kind === 'manufacturing' ? (v.pKind === 'other' || v.pKind === 'employee' ? v.pKind : 'vendor') : v.kind === 'office' ? (v.pKind === 'employee' ? 'employee' : 'other') : v.pKind || 'ledger',
+      employeeId: v.pKind === 'employee' ? v.empId : '',
+      // material for one product of the order (unregistered seller etc.) — counted as bought for that product
+      directBuy: v.kind !== 'office' && so && dbIt ? { soLine: Number(v.dbLine), itemName: soItemName(dbIt), itemCode: dbIt.itemCode || '', qty: Number(v.dbQty) || 0, unit: dbIt.unit || 'NOS', rate: Number(v.dbRate) || 0 } : null,
+      sellerName: v.kind !== 'office' && so && dbIt ? (v.kind === 'order' ? v.ledgerName : v.vendorName).trim() : '',
       partyGstin: v.pGstin.trim().toUpperCase(), partyAddress: v.pAddress.trim(), partyPhone: v.pPhone.trim(),
       ...(v.kind === 'office' ? { clientAddress: '', clientGstin: '', customerPO: '', poDate: '', orderDate: '' }
         : so ? { clientAddress: cl.address, clientGstin: cl.gstin, customerPO: so.customerPO || '', poDate: so.poDate || '', orderDate: so.orderDate || '' } : {}),
@@ -294,13 +308,15 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
             </> : <tr><th>GST %</th><td><select value={v.gst} onChange={set('gst')}>{[...new Set([...GST_RATES, v.gst])].map(g => <option key={g} value={g}>{g}%</option>)}</select>
               <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>GST ₹ {amt(gstAmt)} · <b>Total ₹ {amt(total)}</b></div></td></tr>}
             {v.kind === 'office' && <tr><th>Paid to</th><td>
-              <Picker value={v.paidTo} groups={lg.groups} placeholder="Vendor, ledger or client — type to search…" ariaLabel="Paid to"
-                onPick={o => { setV(x => ({ ...x, paidTo: o.label, vendorId: o.kind === 'vendor' ? String(o.raw?.vendorId || '') : '', ledgerId: o.kind === 'ledger' ? String(o.raw?.id || '') : '' })); if (o.kind === 'vendor' || o.kind === 'client') fillParty(o.raw, o.kind); else setV(x => ({ ...x, pKind: 'ledger' })); }} />
-              <input value={v.paidTo} onChange={e => setV(o => ({ ...o, paidTo: e.target.value, vendorId: '', ledgerId: '', pKind: 'other' }))} placeholder="Not in the list? Type the shop / person" style={{ marginTop: 4 }} aria-label="Paid to — not in the list" /></td></tr>}
-            {v.kind === 'manufacturing' && <tr><th>Vendor <i>*</i></th><td><Picker value={v.vendorName} groups={[...vendorGroups, ...lg.groups.filter(g => g.group !== 'Vendors')]} placeholder="Type vendor name…" ariaLabel="Vendor" onPick={o => { const isV = !o.kind || o.kind === 'vendor'; setV(x => ({ ...x, vendorId: isV ? String(o.raw?.vendorId || o.key).replace(/^V/, '') : '', vendorName: o.label, ledgerId: o.kind === 'ledger' ? String(o.raw?.id || '') : x.ledgerId })); fillParty(isV ? lg.vendors.find(y => String(y.vendorId) === String(o.raw?.vendorId || o.key).replace(/^V/, '')) : o.raw, isV ? 'vendor' : o.kind); }} /></td></tr>}
-            {v.kind !== 'office' && <tr><th>Sales order{v.kind === 'order' && <i> *</i>}</th><td><Picker value={soLabel} groups={soGroups} placeholder={v.kind === 'order' ? 'Type order no. or client…' : 'Optional'} ariaLabel="Sales order" onPick={o => setV(x => ({ ...x, soId: o.key }))} />
-              {v.kind === 'manufacturing' && v.soId && <button type="button" className="sf-lnk" style={{ marginTop: 4 }} onClick={() => setV(x => ({ ...x, soId: '' }))}>Remove order</button>}</td></tr>}
-            {v.kind === 'order' && <tr><th>Expense by <i>*</i></th><td><Picker value={v.ledgerName} groups={lg.groups} placeholder="Ledger, vendor or client who spent it…" ariaLabel="Expense by" onPick={o => { setV(x => ({ ...x, ledgerId: String(o.raw?.id || o.raw?.vendorId || o.raw?.clientId || ''), ledgerName: o.label })); if (o.kind === 'vendor' || o.kind === 'client') fillParty(o.raw, o.kind); else setV(x => ({ ...x, pKind: 'ledger' })); }} /></td></tr>}
+              <Picker value={v.paidTo} groups={lg.groups} placeholder="Vendor, employee, ledger or client — type to search…" ariaLabel="Paid to"
+                onPick={o => { setV(x => ({ ...x, paidTo: o.label, vendorId: o.kind === 'vendor' ? String(o.raw?.vendorId || '') : '', ledgerId: o.kind === 'ledger' ? String(o.raw?.id || '') : '' })); if (o.kind === 'vendor' || o.kind === 'client' || o.kind === 'employee') fillParty(o.raw, o.kind); else setV(x => ({ ...x, pKind: 'ledger', empId: '' })); }} />
+              <input value={v.paidTo} onChange={e => typed('paidTo', e.target.value)} placeholder="Not in the list? Type the shop / person (unregistered)" style={{ marginTop: 4 }} aria-label="Paid to — not in the list" /></td></tr>}
+            {v.kind === 'manufacturing' && <tr><th>Vendor <i>*</i></th><td><Picker value={v.vendorName} groups={[...vendorGroups, ...lg.groups.filter(g => g.group !== 'Vendors')]} placeholder="Type vendor name…" ariaLabel="Vendor" onPick={o => { const isV = !o.kind || o.kind === 'vendor'; setV(x => ({ ...x, vendorId: isV ? String(o.raw?.vendorId || o.key).replace(/^V/, '') : '', vendorName: o.label, ledgerId: o.kind === 'ledger' ? String(o.raw?.id || '') : x.ledgerId })); fillParty(isV ? lg.vendors.find(y => String(y.vendorId) === String(o.raw?.vendorId || o.key).replace(/^V/, '')) : o.raw, isV ? 'vendor' : o.kind); }} />
+              <input value={v.vendorName} onChange={e => typed('vendorName', e.target.value)} placeholder="Not in the list? Type the seller (unregistered)" style={{ marginTop: 4 }} aria-label="Vendor — not in the list" /></td></tr>}
+            {v.kind !== 'office' && <tr><th>Sales order{v.kind === 'order' && <i> *</i>}</th><td><Picker value={soLabel} groups={soGroups} placeholder={v.kind === 'order' ? 'Type order no. or client…' : 'Optional'} ariaLabel="Sales order" onPick={o => setV(x => ({ ...x, soId: o.key, dbLine: x.soId === o.key ? x.dbLine : '' }))} />
+              {v.kind === 'manufacturing' && v.soId && <button type="button" className="sf-lnk" style={{ marginTop: 4 }} onClick={() => setV(x => ({ ...x, soId: '', dbLine: '' }))}>Remove order</button>}</td></tr>}
+            {v.kind === 'order' && <tr><th>Expense by <i>*</i></th><td><Picker value={v.ledgerName} groups={lg.groups} placeholder="Vendor, employee, ledger or client…" ariaLabel="Expense by" onPick={o => { setV(x => ({ ...x, ledgerId: o.kind === 'employee' ? '' : String(o.raw?.id || o.raw?.vendorId || o.raw?.clientId || ''), ledgerName: o.label })); if (o.kind === 'vendor' || o.kind === 'client' || o.kind === 'employee') fillParty(o.raw, o.kind); else setV(x => ({ ...x, pKind: 'ledger', empId: '' })); }} />
+              <input value={v.ledgerName} onChange={e => typed('ledgerName', e.target.value)} placeholder="Not in the list? Type the shop / person (unregistered)" style={{ marginTop: 4 }} aria-label="Expense by — not in the list" /></td></tr>}
           </tbody></table></div>
       </div>
       <div className="sf-2" style={{ marginTop: 10 }}>
@@ -320,6 +336,17 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
               <tr><th>Address</th><td>{cl.address || '—'}</td></tr>
               <tr><th>GSTIN</th><td className="mono">{cl.gstin || '—'}</td></tr>
               <tr><th>Client PO</th><td>{so.customerPO || '—'}{so.poDate ? ` · ${dmy(so.poDate)}` : ''}</td></tr>
+              <tr><th>Material for</th><td>
+                <select value={v.dbLine} onChange={e => { const x = e.target.value; setV(o => ({ ...o, dbLine: x, category: x !== '' && v.kind === 'manufacturing' && !o.category ? DIRECT_CAT : o.category })); setMsg(null); }} aria-label="Material bought for a product of the order">
+                  <option value="">— Not material for a product —</option>
+                  {lines.map((it, i) => soItemName(it) ? <option key={i} value={String(i)}>{soItemName(it)} · order qty {Number(it.qty) || 0} {it.unit || ''}{it.addon ? ' (add-on)' : ''}</option> : null)}
+                </select>
+                <div style={{ fontSize: 11, color: '#667085', marginTop: 3 }}>Bought without a PO (e.g. from an unregistered seller)? Pick the product — the qty counts as bought for it in Order Pending.</div></td></tr>
+              {dbIt && <tr><th>Qty × rate <i>*</i></th><td style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input className="num" inputMode="decimal" value={v.dbQty} onChange={e => setDb('dbQty', e.target.value.replace(/[^\d.]/g, ''))} placeholder="Qty" style={{ width: 90 }} aria-label="Qty bought" />
+                <span style={{ fontSize: 12, color: '#667085' }}>{dbIt.unit || 'NOS'} ×</span>
+                <input className="num" inputMode="decimal" value={v.dbRate} onChange={e => setDb('dbRate', e.target.value.replace(/[^\d.]/g, ''))} placeholder="Rate ₹" style={{ width: 110 }} aria-label="Rate" />
+                <span style={{ fontSize: 12, color: '#344054' }}>= ₹ {amt(r2((Number(v.dbQty) || 0) * (Number(v.dbRate) || 0)))} <span style={{ color: '#667085' }}>(fills the amount)</span></span></td></tr>}
             </tbody></table>)}
         </div>
       </div>

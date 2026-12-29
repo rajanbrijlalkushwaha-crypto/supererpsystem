@@ -186,6 +186,7 @@ function loadBooks(cid) {
     const mId = String(e.ledgerId || '').replace(/^L:/, '');
     return (masterById[mId] && ledgers[keyOf(masterById[mId].name)].name)
       || (e.vendorName ? led(e.vendorName, 'sundry-cred', { kind: 'vendor' }) : null)
+      || (e.partyKind === 'employee' && e.ledgerName ? led(e.ledgerName, 'employee-pay', { kind: 'employee', employeeId: e.employeeId }) : null)   // spent by / paid to an employee
       || (e.ledgerName ? guess(e.ledgerName) : null) || led('Expenses Payable', 'other-liab');
   };
   flat(cid, 'Payments').forEach(p => {

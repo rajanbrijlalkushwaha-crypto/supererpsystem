@@ -534,7 +534,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
         lines: [
           ...x.lines.map(l => { const v = lineVal(l.pl); return { vendor: l.p.vendorName || '—', code: vendorCode(l.p), poNo: l.p.poNo || l.p.poNumber || String(l.p.orderId), poDate: fdate(l.p.poDate), qty: num(n(l.pl.qty)), rate: n(l.pl.rate), taxable: v.taxable, gst: v.gst, total: v.total }; }),
           ...(x.mfg > 0 ? [{ factory: true, jobs: x.jobs.map(j => j.jobNo).join(', '), note: `Job sheet${x.jobs.length === 1 && x.jobs[0].status ? ` · ${x.jobs[0].status}` : ''}`, qty: num(x.mfg) }] : []),
-          ...(x.buys || []).map(e => ({ direct: true, seller: e.vendorName || '—', note: `EXP-${e.expenseId} · ${fdate(e.date)} · ₹ ${money(e.grandTotal || e.amount)}`, qty: num(n(e.directBuy.qty)) })),
+          ...(x.buys || []).map(e => ({ direct: true, seller: e.vendorName || e.sellerName || '—', note: `EXP-${e.expenseId} · ${fdate(e.date)} · ₹ ${money(e.grandTotal || e.amount)}`, qty: num(n(e.directBuy.qty)) })),
         ],
       })),
     }));
@@ -598,7 +598,7 @@ function OrderPending({ rows, loading, slot, onPo, onDirect, company, user }) {
                                 {x.due > 0 ? <span className="dueq">Due {num(x.due)}</span> : <span className="okq">{coverText(x)}</span>}</td>
                             </>}
                             {l && l.direct ? <>
-                              <td className="cl dbv">{l.e.vendorName || '—'}<small>Direct purchase · no PO / bill</small></td>
+                              <td className="cl dbv">{l.e.vendorName || l.e.sellerName || '—'}<small>Direct purchase · no PO / bill</small></td>
                               <td className="bno dbv">EXP-{l.e.expenseId}<small>{String(l.e.status || '').replace('_', ' ')}</small></td>
                               <td className="nw">{fdate(l.e.date)}</td>
                               <td className="c">{num(n(l.e.directBuy.qty))}</td>

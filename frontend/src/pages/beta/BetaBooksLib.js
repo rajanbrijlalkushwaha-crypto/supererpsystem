@@ -143,6 +143,23 @@ export function statement(books, name, from, to) {
 }
 /* all lines of one voucher (for the drill-down under a ledger line) */
 export const voucherLines = (books, p) => (books.postings || []).filter(x => x.src === p.src && x.no === p.no);
+/* the voucher as seen from one party's ledger (p = its line): when other parties (employees, vendors, clients) sit on
+   the same side — e.g. a payroll voucher crediting every employee — only this party's line shows, and the other side
+   is cut down to this party's share. Nobody sees another person's amount in their ledger. */
+const PARTY_KINDS = ['employee', 'vendor', 'client'];
+export function ledgerVoucherLines(books, p) {
+  const all = voucherLines(books, p);
+  const amtOf = x => (Number(x.dr) || 0) + (Number(x.cr) || 0);
+  const mineDr = (Number(p.dr) || 0) > 0;
+  const same = x => ((Number(x.dr) || 0) > 0) === mineDr;
+  if (!all.some(x => x.led !== p.led && same(x) && PARTY_KINDS.includes(books.L[x.led]?.kind))) return all;
+  const own = all.filter(x => x.led === p.led && same(x));
+  const opp = all.filter(x => !same(x));
+  const ownT = own.reduce((t, x) => t + amtOf(x), 0), oppT = opp.reduce((t, x) => t + amtOf(x), 0);
+  const k = oppT ? ownT / oppT : 1;
+  const cut = v => Math.round((Number(v) || 0) * k * 100) / 100;
+  return [...own.map(x => ({ ...x, ref: '' })), ...opp.map(x => ({ ...x, dr: cut(x.dr), cr: cut(x.cr), ref: '' }))];
+}
 
 /* ageing — bills settled first-in-first-out by receipts / payments / notes; `kind` client | vendor */
 export const BUCKETS = [[0, 30, '0–30 days'], [31, 60, '31–60'], [61, 90, '61–90'], [91, 180, '91–180'], [181, 1e9, 'Over 180']];
