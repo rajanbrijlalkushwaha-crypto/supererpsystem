@@ -23,6 +23,7 @@ import { DOC_TYPES, SUB_TYPES, STATE_NAMES, CANCEL_REASONS, ewayDocOf, ewayJsonO
 import { SKIP_PO, poLines, poStatusOf, loadGrns, dropDcGrns, sameItem } from './BetaPurchaseLib';
 import { PX_CSS } from './BetaPurchaseParts';
 import { sitesOf, siteLines, SitePicker } from './deliverySites';
+import { EndClient, endLabel, viaWords, viaOf } from './endClient';
 
 const TABS = [{ key: 'create', label: 'Create DC' }, { key: 'list', label: 'DC List' }, { key: 'status', label: 'Dispatch Status' }];
 const SKIP = ['cancelled', 'draft', 'rejected'];
@@ -521,7 +522,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
       <td className="r now first"><input className={`sf-q${errs[`a${x.i}`] ? ' bad' : ''}`} inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.toSend <= 0 && !n(aq[x.i])}
         onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Send qty for ${x.a.description}`} />
         {errs[`a${x.i}`] && <span className="sf-err">{errs[`a${x.i}`]}</span>}</td>
-      <td colSpan={4} className="now aoinc">Included in the product price</td>
+      <td className="now aoinc" title="Included in the product price">Included</td><td className="now" /><td className="now" /><td className="now" />
     </tr>
   );
 
@@ -785,7 +786,7 @@ function DCForm({ companyId, company, rows, dcsByOrder, billsByOrder, retsByOrde
           <table className="sf-kv"><tbody>
             <tr><th>Order No. <i>*</i></th><td>
               <div className="sf-srch">
-                <input readOnly value={order ? `${order.orderNo || order.orderId} · ${order.customerName || order.party || ''}` : orderId ? 'Loading…' : ''} placeholder="Click to pick the sales order"
+                <input readOnly value={order ? `${order.orderNo || order.orderId} · ${endLabel(order)}` : orderId ? 'Loading…' : ''} placeholder="Click to pick the sales order"
                   onClick={() => !editDc && setPicker(true)} className={tried && !orderId ? 'bad' : ''} disabled={!!editDc} />
                 <button type="button" className="sf-sbtn" onClick={() => setPicker(true)} disabled={!!editDc} aria-label="Pick sales order"><Svg name="search" size={14} /></button>
               </div>
@@ -970,7 +971,7 @@ function OrderPicker({ rows, onPick, onClose }) {
   useEffect(() => { inRef.current?.focus(); }, []);
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return rows.filter(r => (all || r.state !== 'full') && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.orderId} ${r.o.customerName || r.o.party} ${r.o.customerPO}`.toLowerCase().includes(x)))).slice(0, 300);
+    return rows.filter(r => (all || r.state !== 'full') && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.orderId} ${r.o.customerName || r.o.party}${viaWords(r.o)} ${r.o.customerPO}`.toLowerCase().includes(x)))).slice(0, 300);
   }, [rows, q, all]);
   useEffect(() => setSel(0), [q, all]);
   useEffect(() => { listRef.current?.querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
@@ -993,7 +994,7 @@ function OrderPicker({ rows, onPick, onClose }) {
             <thead><tr><th>Order No.</th><th>Date</th><th>Client</th><th>Client PO</th><th className="r">Ordered</th><th className="r">Sent</th><th className="r">Billed</th><th className="r">Left to send</th></tr></thead>
             <tbody>{list.length ? list.map((r, i) => (
               <tr key={r.o.orderId} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => onPick(r)}>
-                <td className="sf-no">{r.o.orderNo || r.o.orderId}</td><td>{fdate(r.o.orderDate)}</td><td>{dash(r.o.customerName || r.o.party)}</td><td>{dash(r.o.customerPO)}</td>
+                <td className="sf-no">{r.o.orderNo || r.o.orderId}</td><td>{fdate(r.o.orderDate)}</td><td><EndClient so={r.o} /></td><td>{dash(r.o.customerPO)}</td>
                 <td className="r">{num(r.orderQty)}</td><td className="r">{num(r.sentQty)}</td><td className="r">{num(r.billedQty)}</td>
                 <td className="r" style={{ fontWeight: 700, color: r.toSend > 0 ? '#B54708' : '#067647' }}>{num(r.toSend)}</td>
               </tr>
@@ -1178,7 +1179,7 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
                 <tr>
                   <td className="c keep" onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Tick ${d.dcNo || d.dcId} for the e-way JSON`} checked={ticked.includes(String(d.dcId))} disabled={gone(d)}
                     onChange={e => setTicked(t => (e.target.checked ? [...t, String(d.dcId)] : t.filter(x => x !== String(d.dcId))))} /></td>
-                  <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}{d.delivered && !gone(d) && <div><span className="dc-tag dl" title={`Delivered on ${sdate(d.deliveredOn)}${d.deliveredReceivedBy ? ` — received by ${d.deliveredReceivedBy}` : ''}${d.deliveredRemarks ? ` — ${d.deliveredRemarks}` : ''}`}>✓ Delivered {sdate(d.deliveredOn)}</span></div>}</td><td className="cl">{dash(d.customerName || so.customerName)}</td>
+                  <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}{d.delivered && !gone(d) && <div><span className="dc-tag dl" title={`Delivered on ${sdate(d.deliveredOn)}${d.deliveredReceivedBy ? ` — received by ${d.deliveredReceivedBy}` : ''}${d.deliveredRemarks ? ` — ${d.deliveredRemarks}` : ''}`}>✓ Delivered {sdate(d.deliveredOn)}</span></div>}</td><td className="cl">{viaOf(so) ? <EndClient so={so} /> : dash(d.customerName || so.customerName)}</td>
                   <td className="no">{dash(d.orderNo || so.orderNo)}</td><td>{dash(d.clientOrderNo || so.customerPO)}</td>
                   <td>{(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`).join('; ') || <span className="mut">—</span>}</td>
                   <td>{[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)].join('; ') || <span className="mut">—</span>}</td>
@@ -1215,7 +1216,7 @@ function DispatchStatus({ rows, loading, bills, dcs, slot, onDc, onDcs }) {
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inFy.filter(r => (showDone || open(r))
-      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party} ${r.o.customerPO} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party}${viaWords(r.o)} ${r.o.customerPO} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
   }, [inFy, q, showDone]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(r => String(r.o.orderId) === selId) || null;
   const sum = k => list.reduce((s, r) => s + r[k], 0);
@@ -1266,7 +1267,7 @@ function DispatchStatus({ rows, loading, bills, dcs, slot, onDc, onDcs }) {
                       <tr key={i}>
                         {i === 0 && <>
                           <td rowSpan={span} className="no">{r.o.orderNo || r.o.orderId}</td>
-                          <td rowSpan={span} className="cl">{dash(r.o.customerName || r.o.party)}</td>
+                          <td rowSpan={span} className="cl"><EndClient so={r.o} /></td>
                           <td rowSpan={span}>{dash(r.o.customerPO)}</td>
                         </>}
                         {l && l.addon ? <>

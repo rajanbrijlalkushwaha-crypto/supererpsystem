@@ -19,6 +19,7 @@ import { vendorCode, withCode, VCode, useVendorCodes } from './vendorCode';
 import { dispatchOf } from './BetaDispatch';
 import { stOf as jsStOf } from './BetaJobSheet';
 import { withAddons } from './addonLink';
+import { endLabel, viaWords } from './endClient';
 
 const n = v => Number(v) || 0;
 const r = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -149,10 +150,10 @@ function buildJobs({ so, po, cd, vd, ex, pay, pb, sb, dc = [], js = [] }) {
     const unpaidExp = expList.filter(e => e.total > 0 && e.paid < e.total - 0.5).length;
     const clientOk = clientDue <= 0.5, vendorOk = poDue <= 0.5, expOk = unpaidExp === 0;
     const margin = soTaxable - poTaxable - expBase;
-    return { id, so: o, no: o.orderNo || `SO-${o.orderId}`, client: o.customerName || o.clientName || '—', date: o.orderDate || o.date, fy: fyOf(o.orderDate || o.date),
+    return { id, so: o, no: o.orderNo || `SO-${o.orderId}`, client: endLabel(o) || '—', date: o.orderDate || o.date, fy: fyOf(o.orderDate || o.date),
       soValue, soTaxable, received, clientDue, billed, disp, mfList, poList, poTaxable, poValue, poPaid, poDue, expList, expBase, expTotal, expPaid: expPaidT, unpaidExp,
       margin, marginPct: soTaxable ? margin / soTaxable * 100 : 0, clientOk, vendorOk, expOk, canClose: clientOk && vendorOk && expOk, closed: o.status === 'closed',
-      text: `${o.orderNo} ${o.orderId} ${o.customerName} ${o.clientName} ${o.customerPO} ${(o.items || []).map(i => `${i.description} ${i.itemName}`).join(' ')} ${(o.addons || []).map(a => (a && a.description) || '').join(' ')} ${poList.map(p => `${p.vendor} ${p.no} ${p.items}`).join(' ')} ${mfList.map(m => `${m.no} ${m.loc} ${m.items.map(i => i.itemName).join(' ')}`).join(' ')}` };
+      text: `${o.orderNo} ${o.orderId} ${o.customerName} ${o.clientName}${viaWords(o)} ${o.customerPO} ${(o.items || []).map(i => `${i.description} ${i.itemName}`).join(' ')} ${(o.addons || []).map(a => (a && a.description) || '').join(' ')} ${poList.map(p => `${p.vendor} ${p.no} ${p.items}`).join(' ')} ${mfList.map(m => `${m.no} ${m.loc} ${m.items.map(i => i.itemName).join(' ')}`).join(' ')}` };
   }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || n(b.so.orderId) - n(a.so.orderId));
 }
 
@@ -306,7 +307,7 @@ function WideTable({ list, loading, selId, setSelId, T, show, empty }) {
                     {k === 0 && <><td rowSpan={N} className="k1 top"><span className="mono">{j.no}</span></td><td rowSpan={N} className="k2 b top" title={j.client}>{j.client}</td></>}
                     {show.so && <>
                       {k === 0 && <><td rowSpan={N} className="top">{dmy(j.date)}</td><td rowSpan={N} className="top tx" style={{ maxWidth: 170 }} title={j.so.customerPO || ''}>{j.so.customerPO || '—'}</td></>}
-                      {ln.ad ? <><td className="tx" title={`Add-on${ln.whole ? ' (with the order)' : ''}: ${ln.ad.description}${ln.ad.remarks ? ` — ${ln.ad.remarks}` : ''}`}>{ln.whole ? '' : '↳ '}<span className="ad">Add-on</span>{ln.ad.description}</td><td className="r">{n(ln.ad.qty) || 1} {ln.ad.unit || ''}</td><td>{dispCell(j, ln.dk)}</td><td colSpan={3} className="inc">{adPrice(ln.ad)}</td></>
+                      {ln.ad ? <><td className="tx" title={`Add-on${ln.whole ? ' (with the order)' : ''}: ${ln.ad.description}${ln.ad.remarks ? ` — ${ln.ad.remarks}` : ''}`}>{ln.whole ? '' : '↳ '}<span className="ad">Add-on</span>{ln.ad.description}</td><td className="r">{n(ln.ad.qty) || 1} {ln.ad.unit || ''}</td><td>{dispCell(j, ln.dk)}</td><td className="inc" title={adPrice(ln.ad)}>{ln.ad.includedInPrice === false ? 'Not in price' : 'Included'}</td><td /><td /></>
                         : ln.so ? <><td className="tx" title={nm(ln.so)}>{nm(ln.so)}</td><td className="r">{n(ln.so.qty || ln.so.quantity)} {ln.so.unit || ''}</td><td>{dispCell(j, ln.dk)}</td><td className="r">{amt(ln.so.rate)}</td><td className="r">{amt(soAmt(ln.so))}</td><td className="r">{n(ln.so.gst || ln.so.gstPercent)}%</td></> : <><td /><td /><td /><td /><td /><td /></>}
                       {k === 0 && <><td rowSpan={N} className="r top"><b>{amt(j.soValue)}</b></td>{money(j.received, '#067647', { rowSpan: N })}{money(j.clientDue, '#B42318', { rowSpan: N })}</>}
                     </>}

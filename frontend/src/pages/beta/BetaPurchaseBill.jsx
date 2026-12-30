@@ -20,6 +20,7 @@ import { ListPicker, PX_CSS } from './BetaPurchaseParts';
 import { printList, esc } from './BetaPurchasePrint';
 import { fyLabel } from './BetaSales';
 import { vendorCode, withCode, VCode } from './vendorCode';
+import { EndClient, endLabel, viaWords } from './endClient';
 
 const TABS = [{ key: 'create', label: 'Create Purchase Bill' }, { key: 'list', label: 'Purchase Bill' }, { key: 'pending', label: 'Purchase Pending' }];
 const STATUS = { draft: ['D', '#667085', 'Draft'], pending: ['P', '#F79009', 'Pending approval'], posted: ['A', '#16A34A', 'Approved'], approved: ['A', '#16A34A', 'Approved'], rejected: ['R', '#D92D20', 'Rejected'] };
@@ -447,7 +448,7 @@ function BillForm({ companyId, company, pos, poMap, soMap, bills, grns, vendors 
             <tbody>
               {shown.map(g => (
                 <React.Fragment key={g.po.orderId}>
-                  <tr className="sub"><td colSpan={12}>{g.po.poNo || g.po.orderId} · {fdate(g.po.poDate)}{g.so ? ` · ${g.so.orderNo} · ${g.so.customerName || ''}` : ''}{g.po.paymentTerms ? ` · ${g.po.paymentTerms}` : ''}</td></tr>
+                  <tr className="sub"><td colSpan={12}>{g.po.poNo || g.po.orderId} · {fdate(g.po.poDate)}{g.so ? ` · ${g.so.orderNo} · ${endLabel(g.so)}` : ''}{g.po.paymentTerms ? ` · ${g.po.paymentTerms}` : ''}</td></tr>
                   {calc.lines.filter(x => x.g === g).map(({ l, k, q, taxable, gstAmt }, i) => (
                     <tr key={k} className={l.toBill <= 0 && !q ? 'off' : ''}>
                       <td>{i + 1}</td>
@@ -526,7 +527,7 @@ function BillList({ bills, poMap, soMap, companyId, company, user, slot, setNote
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(b => (!fySel.length || fySel.includes(fyOf(b.billDate)))
-      && (!w.length || w.every(x => `${b.billNo} ${b.vendorBillNo || ''} ${b.partyName || ''} ${posOf(b).join(' ')} ${sosOf(b).map(o => `${o.orderNo} ${o.customerName || ''}`).join(' ')} ${(b.items || []).map(i => i.description).join(' ')} ${(STATUS[b.status] || [])[2] || ''}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${b.billNo} ${b.vendorBillNo || ''} ${b.partyName || ''} ${posOf(b).join(' ')} ${sosOf(b).map(o => `${o.orderNo} ${o.customerName || ''}${viaWords(o)}`).join(' ')} ${(b.items || []).map(i => i.description).join(' ')} ${(STATUS[b.status] || [])[2] || ''}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap, poMap]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(b => b.billId === selId) || null;
   const pdfOf = b => (b.attachments || []).find(a => a && (a.fileName || a.name));
@@ -569,7 +570,7 @@ function BillList({ bills, poMap, soMap, companyId, company, user, slot, setNote
     filter: [fySel.length ? [...fySel].sort().reverse().map(fyLabel).join(', ') : 'All years', q.trim() && `Search: ${q.trim()}`].filter(Boolean).join('  |  '),
     cols: [['Bill Date', 'c', '6.5%'], ['Vendor Inv. No.', '', '9%'], ['Vendor', '', '12%'], ['PO No.', '', '10%'], ['Order No.', '', '8.5%'], ['Client', '', '11%'], ['Products', '', '15%'], ['Qty', 'r', '4%'], ['Taxable', 'r', '7%'], ['GST', 'r', '6%'], ['Amount', 'r', '7%'], ['Status', 'c', '6%']],
     rows: list.map(b => { const sos = sosOf(b);
-      return [fdate(b.billDate), esc(b.vendorBillNo || ''), esc(withCode(b.partyName, vendorCode(b, poMap[String(b.orderId)]))), esc(posOf(b).join(', ')), esc(sos.map(o => o.orderNo).join(', ')), esc(sos.map(o => o.customerName).filter(Boolean).join(', ')),
+      return [fdate(b.billDate), esc(b.vendorBillNo || ''), esc(withCode(b.partyName, vendorCode(b, poMap[String(b.orderId)]))), esc(posOf(b).join(', ')), esc(sos.map(o => o.orderNo).join(', ')), esc(sos.map(o => endLabel(o)).filter(Boolean).join(', ')),
         ...(ls => [ls.map(li => esc(li.description || '')).join('<br>'), ls.map(li => num(li.qty)).join('<br>')])((b.items || []).filter(li => n(li.qty) > 0 && !(li.unit === 'LOT' && li.itemIdx == null))),
         money(b.subTotal), money(b.totalGST), `<b>${money(b.grandTotal)}</b>`, esc((STATUS[b.status] || STATUS.draft)[2])]; }),
     total: ['', '', '', '', '', '', `Total (${list.length} bills)`, '', money(sum('subTotal')), money(sum('totalGST')), money(sum('grandTotal')), ''],
@@ -616,7 +617,7 @@ function BillList({ bills, poMap, soMap, companyId, company, user, slot, setNote
               <tbody key={b.billId} className={`og${selId === b.billId ? ' sel' : ''}`} onClick={() => setSelId(b.billId)} onDoubleClick={() => { setSelId(b.billId); onEdit(b); }} title="Click to select · double-click to edit">
                 <tr>
                   <td className="nw">{fdate(b.billDate)}</td><td className="bno">{dash(b.vendorBillNo)}</td><td className="cl">{dash(b.partyName)}<VCode c={vendorCode(b, poMap[String(b.orderId)])} /></td>
-                  <td className="no">{posOf(b).map(x => <div key={x}>{x}</div>)}</td><td className="no">{sos.length ? sos.map(o => <div key={o.orderId}>{o.orderNo}</div>) : '—'}</td><td>{dash(sos.map(o => o.customerName).filter(Boolean).join(', '))}</td><td>{lines.length ? lines.map((li, k) => <div key={k} className="gl">{li.description}</div>) : <span className="mut">—</span>}</td>
+                  <td className="no">{posOf(b).map(x => <div key={x}>{x}</div>)}</td><td className="no">{sos.length ? sos.map(o => <div key={o.orderId}>{o.orderNo}</div>) : '—'}</td><td>{sos.length ? sos.map(o => <div key={o.orderId}><EndClient so={o} /></div>) : '—'}</td><td>{lines.length ? lines.map((li, k) => <div key={k} className="gl">{li.description}</div>) : <span className="mut">—</span>}</td>
                   <td className="r">{lines.map((li, k) => <div key={k} className="gl">{num(li.qty)}{li.unit ? <span className="mut"> {li.unit}</span> : null}</div>)}</td>
                   <td className="r">{money(b.subTotal)}</td><td className="r">{money(b.totalGST)}</td><td className="r"><b>{money(b.grandTotal)}</b></td>
                   <td className="c"><span className="px-st" style={{ background: st[1] }} title={st[2]}>{st[0]}</span></td>
@@ -656,7 +657,7 @@ function PendingList({ pos, soMap, bills, grns, loading, slot, company, user, on
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     const keep = r => view === 'all' || r.lines.some(l => (view === 'open' ? l.toBill > 0 || l.toReceive > 0 : view === 'bp' ? l.billPending > 0 : l.matPending > 0));
     return all.filter(r => (!fySel.length || fySel.includes(fyOf(r.po.poDate))) && keep(r)
-      && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''}${viaWords(r.so)} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, view, q]);
   const sel = rows.find(r => String(r.po.orderId) === selId) || null;
   const cnt = k => rows.reduce((s, r) => s + r.lines.filter(l => l[k] > 0).length, 0);
@@ -665,7 +666,7 @@ function PendingList({ pos, soMap, bills, grns, loading, slot, company, user, on
     title: 'Purchase Pending', company, user,
     filter: [fySel.length ? [...fySel].sort().reverse().map(fyLabel).join(', ') : 'All years', VIEWS.find(v => v[0] === view)?.[1], q.trim() && `Search: ${q.trim()}`].filter(Boolean).join('  |  '),
     cols: [['Order No.', '', '8.5%'], ['Client', '', '11%'], ['Vendor', '', '11%'], ['PO No.', '', '10%'], ['PO Date', 'c', '6.5%'], ['Product', '', '18%'], ['PO Qty', 'r', '5.5%'], ['Received', 'r', '6%'], ['Billed', 'r', '5.5%'], ['Left to receive', 'r', '6%'], ['Left to bill', 'r', '5.5%'], ['Status', '', '10%']],
-    rows: rows.flatMap(r => r.lines.map((l, i) => [i ? '' : esc(r.so?.orderNo || ''), i ? '' : esc(r.so?.customerName || ''), i ? '' : esc(withCode(r.po.vendorName, vendorCode(r.po))), i ? '' : esc(r.po.poNo || ''), i ? '' : fdate(r.po.poDate),
+    rows: rows.flatMap(r => r.lines.map((l, i) => [i ? '' : esc(r.so?.orderNo || ''), i ? '' : esc(endLabel(r.so)), i ? '' : esc(withCode(r.po.vendorName, vendorCode(r.po))), i ? '' : esc(r.po.poNo || ''), i ? '' : fdate(r.po.poDate),
       esc(l.name), `${num(l.qty)} ${esc(l.unit)}`, num(l.received), num(l.billed), num(l.toReceive), `<b>${num(l.toBill)}</b>`, esc(tagText(l))])),
   });
 
@@ -701,7 +702,7 @@ function PendingList({ pos, soMap, bills, grns, loading, slot, company, user, on
                 {lines.map((l, i) => (
                   <tr key={i}>
                     {i === 0 && <>
-                      <td rowSpan={span} className="no">{dash(r.so?.orderNo)}</td><td rowSpan={span}>{dash(r.so?.customerName)}</td>
+                      <td rowSpan={span} className="no">{dash(r.so?.orderNo)}</td><td rowSpan={span}>{r.so ? <EndClient so={r.so} /> : '—'}</td>
                       <td rowSpan={span} className="cl">{dash(r.po.vendorName)}<VCode c={vendorCode(r.po)} /></td><td rowSpan={span} className="no">{r.po.poNo || r.po.orderId}</td>
                       <td rowSpan={span} className="nw">{fdate(r.po.poDate)}</td>
                     </>}

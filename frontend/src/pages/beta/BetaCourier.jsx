@@ -17,6 +17,7 @@ import { CSS as SALES_CSS, useClearSel } from './BetaSales';
 import { PX_CSS, ListPicker } from './BetaPurchaseParts';
 import { dmy } from './BetaCertPrint';
 import { printCourier } from './BetaCourierPrint';
+import { endLabel, viaWords } from './endClient';
 
 /* courier companies — India and international; "Other" lets the name be typed */
 export const COURIERS = [
@@ -347,7 +348,7 @@ function CourierForm({ companyId, edit, startDir, orders, pos, rows, onSaved, on
   const setKind = k => setV(o => ({ ...o, kind: k, orderId: k === o.kind ? o.orderId : '' }));
   const setDir = d => setV(o => ({ ...o, dir: d, kind: d === 'out' && o.kind === 'po' ? 'so' : o.kind, orderId: d === 'out' && o.kind === 'po' ? '' : o.orderId }));
   const courierName = v.courierPick === OTHER ? v.courierOther.trim() : v.courierPick;
-  const orderLabel = picked ? (isPo ? `${poNo(picked)} · ${picked.vendorName || ''}` : `${String(picked.orderNo || '').trim()} · ${picked.customerName || picked.party || ''}${picked.customerPO ? ` · PO ${picked.customerPO}` : ''}`)
+  const orderLabel = picked ? (isPo ? `${poNo(picked)} · ${picked.vendorName || ''}` : `${String(picked.orderNo || '').trim()} · ${endLabel(picked)}${picked.customerPO ? ` · PO ${picked.customerPO}` : ''}`)
     : e0.orderId && v.orderId === String(e0.orderId) && v.kind === kindOf(e0) ? `${e0.orderNo || ''} · ${e0.clientName || ''}` : '';
 
   const save = async () => {
@@ -409,8 +410,8 @@ function CourierForm({ companyId, edit, startDir, orders, pos, rows, onSaved, on
                     onClose={() => setOrderPick(false)} onPick={k => { setOrderPick(false); pickOrder(k); }} />
                 : <ListPicker title="Pick the sales order" placeholder="Search order no., client, client PO…"
                     cols={[['Order No.'], ['Date'], ['Client'], ['Client PO'], ['Couriers', 'r']]}
-                    rows={openOrders.map(o => ({ key: String(o.orderId), search: `${o.orderNo} ${o.customerName || o.party || ''} ${o.customerPO || ''}`,
-                      cells: [String(o.orderNo || o.orderId).trim(), dmy(o.orderDate) || '—', o.customerName || o.party || '—', o.customerPO || '—', rows.filter(r => okey(r) === `so:${o.orderId}`).length || '—'] }))}
+                    rows={openOrders.map(o => ({ key: String(o.orderId), search: `${o.orderNo} ${o.customerName || o.party || ''}${viaWords(o)} ${o.customerPO || ''}`,
+                      cells: [String(o.orderNo || o.orderId).trim(), dmy(o.orderDate) || '—', endLabel(o) || '—', o.customerPO || '—', rows.filter(r => okey(r) === `so:${o.orderId}`).length || '—'] }))}
                     onClose={() => setOrderPick(false)} onPick={k => { setOrderPick(false); pickOrder(k); }} />)}
             </td></tr>}
             <tr><th>{inward ? 'Received from' : 'Sent to'} <i>*</i></th><td><input value={v.sentTo} onChange={set('sentTo')} placeholder={inward ? 'Who sent it — party / person' : 'Name of the party / person'} /></td></tr>

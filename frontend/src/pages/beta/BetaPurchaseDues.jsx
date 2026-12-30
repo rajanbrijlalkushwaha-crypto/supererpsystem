@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { printPoAdvice, jvByOrder } from './BetaDuesPrint';
 import { printDuesReport } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
+import { EndClient, endLabel, viaWords } from './endClient';
 import { Svg } from '../../components/ui/Icon';
 import { DU_CSS } from './BetaDues';
 import { FyFilter, fyOf, fyCounts } from './BetaSales';
@@ -95,7 +96,7 @@ function PoDetail({ r, so, pays, onClose, onPay, onAdvice }) {
   const charges = (p.charges || []).filter(c => c && n(c.amount));
   const info = [
     ['PO No.', p.poNo || p.poNumber || p.orderId], ['PO Date', fdate(p.poDate)], ['Vendor', <>{dash(p.vendorName)}<VCode c={vendorCode(p)} /></>],
-    ['Vendor GSTIN', dash(p.vendorGstin)], ['Against Order', so ? so.orderNo : (p.poType === 'Stock' ? 'Stock' : '—')], ['Client', dash(so?.customerName)],
+    ['Vendor GSTIN', dash(p.vendorGstin)], ['Against Order', so ? so.orderNo : (p.poType === 'Stock' ? 'Stock' : '—')], ['Client', so ? <EndClient so={so} /> : '—'],
     ['Delivery Date', fdate(p.deliveryDate)], ['Payment Terms', dash(p.paymentTerms)], ['PO Status', p.status ? String(p.status).replace(/^./, c => c.toUpperCase()) : '—'],
   ];
   const taxable = r.items.reduce((t, it) => t + it.taxable, 0);
@@ -210,7 +211,7 @@ export default function BetaPurchaseDues() {
   const rows = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inFy.filter(r => (showCleared || r.dues > 0.5)
-      && (!w.length || w.every(x => `${r.p.poNo || ''} ${r.p.vendorName || ''} ${vendorCode(r.p)} ${soMap[String(r.p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(r.p.linkedSalesOrderId)]?.customerName || ''} ${r.items.map(it => it.name).join(' ')} ${DOT[r.pay][2]}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.p.poNo || ''} ${r.p.vendorName || ''} ${vendorCode(r.p)} ${soMap[String(r.p.linkedSalesOrderId)]?.orderNo || ''} ${soMap[String(r.p.linkedSalesOrderId)]?.customerName || ''}${viaWords(soMap[String(r.p.linkedSalesOrderId)])} ${r.items.map(it => it.name).join(' ')} ${DOT[r.pay][2]}`.toLowerCase().includes(x))));
   }, [inFy, q, showCleared, soMap]);
   const sum = k => rows.reduce((s, r) => s + r[k], 0);
   const sel = rows.find(r => String(r.p.orderId) === selId) || null;
@@ -234,7 +235,7 @@ export default function BetaPurchaseDues() {
     filter: list !== rows ? `${list.length} selected PO${list.length === 1 ? '' : 's'}` : [fySel.length ? [...fySel].sort().reverse().map(k => `FY ${String(k).slice(2)}-${String(+k + 1).slice(2)}`).join(', ') : 'All FY', showCleared ? 'incl. cleared' : 'with dues only', q.trim() && `“${q.trim()}”`].filter(Boolean).join(' · '),
     rows: list.map(r => { const so = soMap[String(r.p.linkedSalesOrderId)]; return {
       no: String(r.p.poNo || r.p.poNumber || r.p.orderId), date: fdate(r.p.poDate), party: r.p.vendorName || '—', code: vendorCode(r.p),
-      ref: so ? String(so.orderNo || '').trim() : (r.p.poType === 'Stock' ? 'Stock' : ''), refSub: so ? so.customerName || '' : '',
+      ref: so ? String(so.orderNo || '').trim() : (r.p.poType === 'Stock' ? 'Stock' : ''), refSub: so ? endLabel(so) : '',
       items: r.items.map(it => ({ name: it.name, qty: `${num(it.qty)}${it.unit ? ` ${it.unit}` : ''}`, rate: it.rate, taxable: it.taxable })),
       other: r.other, gst: r.gst, value: r.value, paid: r.paid, dues: r.dues, status: DOT[r.pay][2] }; }),
     stats: [['POs', list.length], ...[['PO value', 'value'], ['Paid', 'paid'], ['Dues', 'dues']].map(([h, k]) => [h, `₹ ${BIG.format(list.reduce((t, r) => t + r[k], 0))}`])],
@@ -302,7 +303,7 @@ export default function BetaPurchaseDues() {
                             <input type="checkbox" checked={picked.has(id)} onChange={() => togglePick(id)} aria-label={`Tick PO ${r.p.poNo || id} to print`} />
                           </td>
                           <td rowSpan={span} className="top no">{so ? so.orderNo : <span className="mut">—</span>}</td>
-                          <td rowSpan={span} className="top">{dash(so?.customerName)}</td>
+                          <td rowSpan={span} className="top">{so ? <EndClient so={so} /> : <span className="mut">—</span>}</td>
                           <td rowSpan={span} className="top cl">{dash(r.p.vendorName)}<VCode c={vendorCode(r.p)} /></td>
                           <td rowSpan={span} className="top nw">{fdate(r.p.poDate)}</td>
                           <td rowSpan={span} className="top" style={{ fontWeight: 700, color: '#03444f' }}>{r.p.poNo || r.p.poNumber || r.p.orderId}</td>

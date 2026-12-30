@@ -14,6 +14,7 @@ import { printSalesBill, billFull } from './BetaSalesPrint';
 import { printDC, dcsOfBill, printMerged } from './BetaDCPrint';
 import { ewayOfBill, ewayOfDc, printEwayOnly } from './BetaEwayPrint';
 import { printChoose, printBusyStart, printBusyDone } from '../../printBusy';
+import { EndClient, viaWords, viaOf } from './endClient';
 import SalesBillForm, { SB_FORM_CSS, billingOf, cnsByOrderOf, n, num, money, fdate, dash, attachUrl } from './BetaSalesBill';
 
 const TEAL = '#03444f';
@@ -309,7 +310,7 @@ function BillList({ bills, soMap, companyId, q, setQ, onEdit, onPdf, onPrint, on
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(b => (!fySel.length || fySel.includes(fyOf(b.billDate)))
-      && (!w.length || w.every(x => `${b.billNo} ${b.billId} ${b.partyName} ${b.orderNo} ${soMap[String(b.orderId)]?.customerPO || ''} ${b.ewayBillNo || ''} ${(b.items || []).map(i => i.description).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${b.billNo} ${b.billId} ${b.partyName}${viaWords(soMap[String(b.orderId)])} ${b.orderNo} ${soMap[String(b.orderId)]?.customerPO || ''} ${b.ewayBillNo || ''} ${(b.items || []).map(i => i.description).join(' ')}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap]);
   const sel = list.find(b => b.billId === selId) || null;
   const pdfOf = b => (b.attachments || []).find(a => /\.pdf$/i.test(a.fileName || a.name || ''));
@@ -374,7 +375,7 @@ function BillList({ bills, soMap, companyId, q, setQ, onEdit, onPdf, onPrint, on
               <tbody key={b.billId} className={`og${selId === b.billId ? ' sel' : ''}`} onClick={() => setSelId(b.billId)} onDoubleClick={() => { setSelId(b.billId); onEdit(b); }}
                 title="Click to select · double-click to edit" aria-selected={selId === b.billId}>
                 <tr>
-                  <td className="nw">{fdate(b.billDate)}</td><td className="bno">{b.billNo || b.billId}</td><td className="cl">{dash(b.partyName)}</td>
+                  <td className="nw">{fdate(b.billDate)}</td><td className="bno">{b.billNo || b.billId}</td><td className="cl">{viaOf(soMap[String(b.orderId)]) ? <EndClient so={soMap[String(b.orderId)]} /> : dash(b.partyName)}</td>
                   <td className="no">{dash(b.orderNo)}</td><td>{dash(so?.customerPO)}</td><td>{prods || <span className="mut">—</span>}</td>
                   <td className="r">{money(b.subTotal)}</td><td className="r">{money(b.totalGST)}</td><td className="r"><b>{money(b.grandTotal)}</b></td>
                   <td className="nw">{b.ewayBillNo ? b.ewayBillNo : <span className="mut">—</span>}</td>
@@ -406,7 +407,7 @@ function PendingList({ rows, loading, onBill, onBills, slot }) {
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inFy.filter(r => (showFull || r.state !== 'full')
-      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party} ${r.o.customerPO} ${r.lines.map(l => l.name).join(' ')} ${STATE[r.state][2]}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party}${viaWords(r.o)} ${r.o.customerPO} ${r.lines.map(l => l.name).join(' ')} ${STATE[r.state][2]}`.toLowerCase().includes(x))));
   }, [inFy, q, showFull]);
   const sel = list.find(r => String(r.o.orderId) === selId) || null;
   const sum = k => list.reduce((s, r) => s + r[k], 0);
@@ -448,7 +449,7 @@ function PendingList({ rows, loading, onBill, onBills, slot }) {
                         {i === 0 && <>
                           <td rowSpan={span} className="no">{r.o.orderNo || r.o.orderId}</td>
                           <td rowSpan={span} className="nw">{fdate(r.o.orderDate)}</td>
-                          <td rowSpan={span} className="cl">{dash(r.o.customerName || r.o.party)}</td>
+                          <td rowSpan={span} className="cl"><EndClient so={r.o} /></td>
                           <td rowSpan={span}>{dash(r.o.customerPO)}</td>
                         </>}
                         {l ? <>

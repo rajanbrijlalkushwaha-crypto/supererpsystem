@@ -452,9 +452,12 @@ router.get('/vendor-advance', (req, res) => {
    customer = the Prop firm and Customer PO = a Prop PO number. → { [orderId]: { endClient, fromCompany, fromSoNo, fromPoNo } } */
 const keyNo = v => low(v).replace(/[\s\-_/.]/g, '');
 router.get('/via', (req, res) => {
-  try {
-    const cid = tenant.cidNow(); const out = {};
-    const props = propsOf(cid); if (!props.length) return res.json(out);
+  try { res.json(viaMap(tenant.cidNow())); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+function viaMap(cid) {
+  {
+    const out = {};
+    const props = propsOf(cid); if (!props.length) return out;
     const sos = jstore.readAll('SalesOrder', cid);
     const byPo = {}; const propCos = props.map(p => ({ cid: p, co: readCo(p) }));
     propCos.forEach(({ cid: p, co }) => {
@@ -475,9 +478,9 @@ router.get('/via', (req, res) => {
       const hit = from && byPo[`${from.cid}|${keyNo(o.customerPO)}`];
       if (hit) out[String(o.orderId)] = hit;
     });
-    res.json(out);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+    return out;
+  }
+}
 
 /* GET /api/interco/tracking — every order with its chain across both companies */
 router.get('/tracking', (req, res) => {
@@ -767,4 +770,4 @@ router.post('/seen-change', (req, res) => {
   res.json({ success: true });
 });
 
-module.exports = { router, onPartnerBill, onPoApproved, onPoOff, cleanInterco, markDiverted, unmarkDiverted, settingsOf, livePartnerPoOf };
+module.exports = { router, viaMap, onPartnerBill, onPoApproved, onPoOff, cleanInterco, markDiverted, unmarkDiverted, settingsOf, livePartnerPoOf };

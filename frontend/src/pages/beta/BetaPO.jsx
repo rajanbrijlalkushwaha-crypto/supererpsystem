@@ -16,6 +16,7 @@ import POForm, { PO_OFF, poQtyOf, mfgOf, directOf, DIRECT_CAT, onSoLine, soItemN
 import { printPO } from './BetaPOPrint';
 import { printOrderPending } from './BetaCertPrint';
 import { vendorCode, VCode } from './vendorCode';
+import { endLabel } from './endClient';
 import { useEditing, sinceText } from '../../utils/editLock';
 const EDT_CSS = `.po-edt { display:inline-flex; align-items:center; gap:4px; margin-top:3px; padding:1px 7px; border-radius:9px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:10.5px; font-weight:700; white-space:nowrap; }
 .po-edw { display:flex; align-items:flex-start; gap:8px; margin:0 0 10px; padding:9px 12px; border-radius:8px; background:#FFFAEB; color:#B54708; border:1px solid #FEC84B; font-size:12.5px; }
@@ -298,7 +299,7 @@ function DirectBuy({ o, i, row, companyId, onClose, onSaved }) {
       <div className="db" role="dialog" aria-modal="true" aria-label="Bought directly" onKeyDown={e => { if (e.key === 'Escape' && !busy) onClose(); }}>
         <h2>Bought directly — no PO / bill</h2>
         <div className="bd">
-          <div className="info">Order <b>{o.orderNo || o.orderId}</b> · {o.customerName || o.party || ''}<br /><b>{name}</b> — order {num(n(it.qty))} {it.unit || ''}{x ? <>, still due <b>{num(x.due)}</b></> : null}</div>
+          <div className="info">Order <b>{o.orderNo || o.orderId}</b> · {endLabel(o)}<br /><b>{name}</b> — order {num(n(it.qty))} {it.unit || ''}{x ? <>, still due <b>{num(x.due)}</b></> : null}</div>
           <label>Date <i>*</i></label><input type="date" value={v.date} onChange={set('date')} disabled={busy} />
           <label>Seller name <i>*</i></label><input value={v.seller} onChange={set('seller')} disabled={busy} placeholder="Person / shop (unregistered — no GSTIN)" autoFocus />
           <label>Mobile</label><input value={v.mobile} onChange={set('mobile')} disabled={busy} inputMode="tel" />

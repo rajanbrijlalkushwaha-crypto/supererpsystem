@@ -20,6 +20,7 @@ import { lineTag } from './BetaPurchaseBill';
 import { printGrn, printList, esc } from './BetaPurchasePrint';
 import { fyLabel } from './BetaSales';
 import { vendorCode, withCode, VCode } from './vendorCode';
+import { EndClient, endName, endLabel, viaWords } from './endClient';
 
 const TABS = [{ key: 'create', label: 'Create GRN' }, { key: 'list', label: 'GRN List' }, { key: 'pending', label: 'Receipt Pending' }];
 const whereOf = g => (g.deliveryType === 'direct-client' ? `Direct to client${g.clientName ? `: ${g.clientName}` : ''}`
@@ -196,7 +197,7 @@ function GrnForm({ companyId, company, pos, poMap, soMap, vendors, bills, grns, 
             </td></tr>
             <tr><th>Vendor</th><td>{po ? <><b>{po.vendorName}</b>{vendorCode(po) && <span style={{ color: '#667085' }}> · Code {vendorCode(po)}</span>}</> : '—'}</td></tr>
             <tr><th>PO Date</th><td>{po ? fdate(po.poDate) : '—'}</td></tr>
-            <tr><th>Order / Client</th><td>{so ? `${so.orderNo} · ${so.customerName || ''}` : '—'}</td></tr>
+            <tr><th>Order / Client</th><td>{so ? <>{so.orderNo} · <EndClient so={so} /></> : '—'}</td></tr>
           </tbody></table>
         </div>
         <div className="sf-card">
@@ -215,12 +216,12 @@ function GrnForm({ companyId, company, pos, poMap, soMap, vendors, bills, grns, 
         <div style={{ padding: 10 }}>
           <div className="px-rad" role="radiogroup" aria-label="Received at">
             {radio('our-yard', 'Our factory / store', 'The vendor delivered to us')}
-            {radio('direct-client', 'Direct to client', so ? `Vendor sent it straight to ${so.customerName || 'the client'}` : 'Vendor sent it straight to the client')}
+            {radio('direct-client', 'Direct to client', so ? `Vendor sent it straight to ${endName(so) || 'the client'}` : 'Vendor sent it straight to the client')}
             {radio('to-vendor', 'Another vendor’s factory', 'Sent to another vendor, who sends it on to the client')}
           </div>
           <table className="sf-kv" style={{ marginTop: 10, border: '1px solid #DCE6E8' }}><tbody>
             {head.deliveryType === 'our-yard' && <tr><th>Location</th><td><input value={head.deliveryLocation} onChange={set('deliveryLocation')} placeholder={`e.g. Factory${company?.city ? `, ${company.city}` : ''}`} /></td></tr>}
-            {head.deliveryType === 'direct-client' && <tr><th>Client site</th><td>{so ? <><b>{so.customerName}</b>{[so.shipToName, so.shipToCity || so.customerCity].filter(Boolean).length ? <span style={{ color: '#667085' }}> · {[so.shipToName, so.shipToCity || so.customerCity].filter(Boolean).join(', ')}</span> : ''}</> : <span style={{ color: '#98A2B3' }}>This PO has no sales order</span>}</td></tr>}
+            {head.deliveryType === 'direct-client' && <tr><th>Client site</th><td>{so ? <><b>{endName(so)}</b>{[so.shipToName, so.shipToCity || so.customerCity].filter(Boolean).length ? <span style={{ color: '#667085' }}> · {[so.shipToName, so.shipToCity || so.customerCity].filter(Boolean).join(', ')}</span> : ''}</> : <span style={{ color: '#98A2B3' }}>This PO has no sales order</span>}</td></tr>}
             {head.deliveryType === 'to-vendor' && <>
               <tr><th>Vendor <i>*</i></th><td><select value={head.toVendorId} onChange={e => setHead(h => ({ ...h, toVendorId: e.target.value, toPoId: '' }))} className={tried && !toVendor ? 'bad' : ''}>
                 <option value="">Choose the vendor…</option>{otherVendors.map(v => <option key={v.vendorId} value={String(v.vendorId)}>{v.vendorName}{v.city ? ` · ${v.city}` : ''}</option>)}</select></td></tr>
@@ -295,7 +296,7 @@ function GrnList({ grns, poMap, soMap, companyId, company, user, slot, setNote, 
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(g => (!fySel.length || fySel.includes(fyOf(g.receiptDate)))
-      && (!w.length || w.every(x => `${g.grnNo || ''} ${g.vendorName || ''} ${g.poNo || ''} ${soOf(g)?.orderNo || g.orderNo || ''} ${g.clientName || soOf(g)?.customerName || ''} ${(g.items || []).map(i => i.itemName).join(' ')} ${whereOf(g)} ${g.dcNo || ''}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${g.grnNo || ''} ${g.vendorName || ''} ${g.poNo || ''} ${soOf(g)?.orderNo || g.orderNo || ''} ${g.clientName || soOf(g)?.customerName || ''}${viaWords(soOf(g))} ${(g.items || []).map(i => i.itemName).join(' ')} ${whereOf(g)} ${g.dcNo || ''}`.toLowerCase().includes(x))));
   }, [all, fySel, q, soMap, poMap]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(g => g._id === selId) || null;
   const fyText = fySel.length ? [...fySel].sort().reverse().map(fyLabel).join(', ') : 'All years';
@@ -304,7 +305,7 @@ function GrnList({ grns, poMap, soMap, companyId, company, user, slot, setNote, 
     title: 'GRN List', filter: [fyText, q.trim() && `Search: ${q.trim()}`].filter(Boolean).join('  |  '), company, user,
     cols: [['Date', 'c', '7%'], ['GRN No.', '', '9%'], ['Vendor', '', '12%'], ['PO No.', '', '10%'], ['Order No.', '', '8.5%'], ['Client', '', '12%'], ['Products', '', '20%'], ['Qty', 'r', '4.5%'], ['Received at', '', '11%'], ['Status', 'c', '6%']],
     rows: list.map(g => { const so = soOf(g), its = (g.items || []).filter(i => i && grnQtyOf(i) > 0);
-      const cells = [fdate(g.receiptDate), esc(g.grnNo || g._id), esc(withCode(g.vendorName, vendorCode(g, poMap[String(g.poId)]))), esc(g.poNo || ''), esc(so?.orderNo || g.orderNo || ''), esc(g.clientName || so?.customerName || ''),
+      const cells = [fdate(g.receiptDate), esc(g.grnNo || g._id), esc(withCode(g.vendorName, vendorCode(g, poMap[String(g.poId)]))), esc(g.poNo || ''), esc(so?.orderNo || g.orderNo || ''), esc(so ? endLabel(so) : g.clientName || ''),
         its.map(i => esc(i.itemName)).join('<br>'), its.map(i => num(grnQtyOf(i))).join('<br>'), esc(whereOf(g)), gone(g) ? 'Deleted' : g.source === 'dc' ? `DC ${esc(g.dcNo || '')}` : g._src === 'stock' ? 'Stock In' : 'GRN'];
       return gone(g) ? { html: `<tr class="gone">${cells.map(c => `<td>${c}</td>`).join('')}</tr>` } : cells; }),
   });
@@ -356,7 +357,7 @@ function GrnList({ grns, poMap, soMap, companyId, company, user, slot, setNote, 
               <tbody key={g._id} className={`og${selId === g._id ? ' sel' : ''}${gone(g) ? ' gone' : ''}`} onClick={() => setSelId(g._id)} onDoubleClick={() => { setSelId(g._id); if (canChange(g)) onEdit(g); }} title={why(g) || 'Click to select · double-click to edit'}>
                 <tr>
                   <td className="nw">{fdate(g.receiptDate)}</td><td className="bno">{g.grnNo || g._id}</td><td className="cl">{dash(g.vendorName)}<VCode c={vendorCode(g, poMap[String(g.poId)])} /></td>
-                  <td className="no">{dash(g.poNo)}</td><td className="no">{dash(so?.orderNo || g.orderNo)}</td><td>{dash(g.clientName || so?.customerName)}</td>
+                  <td className="no">{dash(g.poNo)}</td><td className="no">{dash(so?.orderNo || g.orderNo)}</td><td>{so ? <EndClient so={so} /> : dash(g.clientName)}</td>
                   <td>{its.length ? its.map((i, k) => <div key={k} className="gl">{i.itemName}</div>) : <span className="mut">—</span>}</td>
                   <td className="r">{its.map((i, k) => <div key={k} className="gl">{num(grnQtyOf(i))}{i.unit ? <span className="mut"> {i.unit}</span> : null}</div>)}</td>
                   <td>{whereOf(g)}{g.toPoNo ? <span className="mut"> · PO {g.toPoNo}</span> : ''}</td>
@@ -387,7 +388,7 @@ function ReceiptPending({ pos, soMap, bills, grns, loading, slot, company, user,
   const rows = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return rowsAll.filter(r => (!fySel.length || fySel.includes(fyOf(r.po.poDate))) && (all || r.lines.some(l => l.toReceive > 0))
-      && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''}${viaWords(r.so)} ${r.lines.map(l => l.name).join(' ')}`.toLowerCase().includes(x))));
   }, [rowsAll, fySel, all, q]);
   const sel = rows.find(r => String(r.po.orderId) === selId) || null;
   const left = rows.reduce((s, r) => s + r.lines.filter(l => l.toReceive > 0).length, 0);
@@ -395,7 +396,7 @@ function ReceiptPending({ pos, soMap, bills, grns, loading, slot, company, user,
     title: 'Receipt Pending', company, user,
     filter: [fySel.length ? [...fySel].sort().reverse().map(fyLabel).join(', ') : 'All years', all ? 'incl. fully received' : 'left to receive', q.trim() && `Search: ${q.trim()}`].filter(Boolean).join('  |  '),
     cols: [['Order No.', '', '8.5%'], ['Client', '', '12%'], ['Vendor', '', '12%'], ['PO No.', '', '10%'], ['PO Date', 'c', '6.5%'], ['Due Date', 'c', '6.5%'], ['Product', '', '19%'], ['PO Qty', 'r', '5.5%'], ['Received', 'r', '6%'], ['Left', 'r', '5.5%'], ['Billed', 'r', '5.5%']],
-    rows: rows.flatMap(r => r.lines.filter(l => all || l.toReceive > 0).map((l, i) => [i ? '' : esc(r.so?.orderNo || ''), i ? '' : esc(r.so?.customerName || ''), i ? '' : esc(withCode(r.po.vendorName, vendorCode(r.po))), i ? '' : esc(r.po.poNo || ''), i ? '' : fdate(r.po.poDate),
+    rows: rows.flatMap(r => r.lines.filter(l => all || l.toReceive > 0).map((l, i) => [i ? '' : esc(r.so?.orderNo || ''), i ? '' : esc(endLabel(r.so)), i ? '' : esc(withCode(r.po.vendorName, vendorCode(r.po))), i ? '' : esc(r.po.poNo || ''), i ? '' : fdate(r.po.poDate),
       fdate(l.it?.dueDate || r.po.deliveryDate), esc(l.name), `${num(l.qty)} ${esc(l.unit)}`, num(l.received), `<b>${num(l.toReceive)}</b>`, num(l.billed)])),
   });
 
@@ -431,7 +432,7 @@ function ReceiptPending({ pos, soMap, bills, grns, loading, slot, company, user,
                 {lines.map((l, i) => (
                   <tr key={i}>
                     {i === 0 && <>
-                      <td rowSpan={span} className="no">{dash(r.so?.orderNo)}</td><td rowSpan={span}>{dash(r.so?.customerName)}</td>
+                      <td rowSpan={span} className="no">{dash(r.so?.orderNo)}</td><td rowSpan={span}>{r.so ? <EndClient so={r.so} /> : '—'}</td>
                       <td rowSpan={span} className="cl">{dash(r.po.vendorName)}<VCode c={vendorCode(r.po)} /></td><td rowSpan={span} className="no">{r.po.poNo || r.po.orderId}</td>
                       <td rowSpan={span} className="nw">{fdate(r.po.poDate)}</td>
                     </>}

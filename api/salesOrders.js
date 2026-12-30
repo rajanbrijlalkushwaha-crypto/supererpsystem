@@ -85,7 +85,10 @@ const toRow = r => {
 router.get('/', async (req, res) => {
   try {
     if (!db.connected) {
-      return res.json(jstore.readAll('SalesOrder', req.query.companyId));
+      const list = jstore.readAll('SalesOrder', req.query.companyId);
+      // orders that are Prop's (we are its Partnership): _via = the end client, for the screens only
+      let via = {}; try { via = require('./interco').viaMap(req.query.companyId) || {}; } catch { via = {}; }
+      return res.json(Object.keys(via).length ? list.map(o => (via[String(o.orderId)] ? { ...o, _via: via[String(o.orderId)] } : o)) : list);
     }
     const [rows] = await db.query(
       'SELECT id, status, order_no, order_date, customer_name, customer_po, grand_total, data, created_at, updated_at FROM sales_orders WHERE company_id = ? ORDER BY id DESC',
@@ -230,6 +233,7 @@ const terms = t => { const o = {}; TERM_KEYS.forEach(k => { const v = String((t 
 router.post('/', soUploadFields, async (req, res) => {
   try {
     const b = req.body;
+    delete b._via;   // the end client shown on screens — never saved
     const companyId = req.query.companyId || (Array.isArray(b.companyId) ? b.companyId[0] : b.companyId);
     const status0   = Array.isArray(b.status) ? b.status[0] : (b.status || 'draft');
     const status    = isApprovedStatus(status0) ? 'pending' : status0;   // a new order is approved by another user
@@ -341,6 +345,7 @@ router.put('/:orderId', soUploadFields, async (req, res) => {
   try {
     const { orderId } = req.params;
     const b = req.body;
+    delete b._via;   // the end client shown on screens — never saved
     const companyId = req.query.companyId || (Array.isArray(b.companyId) ? b.companyId[0] : b.companyId);
 
     let ex;

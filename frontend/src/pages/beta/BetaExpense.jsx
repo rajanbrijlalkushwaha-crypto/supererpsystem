@@ -18,6 +18,7 @@ import { printDepList, printVoucher, inWords, dmy } from './BetaCertPrint';
 import { ACC_CSS, amt, r2, today, words, hit, Pill, Picker, AttachBox, uploadAttach, loadLedgerGroups } from './BetaAccKit';
 import { vendorCode, withCode, VCode } from './vendorCode';
 import { soLines, soItemName, DIRECT_CAT } from './BetaPOForm';
+import { EndClient, endLabel, viaWords } from './endClient';
 
 const GST_RATES = ['0', '5', '12', '18', '28'];
 const RCM_RATES = ['5', '12', '18', '28'];
@@ -132,8 +133,9 @@ function ExpenseList({ rows, orders = [], company, user, slot, companyId, onEdit
   useClearSel(ask ? null : selId, setSelId, '.sb-t tbody tr, .sb-tools, .sb-ask, .cpv-ov, .ac-seg');
   const w = words(q);
   const all = rows || [];
+  const soOfE = e => (e.soId && orders.find(o => String(o.orderId) === String(e.soId))) || null;   // its order — Prop's orders show the end client
   const list = useMemo(() => all.filter(e => (!kind || kindOf(e) === kind) && (!st || (st === 'pending' ? isPending(e) : e.status === st))
-    && hit(`EXP-${e.expenseId} ${e.description} ${e.expenseCategory} ${e.category} ${partyOf(e)} ${e.orderNo} ${e.clientName} ${e.invoiceNo} ${e.notes}`, w))
+    && hit(`EXP-${e.expenseId} ${e.description} ${e.expenseCategory} ${e.category} ${partyOf(e)} ${e.orderNo} ${e.clientName}${viaWords(soOfE(e))} ${e.invoiceNo} ${e.notes}`, w))
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.expenseId - a.expenseId), [all, kind, st, w.join(' ')]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(e => e.expenseId === selId) || null;
   const canEdit = can(user, 'accExpense', 'edit'), canDel = can(user, 'accExpense', 'delete'), canAppr = can(user, 'accExpense', 'approve');
@@ -187,7 +189,7 @@ function ExpenseList({ rows, orders = [], company, user, slot, companyId, onEdit
                     <td className="d">{dmy(e.date)}</td><td>{KINDS[kindOf(e)].label}</td><td>{e.expenseCategory || e.category}</td>
                     <td>{e.description || '—'}{e.notes && <span className="sm">{e.notes}</span>}</td>
                     <td>{partyOf(e) || '—'}<VCode c={codeOf(e)} />{e.partyGstin && <span className="sm mono">{e.partyGstin}</span>}</td>
-                    <td className="mono">{e.orderNo || '—'}{e.clientName && <span className="sm">{e.clientName}</span>}</td>
+                    <td className="mono">{e.orderNo || '—'}{soOfE(e) ? <span className="sm" style={{ fontFamily: 'inherit' }}><EndClient so={soOfE(e)} /></span> : e.clientName && <span className="sm">{e.clientName}</span>}</td>
                     <td className="mono">{e.invoiceNo || '—'}</td>
                     <td className="r b d">{amt(e.grandTotal || e.amount)}{Number(e.taxRate) > 0 && <span className="sm">incl. {e.taxRate}% GST</span>}{e.rcm && <span className="sm" style={{ color: '#B54708' }}>RCM {e.rcmRate}% · ₹ {amt(rcmTaxOf(e))}</span>}</td>
                     <td><Pill s={e.status} /></td>
@@ -223,9 +225,9 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
   const toggleRcm = on => { setV(o => ({ ...o, rcm: on, gst: on ? '0' : o.gst, rcmRate: on && !o.rcm ? rcmRateFor(o.category) : o.rcmRate })); setMsg(null); };
   const so = orders.find(o => String(o.orderId) === v.soId) || null;
   const soGroups = useMemo(() => [{ group: 'Sales orders', items: [...orders].sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')))
-    .map(o => ({ key: String(o.orderId), label: `${String(o.orderNo || o.orderId).trim()} — ${o.customerName || o.clientName || ''}`, sub: o.customerPO ? `PO ${o.customerPO}` : '' })) }], [orders]);
+    .map(o => ({ key: String(o.orderId), label: `${String(o.orderNo || o.orderId).trim()} — ${endLabel(o)}`, sub: o.customerPO ? `PO ${o.customerPO}` : '' })) }], [orders]);
   const vendorGroups = useMemo(() => [{ group: 'Vendors', items: lg.vendors.map(x => ({ key: String(x.vendorId), label: x.vendorName || x.companyName || '', sub: x.city || '' })).filter(x => x.label) }], [lg.vendors]);
-  const soLabel = so ? `${String(so.orderNo || so.orderId).trim()} — ${so.customerName || so.clientName || ''}` : (v.soId && e0.orderNo ? `${e0.orderNo} — ${e0.clientName || ''}` : '');
+  const soLabel = so ? `${String(so.orderNo || so.orderId).trim()} — ${endLabel(so)}` : (v.soId && e0.orderNo ? `${e0.orderNo} — ${e0.clientName || ''}` : '');
   const switchKind = k => { setV(o => ({ ...o, kind: k, category: '', pGstin: '', pAddress: '', pPhone: '', pKind: '' })); setMsg(null); };
   const fillParty = (raw, kind) => { const i = infoOf(raw); setV(x => ({ ...x, pGstin: i.gstin, pAddress: i.address, pPhone: i.phone, pKind: kind, empId: kind === 'employee' ? String(raw?.id || raw?.employeeId || '') : '' })); };
   /* a party typed by hand (not in any list — e.g. an unregistered shop): no GSTIN, kind 'other' */
@@ -332,7 +334,7 @@ function ExpenseForm({ companyId, edit, orders, onSaved, onCancel }) {
           {v.kind === 'office' ? <div className="sf-empty">Office expense — not tied to an order.</div> : !so ? <div className="sf-empty">{v.kind === 'order' ? 'Pick the sales order above.' : 'No order — optional for a manufacturing expense.'}</div> : (
             <table className="sf-kv"><tbody>
               <tr><th>Order</th><td><b>{String(so.orderNo || so.orderId).trim()}</b>{so.orderDate ? ` · ${dmy(so.orderDate)}` : ''}</td></tr>
-              <tr><th>Client</th><td><b>{so.customerName || so.clientName}</b></td></tr>
+              <tr><th>Client</th><td><EndClient so={so} /></td></tr>
               <tr><th>Address</th><td>{cl.address || '—'}</td></tr>
               <tr><th>GSTIN</th><td className="mono">{cl.gstin || '—'}</td></tr>
               <tr><th>Client PO</th><td>{so.customerPO || '—'}{so.poDate ? ` · ${dmy(so.poDate)}` : ''}</td></tr>

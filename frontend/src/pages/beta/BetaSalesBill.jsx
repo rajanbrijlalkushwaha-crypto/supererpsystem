@@ -15,6 +15,7 @@ import { addonsOf, addonFill } from './BetaDispatch';
 import { addonOwner } from './addonLink';
 import { sitesOf, siteLines, siteAddr, SitePicker } from './deliverySites';
 import { GSTIN_CHECK } from '../../utils/gstin';
+import { EndClient, endLabel, viaWords } from './endClient';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -458,7 +459,7 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
       <td className={`r ${x.left > 0 ? 'pend' : 'done'}`}>{x.left > 0 ? num(x.left) : '✓'}</td>
       <td className="r now first"><input className="sf-q" inputMode="decimal" value={aq[x.i] ?? ''} placeholder="0" disabled={x.left <= 0 && !n(aq[x.i])}
         onChange={e => { const v = e.target.value.replace(/[^\d.]/g, ''); aqTyped.current.add(x.i); setAq(y => ({ ...y, [x.i]: v })); }} aria-label={`Bill qty for add-on ${x.a.description}`} /></td>
-      <td colSpan={5} className="now aoinc">Included in the product price — printed with no value</td>
+      <td className="now aoinc" title="Included in the product price — printed with no value">Included</td><td className="now" /><td className="now" /><td className="now" /><td className="now" />
     </tr>
   );
   const billAddons = ads.filter(x => n(aq[x.i]) > 0).map(x => ({ addonIdx: x.i, description: x.a.description, category: x.a.category || '', remarks: x.a.remarks || '', unit: x.a.unit || 'NOS', qty: n(aq[x.i]), forItemIdx: forIdx(x.a) }));
@@ -755,12 +756,12 @@ export default function SalesBillForm({ companyId, company, rows, billsByOrder, 
           <table className="sf-kv"><tbody>
             <tr><th>Order No. <i>*</i></th><td>
               <div className="sf-srch">
-                <input readOnly value={order ? `${order.orderNo || order.orderId} · ${order.customerName || order.party || ''}` : orderId ? 'Loading…' : ''} placeholder="Click to pick the sales order"
+                <input readOnly value={order ? `${order.orderNo || order.orderId} · ${endLabel(order)}` : orderId ? 'Loading…' : ''} placeholder="Click to pick the sales order"
                   onClick={() => !editBill && setPicker({ q: '' })} className={tried && !orderId ? 'bad' : ''} disabled={!!editBill} />
                 <button type="button" className="sf-sbtn" onClick={() => setPicker({ q: '' })} disabled={!!editBill} aria-label="Pick sales order"><Svg name="search" size={14} /></button>
               </div>
             </td></tr>
-            <tr><th>Client</th><td>{order ? dash(order.customerName || order.party) : '—'}</td></tr>
+            <tr><th>Client</th><td>{order ? <EndClient so={order} /> : '—'}</td></tr>
             <tr><th>Client PO</th><td>{order ? <>{dash(order.customerPO)}{order.poDate ? <span style={{ color: '#667085' }}> · {fdate(order.poDate)}</span> : ''}</> : '—'}</td></tr>
             <tr><th>GSTIN · Tax</th><td>{order ? <>{dash(order.customerGstin || order.partyGstin)} &nbsp;<span className={`sf-tag ${intra ? 'intra' : 'inter'}`}>{intra ? 'CGST + SGST' : 'IGST'}</span></> : '—'}</td></tr>
             <tr><th>Order Value</th><td className="r">{bl ? `₹ ${amt(bl.value)}` : '—'}</td></tr>
@@ -994,7 +995,7 @@ function OrderPicker({ rows, q0 = '', note, onPick, onClose }) {
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter(r => (all || r.state !== 'full')
-      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.orderId} ${r.o.customerName || r.o.party} ${r.o.customerPO} ${r.o.customerGstin || ''}`.toLowerCase().includes(x)))).slice(0, 300);
+      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.orderId} ${r.o.customerName || r.o.party}${viaWords(r.o)} ${r.o.customerPO} ${r.o.customerGstin || ''}`.toLowerCase().includes(x)))).slice(0, 300);
   }, [rows, q, all]);
   useEffect(() => setSel(0), [q, all]);
   useEffect(() => { listRef.current?.querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
@@ -1018,7 +1019,7 @@ function OrderPicker({ rows, q0 = '', note, onPick, onClose }) {
             <thead><tr><th>Order No.</th><th>Date</th><th>Client</th><th>Client PO</th><th className="r">Order Value</th><th className="r">Billed</th><th className="r">To Bill</th><th className="c">Bills</th></tr></thead>
             <tbody>{list.length ? list.map((r, i) => (
               <tr key={r.o.orderId} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => onPick(r)}>
-                <td className="sf-no">{r.o.orderNo || r.o.orderId}</td><td>{fdate(r.o.orderDate)}</td><td>{dash(r.o.customerName || r.o.party)}</td>
+                <td className="sf-no">{r.o.orderNo || r.o.orderId}</td><td>{fdate(r.o.orderDate)}</td><td><EndClient so={r.o} /></td>
                 <td>{dash(r.o.customerPO)}</td><td className="r">{amt(r.value)}</td><td className="r">{amt(r.billedAmt)}</td>
                 <td className="r" style={{ fontWeight: 700, color: r.toBill > 0 ? '#B54708' : '#067647' }}>{amt(r.toBill)}</td><td className="c">{r.bills.length || '—'}</td>
               </tr>

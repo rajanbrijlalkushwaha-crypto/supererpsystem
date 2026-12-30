@@ -242,10 +242,10 @@ ${withValue ? `<table>
   <tbody>
     ${seq.map(x => {
       if (x.m) return `<tr class="it"><td class="c">${x.no}</td><td>${miscName(x.m)}</td><td></td>
-      <td class="c">${QTY.format(n(x.m.qty))}</td><td class="c">${esc(x.m.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Free of cost</td></tr>`;
+      <td class="c">${QTY.format(n(x.m.qty))}</td><td class="c">${esc(x.m.unit || '')}</td><td class="c inc">Free of cost</td>${'<td></td>'.repeat(intra ? 5 : 4)}</tr>`;
       if (x.a) {
         return `<tr class="it${x.sub ? ' sub' : ''}"><td class="c">${x.no}</td><td>${aoName(x)}</td><td></td>
-      <td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td><td colspan="${intra ? 6 : 5}" class="c inc">Included</td></tr>`;
+      <td class="c">${QTY.format(n(x.a.qty))}</td><td class="c">${esc(x.a.unit || '')}</td><td class="c inc">Included</td>${'<td></td>'.repeat(intra ? 5 : 4)}</tr>`;
       }
       const { it, t, g } = lines[x.k];
       return `<tr class="it"><td class="c">${x.no}</td><td><b>${esc(it.description || it.itemName || '')}</b></td><td class="c">${esc(String(it.hsnCode || '').trim())}</td>

@@ -13,6 +13,7 @@ import { useCompany } from '../../context/CompanyContext';
 import { Svg } from '../../components/ui/Icon';
 import { isAppMode } from '../../appBridge';
 import OrderPipeline from './BetaDashPipeline';
+import { endLabel } from './endClient';
 
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
 const TEAL = '#03444f';
@@ -266,7 +267,7 @@ export default function BetaDashboard() {
       ...purch.map(b => ({ k: 'Purchase bill', c: C_OUT, no: b.vendorBillNo || b.billNo, who: b.partyName, amt: num(b.grandTotal), d: bd(b), to: '/beta/purchase-bill' })),
       ...rec.map(p => ({ k: 'Receipt', c: C_IN, no: p.referenceNo || `#${p.paymentId}`, who: p.entityName || p.party, amt: num(p.amount), d: pd(p), to: '/beta/account/receipt' })),
       ...out.map(p => ({ k: 'Payment', c: C_OUT, no: p.referenceNo || `#${p.paymentId}`, who: p.entityName || p.party, amt: num(p.amount), d: pd(p), to: '/beta/account/payment' })),
-      ...soLive.map(o => ({ k: 'Sales order', c: TEAL, no: o.orderNo || o.orderId, who: o.customerName || o.clientName, amt: soVal(o), d: od(o), to: '/beta/order' })),
+      ...soLive.map(o => ({ k: 'Sales order', c: TEAL, no: o.orderNo || o.orderId, who: endLabel(o), amt: soVal(o), d: od(o), to: '/beta/order' })),
     ].filter(r => r.d && !isNaN(new Date(r.d))).sort((x, y) => String(y.d).localeCompare(String(x.d))).slice(0, 7);
 
     const years = new Set([curFy]); [...sales, ...purch].forEach(b => { const yy = fyOf(bd(b)); if (yy) years.add(yy); });

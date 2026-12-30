@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { num, fdate, dash } from './BetaSalesBill';
 import { vendorCode, VCode } from './vendorCode';
+import { EndClient, viaWords } from './endClient';
 
 export const PX_CSS = `
 .px-tag { display:inline-block; padding:1px 7px; border-radius:99px; font-size:10.5px; font-weight:700; white-space:nowrap; }
@@ -48,7 +49,7 @@ export function POPicker({ rows, title, leftLabel, onPick, onClose }) {
   useEffect(() => { inRef.current?.focus(); }, []);
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return rows.filter(r => (all || r.left > 0) && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.orderId} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''} ${(r.po.items || []).map(i => i && (i.itemName || i.description)).join(' ')}`.toLowerCase().includes(x)))).slice(0, 300);
+    return rows.filter(r => (all || r.left > 0) && (!w.length || w.every(x => `${r.po.poNo || ''} ${r.po.orderId} ${r.po.vendorName || ''} ${r.so?.orderNo || ''} ${r.so?.customerName || ''}${viaWords(r.so)} ${(r.po.items || []).map(i => i && (i.itemName || i.description)).join(' ')}`.toLowerCase().includes(x)))).slice(0, 300);
   }, [rows, q, all]);
   useEffect(() => setSel(0), [q, all]);
   useEffect(() => { listRef.current?.querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);
@@ -72,7 +73,7 @@ export function POPicker({ rows, title, leftLabel, onPick, onClose }) {
             <tbody>{list.length ? list.map((r, i) => (
               <tr key={r.po.orderId} className={i === sel ? 'sel' : ''} onMouseEnter={() => setSel(i)} onClick={() => onPick(r)}>
                 <td className="sf-no">{r.po.poNo || r.po.orderId}</td><td>{fdate(r.po.poDate)}</td><td>{dash(r.po.vendorName)}<VCode c={vendorCode(r.po)} /></td>
-                <td>{dash(r.so?.orderNo)}</td><td>{dash(r.so?.customerName)}</td>
+                <td>{dash(r.so?.orderNo)}</td><td>{r.so ? <EndClient so={r.so} /> : '—'}</td>
                 <td>{(r.po.items || []).filter(it => it && (it.itemName || it.description)).map(it => it.itemName || it.description).join('; ')}</td>
                 <td className="r">{num(r.qty)}</td>
                 <td className="r" style={{ fontWeight: 700, color: r.left > 0 ? '#B54708' : '#067647' }}>{r.left > 0 ? num(r.left) : '✓'}</td>

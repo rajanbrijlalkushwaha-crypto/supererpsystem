@@ -8,6 +8,7 @@ import { withAddons } from './addonLink';
 import { withLatestClient, latestClientPatch } from '../../utils/latestClient';
 import { Svg } from '../../components/ui/Icon';
 import DpExtension, { DpTag } from './dpExtension';
+import { EndClient, endLabel } from './endClient';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -201,7 +202,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
         <div className="ov-hd">
           <span className="ov-st" style={{ background: st[1] }}>{st[0]}</span>
           <h2>{o.orderNo || `SO ${o.orderId}`}</h2>
-          <span className="sub">SO ID {o.orderId} · {o.customerName || o.party || '—'}</span>
+          <span className="sub">SO ID {o.orderId} · {endLabel(o) || '—'}</span>
           <button type="button" className="ov-btn" onClick={onEdit} disabled={busy || cancelled || cancelAsked} title={cancelled ? 'A cancelled order cannot be edited' : cancelAsked ? 'A cancel request is waiting for approval' : 'Edit this order'}><Svg name="settings" size={14} />Edit</button>
           <button type="button" className="ov-btn" onClick={doPrint} disabled={printing}><Svg name="file" size={14} />{printing ? 'Preparing…' : 'Print'}</button>
           <button type="button" className="ov-btn warn" onClick={() => { setReason(''); setAsk(true); }} disabled={busy || cancelled || cancelAsked} title={cancelAsked ? 'Waiting for approval' : 'Ask to cancel — another user approves it'}>{cancelled ? 'Cancelled' : cancelAsked ? 'Cancel requested' : 'Cancel Order'}</button>
@@ -223,7 +224,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
             <div className="ov-card">
               {head('user', 'Client Details')}
               <table className="ov-kv"><tbody>
-                <tr><th>Client</th><td colSpan={3}><b>{dash(o.customerName || o.party)}</b></td></tr>
+                <tr><th>Client</th><td colSpan={3}><EndClient so={o} /></td></tr>
                 <tr><th>Client ID</th><td>{dash(o.customerCode)}</td><th>GSTIN</th><td className="mono">{dash(o.customerGstin)}</td></tr>
                 <tr><th>Contact Person</th><td>{dash(o.contactPerson)}</td><th>Mobile</th><td>{dash(o.mobile)}</td></tr>
                 <tr><th>Email</th><td colSpan={3}>{dash(o.email)}</td></tr>
@@ -278,7 +279,7 @@ export default function OrderPopup({ order, companyId, company, onClose, onEdit,
                         <td colSpan={4}><span className="ov-aon">{r.sub ? '↳ ' : ''}<b>{x.description}</b><span className="ov-tag">Add-on{x.category ? ` · ${x.category}` : ''}</span>{!r.sub && <span className="ov-tag">With the order</span>}</span>
                           {x.remarks ? <div className="ov-aor">{x.remarks}</div> : null}</td>
                         <td className="r">{n(x.qty)}</td><td>{dash(x.unit)}</td>
-                        <td className="r" colSpan={4}>{x.includedInPrice === false ? 'Not in price' : 'Included in price'}</td>
+                        <td className="r" title={x.includedInPrice === false ? 'Not in price' : 'Included in price'}><i>{x.includedInPrice === false ? 'Not in price' : 'Included'}</i></td><td /><td /><td />
                       </tr>
                     );
                   }

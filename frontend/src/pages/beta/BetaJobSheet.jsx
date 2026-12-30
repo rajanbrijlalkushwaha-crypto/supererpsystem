@@ -19,6 +19,7 @@ import { printJobSheet } from './BetaMfgPrint';
 import { useMfg, rawStock, bomFor, bomNeed } from './BetaMfgLib';
 import { poQtyOf } from './BetaPOForm';
 import { LocationForm, LocationList, locAddress } from './BetaMfgLocation';
+import { EndClient, endLabel, viaWords } from './endClient';
 
 const ST = [['pending', 'Draft', '#F2F4F7', '#475467'], ['submitted', 'Submitted', '#EFF8FF', '#175CD3'], ['approved', 'Approved', '#F0F9FF', '#026AA2'],
   ['in-progress', 'In progress', '#FFFAEB', '#B54708'], ['completed', 'Completed', '#ECFDF3', '#067647'], ['rejected', 'Rejected', '#FEF3F2', '#B42318'], ['cancelled', 'Cancelled', '#F2F4F7', '#98A2B3']];
@@ -113,12 +114,13 @@ export default function BetaJobSheet() {
             onAdd={() => { setNote(null); setLocEdit('new'); }} onEdit={l => { setNote(null); setLocEdit(l); }} onChanged={t => { setLocReload(x => x + 1); setNote(t); }} />)
       : cur === 'create'
         ? <div className="sb-body"><JobForm key={editing ? editing.id : 'new'} companyId={companyId} edit={editing} orders={orders} locations={locations} onLocAdded={() => setLocReload(x => x + 1)} canAddLoc={locCan('create')} jobs={rows || []} pos={pos} mfg={mfg} onCancel={() => go('list')} onSaved={t => { setReload(x => x + 1); setNote(t); go('list'); }} /></div>
-        : <JobList rows={rows} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={j => { setNote(null); setEditing(j); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
+        : <JobList rows={rows} orders={orders} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={j => { setNote(null); setEditing(j); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
     </div>
   );
 }
 
-function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
+function JobList({ rows, orders = [], company, user, slot, companyId, onEdit, onChanged }) {
+  const soOfJ = j => (j.soId && orders.find(o => String(o.orderId) === String(j.soId))) || null;   // its order — Prop's orders show the end client
   const navigate = useNavigate();
   const [qs, setQ] = useState('');
   const [st, setSt] = useState('');   // All jobs by default
@@ -130,7 +132,7 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
   const w = words(qs);
   const all = rows || [];
   const list = useMemo(() => all.filter(j => (st === 'open' ? !['completed', 'cancelled', 'rejected'].includes(j.status) : st === 'overdue' ? overdue(j) : !st || j.status === st)
-    && hit(`${j.jobNo} ${j.soNumber} ${j.customerName} ${j.locationName} ${(j.outputItems || []).map(i => i.itemName).join(' ')} ${j.itemName} ${(j.bom || []).map(b => b.material).join(' ')} ${j.notes}`, w))
+    && hit(`${j.jobNo} ${j.soNumber} ${j.customerName}${viaWords(soOfJ(j))} ${j.locationName} ${(j.outputItems || []).map(i => i.itemName).join(' ')} ${j.itemName} ${(j.bom || []).map(b => b.material).join(' ')} ${j.notes}`, w))
     .sort((a, b) => (b.id || 0) - (a.id || 0)), [all, st, w.join(' ')]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(j => j.id === selId) || null;
   const canEdit = can(user, 'jobSheets', 'edit'), canDel = can(user, 'jobSheets', 'delete'), canAppr = can(user, 'jobSheets', 'approve') || can(user, 'mfgOrders', 'edit') || user?.role === 'admin';
@@ -204,7 +206,7 @@ function JobList({ rows, company, user, slot, companyId, onEdit, onChanged }) {
                   <tr key={j.id} className={selId === j.id ? 'sel' : ''} onClick={() => setSelId(j.id)} onDoubleClick={() => canEdit && onEdit(j)} style={{ cursor: 'pointer' }}>
                     <td className="r">{i + 1}</td>
                     <td><b className="mono">{j.jobNo}</b><span className="sm">{dmy(j.createdAt)}</span></td>
-                    <td className="mono">{j.soNumber || '—'}</td><td className="b">{j.customerName || '—'}</td>
+                    <td className="mono">{j.soNumber || '—'}</td><td className="b">{soOfJ(j) ? <EndClient so={soOfJ(j)} /> : j.customerName || '—'}</td>
                     <td>{(j.outputItems || []).length ? j.outputItems.map((it, k) => <span key={k} className="sm" style={{ color: '#101828' }}>{it.itemName} <b>× {q(mfgQty(it))} {it.uom || ''}</b></span>) : j.itemName}{(j.bom || []).length > 0 && <span className="sm">{j.bom.length} material(s)</span>}</td>
                     <td><b>{q(done)}</b> / {q(need)}<div className="js-bar"><i style={{ width: `${need ? Math.min(100, done / need * 100) : 0}%` }} /></div></td>
                     <td>{j.locationName || '—'}</td><td className="d">{dmy(j.startDate) || '—'}</td>
@@ -260,7 +262,7 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
   }).filter(it => it.itemName), [so, planned, onPo]);
   const orderGroups = useMemo(() => [{ group: 'Sales orders', items: orders.filter(o => !['cancelled', 'rejected', 'draft'].includes(o.status) || String(o.orderId) === soId)
     .sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')))
-    .map(o => ({ key: String(o.orderId), label: `${String(o.orderNo || o.orderId).trim()} — ${o.customerName || o.party || ''}`, sub: o.customerPO ? `PO ${o.customerPO}` : '' })) }], [orders, soId]);
+    .map(o => ({ key: String(o.orderId), label: `${String(o.orderNo || o.orderId).trim()} — ${endLabel(o)}`, sub: o.customerPO ? `PO ${o.customerPO}` : '' })) }], [orders, soId]);
   const pickOrder = id => {
     setSoId(id); setMsg(null);
     const o = orders.find(x => String(x.orderId) === id);
@@ -334,8 +336,8 @@ function JobForm({ companyId, edit, orders, locations, onLocAdded, canAddLoc, jo
       <div className="sf-2" style={{ marginTop: 10 }}>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>Order &amp; plan</b></div>
           <table className="sf-kv"><tbody>
-            <tr><th>Sales order</th><td><Picker value={so ? `${String(so.orderNo || '').trim()} — ${so.customerName || so.party || ''}` : (e0.soNumber ? `${e0.soNumber} — ${e0.customerName || ''}` : '')} groups={orderGroups} placeholder="Type order no. or client…" ariaLabel="Sales order" autoFocus={!edit} onPick={o => pickOrder(o.key)} /></td></tr>
-            <tr><th>Client</th><td>{so ? <b>{so.customerName || so.party}</b> : e0.customerName || '—'}{so?.customerPO && <span style={{ color: '#667085' }}> · PO {so.customerPO}</span>}</td></tr>
+            <tr><th>Sales order</th><td><Picker value={so ? `${String(so.orderNo || '').trim()} — ${endLabel(so)}` : (e0.soNumber ? `${e0.soNumber} — ${e0.customerName || ''}` : '')} groups={orderGroups} placeholder="Type order no. or client…" ariaLabel="Sales order" autoFocus={!edit} onPick={o => pickOrder(o.key)} /></td></tr>
+            <tr><th>Client</th><td>{so ? <EndClient so={so} /> : e0.customerName || '—'}{so?.customerPO && <span style={{ color: '#667085' }}> · PO {so.customerPO}</span>}</td></tr>
             <tr><th>Location</th><td><div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><select value={v.locationId} onChange={set('locationId')} style={{ flex: 1 }}><option value="">— choose the workshop / factory —</option>{[...locations, ...added.filter(a => !locations.some(l => String(l.id) === String(a.id)))].filter(l => l.status !== 'inactive' || String(l.id) === v.locationId).map(l => <option key={l.id} value={String(l.id)}>{l.name}{l.city ? ` · ${l.city}` : ''}</option>)}</select>
               {canAddLoc && <button type="button" className="sf-lnk" style={{ color: '#03444f', whiteSpace: 'nowrap' }} onClick={() => setNewLoc(x => !x)}>{newLoc ? 'Close' : '+ New location'}</button>}</div>
               {(() => { const l = [...locations, ...added].find(x => String(x.id) === v.locationId); const a = l && locAddress(l); return a ? <div style={{ fontSize: 11.5, color: '#667085', marginTop: 3 }}>{a}{l.contactPerson || l.phone ? ` · ${[l.contactPerson, l.phone].filter(Boolean).join(' ')}` : ''}</div> : null; })()}</td></tr>
