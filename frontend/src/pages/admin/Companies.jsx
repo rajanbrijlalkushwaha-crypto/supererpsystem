@@ -24,6 +24,26 @@ const Companies = () => {
   const { refreshCompanies, selectCompany } = useCompany();
 
   useEffect(() => { fetchCompanies(); }, []);
+  /* space each company takes on the server: text (records) and attachments (PDFs, photos …) */
+  const [sizes, setSizes] = useState({});
+  const loadSize = (id, fresh) => {
+    setSizes(s => ({ ...s, [id]: 'loading' }));
+    axios.get(`/api/companies/${id}/size`, { params: fresh ? { fresh: 1 } : {} }).then(r => setSizes(s => ({ ...s, [id]: r.data }))).catch(() => setSizes(s => ({ ...s, [id]: 'error' })));
+  };
+  useEffect(() => { companies.forEach(co => { if (sizes[co.companyId] === undefined) loadSize(co.companyId); }); }, [companies]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const mb = b => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
+  const sizeCell = id => {
+    const z = sizes[id];
+    if (z === undefined || z === 'loading') return <span style={{ color: '#667085' }}>Counting…</span>;
+    if (z === 'error') return <span style={{ color: '#B42318' }}>Not available</span>;
+    return (
+      <div style={{ whiteSpace: 'nowrap', fontSize: 12, lineHeight: 1.6 }}>
+        <div title={`${z.textFiles} record files`}>Text: <b>{mb(z.text)}</b></div>
+        <div title={`${z.attFiles} attached files`}>Attachments: <b>{mb(z.att)}</b> <span style={{ color: '#667085' }}>({z.attFiles} files)</span></div>
+        <div>Total: <b>{mb(z.total)}</b> <button type="button" onClick={() => loadSize(id, true)} title="Count again" style={{ border: 0, background: 'none', color: '#03444f', cursor: 'pointer', fontSize: 12, padding: 0 }}>↻</button></div>
+      </div>
+    );
+  };
 
   const fetchCompanies = async () => {
     try {
@@ -255,6 +275,7 @@ const Companies = () => {
                 <th>City / State / Pin</th>
                 <th>Email</th>
                 <th>Phone</th>
+                <th>Size</th>
                 <th>Default</th>
                 <th>Actions</th>
               </tr>
@@ -269,6 +290,7 @@ const Companies = () => {
                   <td>{[co.city, co.state, co.pincode].filter(Boolean).join(', ') || '—'}</td>
                   <td>{co.email || '—'}</td>
                   <td>{co.phone || '—'}</td>
+                  <td>{sizeCell(co.companyId)}</td>
                   <td style={{ textAlign: 'center' }}>
                     {co.isDefault ? <span className="status-badge status-approved">Default</span> : '—'}
                   </td>

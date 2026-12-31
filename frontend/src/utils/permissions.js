@@ -5,7 +5,7 @@ export const ALL_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve'];
 export const GROUP_ORDER = [
   'Dashboard','CRM','Vendor','Inventory',
   'Sales Order','Sales Bill','Courier','Purchase Order','Purchase Bill',
-  'Manufacturing','Account','HR','Insurance','Stock','GST','Projects','Communication','Other','Admin',
+  'Manufacturing','Account','HR','Insurance','Stock','GST','Projects','Communication','Documents','Other','Admin',
 ];
 
 /* navKey maps each module to the Sidebar top-level key it lives under */
@@ -33,6 +33,9 @@ export const MODULES = [
 
   /* Courier — a new menu: shown only to those given it (grantOnly) */
   { key:'courier',         label:'Courier (sent, receipt, POD)', group:'Courier',  navKey:'courier',       actions:['view','create','edit','delete'], grantOnly:true },
+
+  /* Documents (DMS) — a new menu: shown only to those given it (grantOnly); a folder also needs that module's view */
+  { key:'dms',             label:'Documents (DMS — all attached files)', group:'Documents', navKey:'dms', actions:['view'], grantOnly:true },
 
   /* Purchase Order */
   { key:'purchaseOrder',   label:'Purchase Order',           group:'Purchase Order', navKey:'purchase',      actions:['view','create','edit','delete','approve'] },

@@ -62,6 +62,7 @@ const CSS = `
 .rc-picked { font-size:12px; color:#667085; white-space:nowrap; margin-right:4px; } .rc-picked b { color:${TEAL}; font-family:ui-monospace, Consolas, monospace; }
 .rc-tbtn { height:29px; padding:0 12px; display:inline-flex; align-items:center; gap:5px; border:1px solid ${TEAL}; border-radius:6px; background:#fff; color:${TEAL}; cursor:pointer; font:600 12.5px ${F}; white-space:nowrap; }
 .rc-tbtn:hover:not(:disabled) { background:${TEAL}; color:#fff; } .rc-tbtn:disabled { opacity:.45; cursor:default; }
+.rc-tbtn.del { border-color:#D92D20; color:#B42318; } .rc-tbtn.del:hover:not(:disabled) { background:#D92D20; color:#fff; }
 .rc-badge { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; color:#fff; font-size:11px; font-weight:700; }
 .rc-t .c { text-align:center; }
 .rc-list td.rmk { white-space:normal; max-width:260px; color:#475467; }
@@ -365,6 +366,23 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
   /* Approve — button shown only to users with Receipt approve rights; approves every pending
      entry of the selected receipt (one receipt can cover several orders) */
   const canApproveRcpt = can(user, 'accReceipt', 'approve');
+  /* delete a receipt — every order line of it; an approved one only by an Admin (the server checks it too).
+     A copy of each deleted line is kept (Deleted records), as for payments. */
+  const canDelRcpt = can(user, 'accReceipt', 'delete');
+  const lockedFor = rs => !!rs && rs.some(p => p.status === 'confirmed') && user?.role !== 'admin';
+  const doDelete = async rs => {
+    if (!rs || !rs.length || lockedFor(rs)) return;
+    const total = rs.reduce((s2, p) => s2 + n(p.amount), 0), appr = rs.some(p => p.status === 'confirmed');
+    if (!window.confirm(`Delete receipt ${rs.map(p => p.paymentId).join(', ')} — ${rs[0].party || rs[0].entityName || ''}, ₹ ${amt(total)}?${appr ? '\n\nIt is APPROVED — the bank balance, ledger and the order dues change too.' : ''}`)) return;
+    setBusy(true);
+    const done = [];
+    try {
+      for (const p of rs) { await axios.delete(`/api/accounts/payments/${p.paymentId}`, { params: { companyId } }); done.push(p.paymentId); }
+      setSelKey(null); setListMsg({ ok: true, text: `Receipt ${done.join(', ')} deleted — ₹ ${amt(total)}.` });
+    } catch (e) {
+      setListMsg({ ok: false, text: `${e.response?.data?.error || 'Could not delete the receipt.'}${done.length ? ` (${done.join(', ')} was deleted)` : ''}` });
+    } finally { setBusy(false); setReload(x => x + 1); }
+  };
   const doApprove = async rs => {
     const pend = (rs || []).filter(p => p.status === 'pending');
     if (!pend.length) return;
@@ -432,6 +450,7 @@ export default function BetaReceipt({ preset = null, onClose, onSaved, base = '/
             <span className="rc-picked">{selGroup ? <>Selected: <b>{selGroup.map(p => p.paymentId).join(', ')}</b></> : 'Click a receipt to select it'}</span>
             {canApproveRcpt && <button type="button" className="rc-tbtn" disabled={!selGroup || busy || !selGroup.some(p => p.status === 'pending')} title={selGroup && !selGroup.some(p => p.status === 'pending') ? 'Only a pending receipt can be approved' : 'Approve this receipt'} onClick={() => doApprove(selGroup)} style={{ color: '#067647', borderColor: '#16A34A' }}><Svg name="check" size={13} />Approve</button>}
             <button type="button" className="rc-tbtn" disabled={!selGroup} onClick={() => startEdit(selGroup)}><Svg name="settings" size={13} />Edit</button>
+            {canDelRcpt && <button type="button" className="rc-tbtn del" disabled={!selGroup || busy || lockedFor(selGroup)} title={lockedFor(selGroup) ? 'Only an Admin can delete an approved receipt' : 'Delete this receipt'} onClick={() => doDelete(selGroup)}><Svg name="x" size={13} />Delete</button>}
             <button type="button" className="rc-tbtn" disabled={!selGroup} onClick={() => advice(selGroup)}><Svg name="file" size={13} />Receipt Advice</button>
             <span className="rc-sep" />
             <button type="button" className="rc-tbtn" disabled={!groups.length} onClick={() => printReceiptList({ groups, company: selectedCompany, user, banks, soMap, filter: q ? `Search: ${q}` : 'All receipts' })}><Svg name="file" size={13} />Print List</button>

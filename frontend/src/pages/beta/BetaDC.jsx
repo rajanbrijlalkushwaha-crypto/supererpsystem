@@ -60,6 +60,9 @@ export const DC_CSS = `
 .sf-pt tr.ao td.aosl { color:#B54708; font-size:11px; text-align:right; padding-right:4px; }
 .sf-pt tr.ao .aon { font-weight:600; color:#344054; } .sf-pt tr.ao .aon::before { content:'↳ '; color:#B54708; }
 .sf-pt tr.ao .aotag { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid #F79009; border-radius:3px; color:#B54708; font-size:9.5px; font-weight:700; line-height:15px; text-transform:uppercase; vertical-align:1px; }
+.dc-more .dm-t.cut { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.dc-more .dm-b { margin-top:3px; padding:1px 8px; border:1px solid #D0D5DD; border-radius:10px; background:#fff; color:#0E5E6F; font-size:11px; font-weight:600; cursor:pointer; }
+.dc-more .dm-b:hover { background:#F0F9FA; border-color:#0E5E6F; }
 .sf-pt tr.ao td.aoinc { color:#B54708; font-size:11.5px; font-style:italic; text-align:center; }
 .sf-pt tr.aohd td { background:#FFF7E6; color:#B54708; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; }
 
@@ -1007,8 +1010,40 @@ function OrderPicker({ rows, onPick, onClose }) {
 }
 
 /* ── DC List ── */
-const DCOLS = [['', '2.4%', 'c'], ['DC Date', '6.2%'], ['DC No.', '9%'], ['Client', '11.6%'], ['Order No.', '8.6%'], ['Client PO', '10%'], ['Products', '20%'], ['Add-ons / Misc', '9%'],
+const DCOLS = [['', '2.4%', 'c'], ['DC Date', '6.2%'], ['DC No.', '9%'], ['Client', '10.6%'], ['Order No.', '8.6%'], ['Client PO', '9%'], ['Sent to', '11%'], ['Products', '14%'], ['Add-ons / Misc', '9%'],
   ['Qty', '4.4%', 'r'], ['E-Way Bill', '8%'], ['Vehicle', '7%'], ['Type', '7%', 'c'], ['Bill', '6.8%']];
+
+/* where the material went: the consignee (ship to) and its address, as printed on the DC */
+const shipTo = d => {
+  const addr = [d.shippingAddress, d.shippingCity, [d.shippingState, d.shippingPincode].filter(Boolean).join(' - ')].filter(x => x && String(x).trim()).join(', ').replace(/\s+/g, ' ').replace(/,\s*,/g, ',');
+  return { name: String(d.shippingName || '').trim(), site: String(d.siteName || '').trim(), addr };
+};
+function ShipCell({ d }) {
+  const t = shipTo(d);
+  if (!t.addr && !t.site && !t.name) return <span className="mut">—</span>;
+  const same = !t.name || t.name.toLowerCase() === String(d.customerName || '').trim().toLowerCase();
+  return <>
+    {!same && <div style={{ fontWeight: 600 }}>{t.name}</div>}
+    {t.site && <div style={{ color: '#5925DC', fontWeight: 600 }}>Site: {t.site}</div>}
+    {t.addr && <MoreCell parts={[t.addr]} />}
+  </>;
+}
+
+/* a DC list cell that can get long (many add-ons, long names): 3 lines, then "▾ Show all (N)" / "▴ Show less" */
+function MoreCell({ parts }) {
+  const [open, setOpen] = useState(false);
+  if (!parts.length) return <span className="mut">—</span>;
+  const text = parts.join('; ');
+  const long = parts.length > 3 || text.length > 90;
+  if (!long) return text;
+  const stop = e => e.stopPropagation();
+  return (
+    <div className="dc-more">
+      <div className={`dm-t${open ? '' : ' cut'}`}>{text}</div>
+      <button type="button" className="dm-b" aria-expanded={open} onClick={e => { stop(e); setOpen(o => !o); }} onDoubleClick={stop}>{open ? '▴ Show less' : parts.length > 1 ? `▾ Show all (${parts.length})` : '▾ Show more'}</button>
+    </div>
+  );
+}
 
 function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote, me, onChanged }) {
   const [printMenu, setPrintMenu] = useState(false);
@@ -1036,7 +1071,7 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(d => (!fySel.length || fySel.includes(fyOf(d.dcDate) || d._fy))
-      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${d.invoiceNo || ''} ${d.delivered ? 'delivered' : ''} ${(d.items || []).map(i => i.description).join(' ')}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${d.invoiceNo || ''} ${d.delivered ? 'delivered' : ''} ${(d.items || []).map(i => i.description).join(' ')} ${(({ name, site, addr }) => `${name} ${site} ${addr}`)(shipTo(d))}`.toLowerCase().includes(x))));
   }, [all, fySel, q]);
   const sel = list.find(d => String(d.dcId) === selId && !gone(d)) || null;   // a deleted DC cannot be printed / edited / sent again
   const live = list.filter(d => !gone(d));
@@ -1169,8 +1204,8 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
         <table className="sb-t">
           <colgroup>{DCOLS.map(([h, w]) => <col key={h || 'tick'} style={{ width: w }} />)}</colgroup>
           <thead><tr>{DCOLS.map(([h, , a]) => <th key={h || 'tick'} className={a || ''}>{h || <input type="checkbox" aria-label="Tick all shown" checked={!!live.length && live.every(d => ticked.includes(String(d.dcId)))} onChange={e => setTicked(e.target.checked ? live.map(d => String(d.dcId)) : [])} />}</th>)}</tr></thead>
-          {dcs === null ? <tbody><tr><td colSpan={13} className="sb-empty">Loading…</td></tr></tbody>
-            : !list.length ? <tbody><tr><td colSpan={13} className="sb-empty">{q ? `No DC matches “${q}”.` : 'No delivery challans yet.'}</td></tr></tbody> : null}
+          {dcs === null ? <tbody><tr><td colSpan={14} className="sb-empty">Loading…</td></tr></tbody>
+            : !list.length ? <tbody><tr><td colSpan={14} className="sb-empty">{q ? `No DC matches “${q}”.` : 'No delivery challans yet.'}</td></tr></tbody> : null}
           {dcs !== null && list.map(d => {
             const so = soMap[String(d.linkedSalesOrderId)] || {};
             return (
@@ -1181,8 +1216,9 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
                     onChange={e => setTicked(t => (e.target.checked ? [...t, String(d.dcId)] : t.filter(x => x !== String(d.dcId))))} /></td>
                   <td className="nw">{sdate(d.dcDate)}</td><td className="bno">{d.dcNo || d.dcId}{d.delivered && !gone(d) && <div><span className="dc-tag dl" title={`Delivered on ${sdate(d.deliveredOn)}${d.deliveredReceivedBy ? ` — received by ${d.deliveredReceivedBy}` : ''}${d.deliveredRemarks ? ` — ${d.deliveredRemarks}` : ''}`}>✓ Delivered {sdate(d.deliveredOn)}</span></div>}</td><td className="cl">{viaOf(so) ? <EndClient so={so} /> : dash(d.customerName || so.customerName)}</td>
                   <td className="no">{dash(d.orderNo || so.orderNo)}</td><td>{dash(d.clientOrderNo || so.customerPO)}</td>
-                  <td>{(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`).join('; ') || <span className="mut">—</span>}</td>
-                  <td>{[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)].join('; ') || <span className="mut">—</span>}</td>
+                  <td><ShipCell d={d} /></td>
+                  <td><MoreCell parts={(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`)} /></td>
+                  <td><MoreCell parts={[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)]} /></td>
                   <td className="r">{num(qtyOf(d))}</td><td className="nw">{d.ewayBillNo ? (d.ewayStatus === 'cancelled' ? <span title="This e-way bill is cancelled on the portal"><span className="ew-no-x">{d.ewayBillNo}</span><span className="ew-cx">✕ Cancelled</span></span>
                     : d.ewayStatus === 'expired' ? <span title="Not active on the portal — its validity is over (not cancelled)">{d.ewayBillNo}<span className="ew-cx ew-exp">Validity over</span></span> : d.ewayBillNo) : <span className="mut">—</span>}</td><td className="nw">{dash(d.vehicleNo)}</td>
                   <td className="c keep">{d._gap ? <span className="px-tag del" title="Deleted before deleted DCs were kept — details not available">Deleted earlier</span> : gone(d) ? <span className="px-tag del" title={`Deleted${d.deletedBy ? ` by ${d.deletedBy}` : ''}${d.deletedAt ? ` on ${sdate(d.deletedAt)}` : ''}`}>Deleted{d.deletedAt ? ` ${sdate(d.deletedAt)}` : ''}</span>

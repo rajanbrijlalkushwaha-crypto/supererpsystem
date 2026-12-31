@@ -75,6 +75,34 @@ router.get('/', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+/* GET /:companyId/size — how much space the company takes on the server (admin only):
+   text = the records (.json), attachments = every other file (PDFs, photos …). Walked from disk, kept 5 minutes. */
+const sizeCache = new Map();
+async function dirSize(dir, acc) {
+  let ents = [];
+  try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return acc; }
+  for (const e of ents) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) await dirSize(p, acc);
+    else if (e.isFile()) {
+      try { const st = await fs.promises.stat(p); if (/\.json$/i.test(e.name)) { acc.text += st.size; acc.textFiles += 1; } else { acc.att += st.size; acc.attFiles += 1; } } catch { /* gone */ }
+    }
+  }
+  return acc;
+}
+router.get('/:companyId/size', ownOnly, async (req, res) => {
+  try {
+    if (!req.authUser || req.authUser.role !== 'admin') return res.status(403).json({ error: 'Only an Admin can see this.' });
+    const co = String(req.params.companyId).replace(/[^\w-]/g, '');
+    const c = sizeCache.get(co);
+    if (c && Date.now() - c.at < 300000 && !req.query.fresh) return res.json(c.v);
+    const a = await dirSize(path.join(ROOT, 'Database', 'Companies', co), { text: 0, textFiles: 0, att: 0, attFiles: 0 });
+    const v = { ...a, total: a.text + a.att, at: Date.now() };
+    sizeCache.set(co, { at: Date.now(), v });
+    res.json(v);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // POST - Create company
 router.post('/', coFiles, async (req, res) => {
   try {

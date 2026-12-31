@@ -64,6 +64,7 @@ import BetaJobSheet from '../../pages/beta/BetaJobSheet';
 import BetaJobcode from '../../pages/beta/BetaJobcode';
 import BetaOrderTracking from '../../pages/beta/BetaOrderTracking';
 import BetaCourier from '../../pages/beta/BetaCourier';
+import BetaDMS from '../../pages/beta/BetaDMS';
 import ApprovalView from '../../pages/approval/View';
 import Companies from '../../pages/admin/Companies';
 import AdminUsers from '../../pages/admin/Users';
@@ -75,7 +76,7 @@ const LAST_VOUCHER_KEY = 'bx-last-voucher';   // the voucher screen used last â€
 const typing = el => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 /* the colour of each module's icon in the side nav (white icon on a coloured tile) */
 const NAV_COLOR = {
-  so: '#2E90FA', po: '#F79009', job: '#7A5AF8', track: '#5925DC', courier: '#DC6803', mfg: '#E9A100', stock: '#12B76A', acc: '#06AED4', books: '#6172F3',
+  so: '#2E90FA', po: '#F79009', job: '#7A5AF8', track: '#5925DC', courier: '#DC6803', dms: '#E9A100', mfg: '#E9A100', stock: '#12B76A', acc: '#06AED4', books: '#6172F3',
   hr: '#EE46BC', ins: '#F04438', pm: '#66C61C', office: '#2B579A', wa: '#25D366', admin: '#9E77ED', crm: '#0BA5EC', gst: '#DD2590', dash: '#15B79E',
 };
 /* Finacle-style menu shortcuts: type the code in the "Menu" box (top bar) and press Enter to open the page */
@@ -84,7 +85,7 @@ const SHORTCUTS = {
   '/beta/client': 'CLNT', '/beta/order': 'SO', '/beta/order?tab=create': 'SOC', '/beta/proforma': 'PI', '/beta/receipt': 'RCPT', '/beta/sales': 'SINV',
   '/beta/delivery-challan': 'DC', '/beta/return-note': 'RN', '/beta/warranty': 'WTY', '/beta/completion': 'CC', '/beta/bank-guarantee': 'BG', '/beta/dues': 'SDUE',
   '/beta/vendor': 'VEND', '/beta/po': 'PO', '/beta/payment': 'PPAY', '/beta/purchase-bill': 'PBILL', '/beta/grn': 'GRN', '/beta/return-vendor': 'RTV', '/beta/purchase-dues': 'PDUE',
-  '/beta/jobcode': 'JOB', '/beta/tracking': 'TRK', '/beta/courier': 'CUR',
+  '/beta/jobcode': 'JOB', '/beta/tracking': 'TRK', '/beta/courier': 'CUR', '/beta/documents': 'DMS',
   '/beta/mfg/job-sheet': 'JS', '/beta/mfg/bom': 'BOM', '/beta/mfg/raw-material': 'RM', '/beta/mfg/issue': 'MI', '/beta/mfg/mrp': 'MRP', '/beta/mfg/qc': 'QC', '/beta/mfg/cost': 'PCOST',
   '/beta/items': 'ITEM', '/beta/stock': 'STK', '/beta/raw-stock': 'RMSTK',
   '/beta/account/payment': 'PAY', '/beta/account/receipt': 'REC', '/beta/account/journal': 'JV', '/beta/account/debit-note': 'DN', '/beta/account/credit-note': 'CN',
@@ -121,6 +122,7 @@ const SIDE_NAV = [
   { key: 'job', label: 'Jobcode', icon: 'folder', perm: 'project', path: '/beta/jobcode' },
   { key: 'track', label: 'Order Tracking', icon: 'swap', perm: 'salesOrder', path: '/beta/tracking' },
   { key: 'courier', label: 'Courier', icon: 'truck', perm: 'courier', path: '/beta/courier' },
+  { key: 'dms', label: 'DMS', icon: 'folder', perm: 'dms', path: '/beta/documents' },
   { key: 'mfg', label: 'Manufacturing', icon: 'factory', perm: 'mfgOrders',
     sub: [
       { label: 'Job Sheet', path: '/beta/mfg/job-sheet', perm: 'jobSheets' }, { label: 'BOM', path: '/beta/mfg/bom', perm: 'mfgOrders' }, { label: 'Raw Material', path: '/beta/mfg/raw-material', perm: 'mfgOrders' },
@@ -592,6 +594,7 @@ export default function BetaShell() {
           {pathname.startsWith('/beta/raw-stock') && <RawStock key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/items') && <BetaItems key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/courier') && <BetaCourier key={selectedCompany?.companyId || 'none'} />}
+          {pathname.startsWith('/beta/documents') && <BetaDMS key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/warranty') && <BetaWarranty key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/completion') && <BetaCompletion key={selectedCompany?.companyId || 'none'} />}
           {pathname.startsWith('/beta/profile') && <BetaProfile />}
