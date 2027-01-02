@@ -1461,6 +1461,7 @@ router.delete('/debit-notes/:id', (req, res) => {
    CREDIT NOTES  — per company
    Path: Database/Companies/{cid}/CreditNotes/{id}.json
 ════════════════════════════════════════════════════════ */
+const cnNoTaken = (dir, no, exceptId) => readAll(dir).some(c => c && c.status !== 'deleted' && String(c.cnId) !== String(exceptId || '') && String(c.cnNo || '').trim().toLowerCase() === no.toLowerCase());
 router.get('/credit-notes', (req, res) => {
   try { res.json(readAll(coDir(cid(req), 'CreditNotes')).sort((a,b)=>(b.cnId||0)-(a.cnId||0))); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -1471,10 +1472,13 @@ router.post('/credit-notes', (req, res) => {
     if (!companyId) return res.status(400).json({ error: 'companyId required' });
     const dir = coDir(companyId, 'CreditNotes'); ensureDir(dir);
     const cnId = nextId(dir, 960001);
-    const cnNo = `CN-${currentFY()}-${cnId}`;
+    // the credit note no. can be typed (as in Tally); blank = the next auto number
+    const manualNo = String(req.body.cnNo || '').trim();
+    if (manualNo && cnNoTaken(dir, manualNo)) return res.status(409).json({ error: `Credit note no. ${manualNo} is already used.` });
+    const cnNo = manualNo || `CN-${currentFY()}-${cnId}`;
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items);
     const now = new Date().toISOString();
-    const rec = asEntered({ cnId, cnNo, ...req.body, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
+    const rec = asEntered({ cnId, ...req.body, cnNo, items: computed, subTotal, totalGST, grandTotal, companyId, createdAt: now, updatedAt: now, audit: [auditEntry(req, 'created')] });
     saveJson(coFile(companyId, 'CreditNotes', cnId), rec);
     require('./returnCredit').linkFromCredit(companyId, rec, '');   // goods back on a Return Note: tie the two
 
@@ -1508,8 +1512,10 @@ router.put('/credit-notes/:id', (req, res) => {
     const existing = JSON.parse(fs.readFileSync(fp, 'utf-8'));
     const own = ownApproval(req, existing, req.body.status || existing.status);
     if (own) return res.status(403).json({ error: own, selfApproval: true });
+    const newNo = String(req.body.cnNo || '').trim() || existing.cnNo;   // blank keeps the old no.
+    if (newNo !== existing.cnNo && cnNoTaken(coDir(companyId, 'CreditNotes'), newNo, existing.cnId)) return res.status(409).json({ error: `Credit note no. ${newNo} is already used.` });
     const { items: computed, subTotal, totalGST, grandTotal } = calcNoteItems(req.body.items || existing.items);
-    const updated = { ...existing, ...req.body, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
+    const updated = { ...existing, ...req.body, cnNo: newNo, items: computed, subTotal, totalGST, grandTotal, updatedAt: new Date().toISOString(), audit: auditFor(req, existing, req.body.status || existing.status) };
     saveJson(fp, updated);
 
     if (updated.status === 'pending' && existing.status !== 'pending') {

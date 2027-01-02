@@ -44,6 +44,7 @@ export default function BetaNotes({ kind }) {
   const companyId = selectedCompany?.companyId;
   const [rows, setRows] = useState(null);
   const [bills, setBills] = useState([]);
+  const [clients, setClients] = useState([]);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(null);
   const [note, setNote] = useState(null);
@@ -56,6 +57,10 @@ export default function BetaNotes({ kind }) {
   useEffect(() => {
     if (!companyId) return;
     axios.get('/api/bills', { params: { companyId, type: K.bills } }).then(r => setBills((Array.isArray(r.data) ? r.data : []).filter(b => b && b.status !== 'deleted' && (b.type || K.bills) === K.bills))).catch(() => setBills([]));
+  }, [companyId, K.bills]);
+  useEffect(() => {
+    if (!companyId || K.bills !== 'sales') return;
+    axios.get('/api/clients', { params: { companyId } }).then(r => setClients(Array.isArray(r.data) ? r.data : [])).catch(() => setClients([]));
   }, [companyId, K.bills]);
   const cur = editing ? 'create' : (tab === 'create' && canAdd ? 'create' : 'list');
   const go = k => { setEditing(null); navigate(`${K.path}?tab=${k}`); };
@@ -71,24 +76,39 @@ export default function BetaNotes({ kind }) {
       {note && <div className="sb-note" role="status">{note}<button type="button" onClick={() => setNote(null)} aria-label="Dismiss">×</button></div>}
       {cur === 'create'
         ? <div className="sb-body"><NoteForm key={editing ? editing[K.id] : 'new'} K={K} companyId={companyId} edit={editing} bills={bills} onCancel={() => go('list')} onSaved={t => { setReload(x => x + 1); setNote(t); go('list'); }} /></div>
-        : <NoteList K={K} rows={rows} bills={bills} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={n => { setNote(null); setEditing(n); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
+        : <NoteList K={K} rows={rows} bills={bills} clients={clients} company={selectedCompany} user={user} slot={slot} companyId={companyId} onEdit={n => { setNote(null); setEditing(n); }} onChanged={t => { setReload(x => x + 1); setNote(t); }} />}
     </div>
   );
 }
 
 /* debit note: the vendor's code — from its purchase bill, else the vendor master */
 const noteCode = (K, n, bills) => (K.party === 'vendorName' ? vendorCode(n, (bills || []).find(b => String(b.billId) === String(n.linkedBillId || '')), n.vendorName) : '');
-const printNote = (K, n, company, user, bills) => printVoucher({
-  title: K.title.toUpperCase(), sub: `${typeLabel(n.noteType)} — ${n.reason || ''}`, company, user,
-  kv: [[`${K.title} No.`, n[K.no]], ['Date', dmy(n.date)], ['Against Bill', n.billRef], ...(n.orderNo ? [['Order No.', n.orderNo]] : []), ...(n.returnNo ? [['Return Note', n.returnNo]] : []), ['Status', String(n.status || 'draft').toUpperCase()]],
-  party: { label: K.partyLabel, name: n[K.party], lines: [noteCode(K, n, bills) && `Vendor Code: ${noteCode(K, n, bills)}`] },
+const reasonOf = n => (n.reason === 'Other' && n.reasonText ? n.reasonText : n.reason || '');
+const low = s => String(s || '').trim().toLowerCase();
+/* credit note: the client's full details — the bill's bill-to first, else the client master */
+const clientLines = (n, b, clients) => {
+  const c = (clients || []).find(x => low(x.companyName || x.clientName) === low(n.clientName || n.party)) || {};
+  const ok = s => (/[a-z0-9]/i.test(String(s || '')) ? String(s).trim() : '');   // skip junk like "."
+  const cp0 = (c.contactPersons || [])[0] || {}, cp = { name: ok(cp0.name), mobileNumber: ok(cp0.mobileNumber), email: ok(cp0.email) };
+  const addr = b && b.billToAddress ? [b.billToAddress, b.billToCity, [b.billToState, b.billToPincode].filter(Boolean).join(' - ')] : [c.billingAddr || c.address, c.city, [c.state, c.pincode].filter(Boolean).join(' - ')];
+  const gstin = (b && b.partyGstin) || c.gstin || c.gst, state = (b && (b.partyState || b.billToState)) || c.state;
+  return [addr.filter(Boolean).join(', ').replace(/\s*\r?\n\s*/g, ', '),
+    [gstin && `GSTIN: ${gstin}`, c.pan && `PAN: ${c.pan}`, state && `State: ${state}`].filter(Boolean).join('  |  '),
+    [cp.name && `Contact: ${cp.name}`, (cp.mobileNumber || c.landline) && `Ph: ${cp.mobileNumber || c.landline}`, cp.email && `Email: ${cp.email}`].filter(Boolean).join('  |  ')];
+};
+const printNote = (K, n, company, user, bills, clients) => { const cr = K.bills === 'sales', b = (bills || []).find(x => String(x.billId) === String(n.linkedBillId || '')); return printVoucher({
+  title: K.title.toUpperCase(), sub: `${typeLabel(n.noteType)} — ${reasonOf(n)}`, company, user,
+  kv: cr ? [[`${K.title} No.`, n[K.no]], ['Date', dmy(n.date)], ['Original Bill No.', (n.billRef || (b && b.billNo) || '') + (b && b.billDate ? `  dt. ${dmy(b.billDate)}` : '')],
+    ['Order No.', n.orderNo || (b && b.orderNo) || ''], ...(n.returnNo ? [['Return Note', n.returnNo]] : [])]
+    : [[`${K.title} No.`, n[K.no]], ['Date', dmy(n.date)], ['Against Bill', n.billRef], ...(n.orderNo ? [['Order No.', n.orderNo]] : []), ...(n.returnNo ? [['Return Note', n.returnNo]] : []), ['Status', String(n.status || 'draft').toUpperCase()]],
+  party: { label: K.partyLabel, name: n[K.party], lines: cr ? clientLines(n, b, clients) : [noteCode(K, n, bills) && `Vendor Code: ${noteCode(K, n, bills)}`] },
   heads: [['Sl', '30px', 'c'], ['Description'], ['Qty', '60px', 'c'], ['Unit', '50px', 'c'], ['Rate ₹', '90px', 'r'], ['GST %', '55px', 'c'], ['Taxable ₹', '95px', 'r'], ['Amount ₹', '100px', 'r']],
   rows: (n.items || []).map((it, i) => [String(i + 1), it.productName, String(it.qty), it.unit, amt(it.rate), `${it.gstPercent || 0}%`, amt(it.taxableAmt), amt(it.totalAmt)]),
   totals: [['Taxable', amt(n.subTotal)], ['GST', amt(n.totalGST)], ['Total', amt(n.grandTotal)]],
   words: inWords(Number(n.grandTotal) || 0), narration: n.narration, signs: [`Accepted by, ${n[K.party] || ''}`, `For ${company?.companyName || ''}`],
-});
+}); };
 
-function NoteList({ K, rows, bills, company, user, slot, companyId, onEdit, onChanged }) {
+function NoteList({ K, rows, bills, clients, company, user, slot, companyId, onEdit, onChanged }) {
   const [q, setQ] = useState('');
   const [st, setSt] = useState('');
   const [selId, setSelId] = useState(null);
@@ -96,7 +116,7 @@ function NoteList({ K, rows, bills, company, user, slot, companyId, onEdit, onCh
   const [busy, setBusy] = useState(false);
   useClearSel(ask ? null : selId, setSelId, '.sb-t tbody tr, .sb-tools, .sb-ask, .cpv-ov');
   const w = words(q);
-  const list = useMemo(() => (rows || []).filter(n => (!st || (n.status || 'draft') === st) && hit(`${n[K.no]} ${n[K.party]} ${n.billRef} ${n.returnNo || ''} ${n.orderNo || ''} ${n.reason} ${n.narration} ${(n.items || []).map(i => i.productName).join(' ')}`, w))
+  const list = useMemo(() => (rows || []).filter(n => (!st || (n.status || 'draft') === st) && hit(`${n[K.no]} ${n[K.party]} ${n.billRef} ${n.returnNo || ''} ${n.orderNo || ''} ${n.reason} ${n.reasonText || ''} ${n.narration} ${(n.items || []).map(i => i.productName).join(' ')}`, w))
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b[K.id] - a[K.id]), [rows, st, w.join(' '), K]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sel = list.find(n => n[K.id] === selId) || null;
   const canEdit = can(user, K.perm, 'edit'), canDel = can(user, K.perm, 'delete');
@@ -116,10 +136,10 @@ function NoteList({ K, rows, bills, company, user, slot, companyId, onEdit, onCh
         <select className="sb-search" style={{ width: 130 }} value={st} onChange={e => setSt(e.target.value)} aria-label="Status"><option value="">All</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="pending">Pending</option></select>
         <button type="button" className="sb-tbtn" onClick={() => printDepList({ title: `${K.title.toUpperCase()} LIST`, company, user, filter: st || 'All', total: list.reduce((t, n) => t + (Number(n.grandTotal) || 0), 0),
           heads: [`${K.title} No.`, 'Date', K.partyLabel, 'Against Bill', 'Type', 'Reason', 'Taxable ₹', 'GST ₹', 'Total ₹', 'Status'],
-          rows: list.map(n => [n[K.no], dmy(n.date), withCode(n[K.party], noteCode(K, n, bills)), n.billRef, typeLabel(n.noteType), n.reason, amt(n.subTotal), amt(n.totalGST), amt(n.grandTotal), n.status || 'draft']) })}><Svg name="file" size={13} />Print list</button>
+          rows: list.map(n => [n[K.no], dmy(n.date), withCode(n[K.party], noteCode(K, n, bills)), n.billRef, typeLabel(n.noteType), reasonOf(n), amt(n.subTotal), amt(n.totalGST), amt(n.grandTotal), n.status || 'draft']) })}><Svg name="file" size={13} />Print list</button>
         <div className="sb-tools">
           <span className="sb-picked">{sel ? <b>{sel[K.no]}</b> : `Select a ${K.title.toLowerCase()}`}</span>
-          <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printNote(K, sel, company, user, bills)}><Svg name="file" size={13} />Print</button>
+          <button type="button" className="sb-tbtn" disabled={!sel} onClick={() => printNote(K, sel, company, user, bills, clients)}><Svg name="file" size={13} />Print</button>
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || sel.status === 'approved'} onClick={() => act(sel, 'approve')}><Svg name="check" size={13} />Approve</button>}
           {canEdit && <button type="button" className="sb-tbtn" disabled={!sel || sel.status === 'approved'} onClick={() => onEdit(sel)} title="Only a draft can be edited"><Svg name="settings" size={13} />Edit</button>}
           {canDel && <button type="button" className="sb-tbtn del" disabled={!sel} onClick={() => setAsk(sel)}><Svg name="x" size={13} />Delete</button>}
@@ -144,7 +164,7 @@ function NoteList({ K, rows, bills, company, user, slot, companyId, onEdit, onCh
                   <tr key={n[K.id]} className={selId === n[K.id] ? 'sel' : ''} onClick={() => setSelId(n[K.id])} onDoubleClick={() => canEdit && n.status !== 'approved' && onEdit(n)} style={{ cursor: 'pointer' }}>
                     <td className="r">{i + 1}</td><td><b className="mono">{n[K.no]}</b></td><td className="d">{dmy(n.date)}</td>
                     <td className="b">{n[K.party]}<VCode c={noteCode(K, n, bills)} /></td><td className="mono">{n.billRef || '—'}{K.bills === 'sales' && n.noteType !== 'discount' ? <span className="sm">{n.returnNo ? `Return Note ${n.returnNo}` : 'Material: Return Note pending'}</span> : null}</td><td>{typeLabel(n.noteType)}</td>
-                    <td>{n.reason}{n.narration && <span className="sm">{n.narration}</span>}</td>
+                    <td>{reasonOf(n)}{n.narration && <span className="sm">{n.narration}</span>}</td>
                     <td className="r d">{amt(n.totalGST)}</td><td className="r b d">{amt(n.grandTotal)}</td><td><Pill s={n.status || 'draft'} /></td>
                   </tr>
                 ))}
@@ -161,7 +181,7 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
   const e0 = edit || {};
   const disc0 = e0.noteType === 'discount' ? (e0.items || [])[0] || {} : {};
   const [v, setV] = useState(() => ({ noteType: e0.noteType || 'goods-return', party: e0[K.party] || '', billId: e0.linkedBillId ? String(e0.linkedBillId) : '', billRef: e0.billRef || '',
-    date: e0.date || today(), reason: e0.reason || '', narration: e0.narration || '', discAmt: disc0.rate ? String(disc0.rate) : '', discGst: disc0.gstPercent != null ? String(disc0.gstPercent) : '0' }));
+    date: e0.date || today(), reason: e0.reason || '', reasonText: e0.reasonText || '', noteNo: e0[K.no] || '', narration: e0.narration || '', discAmt: disc0.rate ? String(disc0.rate) : '', discGst: disc0.gstPercent != null ? String(disc0.gstPercent) : '0' }));
   const [lines, setLines] = useState(() => (e0.noteType !== 'discount' && (e0.items || []).length ? e0.items.map(it => ({ k: lid++, productName: it.productName, qty: String(it.qty), unit: it.unit || 'Nos', rate: String(it.rate), gstPercent: String(it.gstPercent ?? '18'), max: null, itemIdx: it.itemIdx ?? null })) : [blank()]));
   const [parties, setParties] = useState([]);
   /* credit note ↔ Return Note (client) — like bill ↔ DC: material comes back later, or already came back on a Return Note */
@@ -222,6 +242,8 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
     if (!v.party.trim()) return setMsg({ k: 'err', t: `Pick the ${K.partyLabel.toLowerCase()}.` });
     if (!v.date) return setMsg({ k: 'err', t: 'Enter the date.' });
     if (!v.reason) return setMsg({ k: 'err', t: 'Pick the reason.' });
+    const otherTxt = isCredit && v.reason === 'Other' ? v.reasonText.trim() : '';
+    if (isCredit && v.reason === 'Other' && !otherTxt) return setMsg({ k: 'err', t: 'Write the description for “Other”.' });
     let items;
     if (v.noteType === 'goods-return') {
       const ok = lines.filter(l => l.productName.trim() && Number(l.qty) > 0 && Number(l.rate) > 0);
@@ -229,7 +251,7 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
       items = ok.map(l => ({ productName: l.productName.trim(), qty: l.qty, unit: l.unit, rate: l.rate, gstPercent: l.gstPercent, ...(l.itemIdx != null ? { itemIdx: l.itemIdx } : {}) }));
     } else {
       if (!(Number(v.discAmt) > 0)) return setMsg({ k: 'err', t: 'Enter the discount amount.' });
-      items = [{ productName: K.discountItem, qty: '1', unit: 'Nos', rate: v.discAmt, gstPercent: v.discGst }];
+      items = [{ productName: otherTxt || K.discountItem, qty: '1', unit: 'Nos', rate: v.discAmt, gstPercent: v.discGst }];
     }
     if (isCredit && v.noteType === 'goods-return' && retMode === 'against' && !rn) return setMsg({ k: 'err', t: 'Pick the Return Note the material came back on.' });
     setBusy(true);
@@ -237,8 +259,9 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
     const link = isCredit && v.noteType === 'goods-return'
       ? (retMode === 'against' && rn ? { returnId: String(rn.returnId), returnNo: rn.returnNo, orderId: String(rn.orderId || ''), orderNo: rn.orderNo || '' }
         : { returnId: '', returnNo: '', ...(bill?.orderId ? { orderId: String(bill.orderId), orderNo: bill.orderNo || '' } : {}) })
-      : {};
+      : isCredit && bill?.orderId ? { orderId: String(bill.orderId), orderNo: bill.orderNo || '' } : {};
     const payload = { ...link, companyId, date: v.date, [K.party]: v.party.trim(), party: v.party.trim(), billRef: v.billRef, noteType: v.noteType, reason: v.reason, narration: v.narration.trim(), status, items,
+      ...(isCredit ? { reasonText: otherTxt, [K.no]: v.noteNo.trim() } : {}),
       linkedBillId: bill ? bill.billId : (v.billId || ''), subTotal: sub, totalGST: gst, grandTotal: total };
     try {
       if (edit) { await axios.put(`/api/accounts/${K.api}/${edit[K.id]}`, payload, { params: { companyId } }); onSaved(`Updated ${K.title.toLowerCase()} ${edit[K.no]}${status === 'pending' ? ' — sent for approval' : ' as draft'}.`); }
@@ -283,8 +306,10 @@ function NoteForm({ K, companyId, edit, bills, onSaved, onCancel }) {
           </tbody></table></div>
         <div className="sf-card"><div className="sf-ch"><span className="ico"><Svg name="file" size={13} /></span><b>{K.title}</b></div>
           <table className="sf-kv"><tbody>
+            {isCredit && <tr><th>{K.title} No.</th><td><input value={v.noteNo} onChange={set('noteNo')} placeholder="As in Tally — leave blank for the next auto no." /></td></tr>}
             <tr><th>Date <i>*</i></th><td><input type="date" value={v.date} onChange={set('date')} /></td></tr>
             <tr><th>Reason <i>*</i></th><td><select value={v.reason} onChange={set('reason')}><option value="">Choose…</option>{[...new Set([...reasons, ...(v.reason ? [v.reason] : [])])].map(r => <option key={r}>{r}</option>)}</select></td></tr>
+            {isCredit && v.reason === 'Other' && <tr><th>Description <i>*</i></th><td><input value={v.reasonText} onChange={set('reasonText')} placeholder="What this credit note is for — printed on the note" /></td></tr>}
             <tr><th>Narration</th><td><textarea className="ac-ta" value={v.narration} onChange={set('narration')} placeholder="Optional — printed on the note" /></td></tr>
           </tbody></table></div>
       </div>

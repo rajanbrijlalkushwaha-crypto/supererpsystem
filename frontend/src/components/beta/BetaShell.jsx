@@ -226,15 +226,15 @@ const CSS = `
 
 /* top bar — brand teal #03444f, 40px, one-line controls */
 .bx-main { flex:1; min-width:0; display:flex; flex-direction:column; }
-/* beta scrollbars: teal and thick (14px), easy to grab and drag. The standard scrollbar-width / -color would switch off
+/* beta scrollbars: teal, big and square (20px) on every page, like the Jobcode list — easy to grab and drag. The standard scrollbar-width / -color would switch off
    the ::-webkit-scrollbar styles in Chrome, so they are set only where ::-webkit-scrollbar is not known (Firefox). */
 .bx-main * { scrollbar-width:auto; scrollbar-color:auto; }   /* undo App.css (its scrollbar-color hides these in Chrome) */
 @supports not selector(::-webkit-scrollbar) { .bx-main * { scrollbar-width:auto; scrollbar-color:#4E8890 #DCE9EB; } }
-.bx-main *::-webkit-scrollbar { width:14px; height:14px; }
-.bx-main *::-webkit-scrollbar-track { background:#DCE9EB; }
-.bx-main *::-webkit-scrollbar-thumb { background:#4E8890; border-radius:8px; border:3px solid #DCE9EB; min-height:40px; }
+.bx-main *::-webkit-scrollbar { width:20px; height:20px; }
+.bx-main *::-webkit-scrollbar-track { background:#DCE9EB; border-radius:0; }
+.bx-main *::-webkit-scrollbar-thumb { background:#5E8C93; border-radius:0; border:3px solid #DCE9EB; min-height:40px; min-width:40px; }
 .bx-main *::-webkit-scrollbar-thumb:hover { background:#03444f; }
-.bx-main *::-webkit-scrollbar-thumb:active { background:#022a31; border-width:2px; }
+.bx-main *::-webkit-scrollbar-thumb:active { background:#022a31; }
 .bx-main *::-webkit-scrollbar-corner { background:#DCE9EB; }
 .bx-top { height:40px; flex-shrink:0; display:flex; align-items:center; gap:6px; padding:0 8px; position:relative; z-index:20;
   background:#03444f; border-bottom:1px solid #023840; color:#fff; }

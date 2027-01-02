@@ -82,6 +82,7 @@ export const DC_CSS = `
 .sb-t.ds th:last-child { border-right:none; }
 .sb-t.ds td.r { text-align:center; }
 .ds-ad { display:inline-block; margin-right:6px; padding:0 5px; border:1px solid #B9D0D3; border-radius:2px; background:#F0F7F7; color:#03444f; font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; vertical-align:1px; }   /* numbers in the middle of their column */
+.ew-fb { display:block; width:max-content; margin-top:3px; padding:0 6px; border-radius:4px; border:1px solid #C7D7FE; background:#EEF4FF; color:#3538CD; font-size:10px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; }
 .ew-cx { display:block; width:max-content; margin-top:3px; padding:1px 8px; border-radius:4px; border:1px solid #F5C2C0; background:#FEE4E2; color:#B42318; font-size:10.5px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; }
 .ew-cx.ew-exp { border-color:#FEDF89; background:#FFFAEB; color:#B54708; }
 .ew-no-x { color:#B42318; text-decoration:line-through; text-decoration-thickness:1px; }
@@ -255,6 +256,7 @@ export default function BetaDC() {
     printBusyStart(what === 'dc' ? `Preparing — DC ${dcNo}` : what === 'bill' ? `Preparing — Bill ${billNo}` : what === 'ewb' ? `Preparing — E-Way Bill ${ewbNo}` : 'Preparing — DC + Invoice');
     try {
       if (b && String(b.ewayBillNo || '').trim() && (what !== 'bill') && (!String(dc.ewayBillNo || '').trim() || what === 'ewb')) billEwb = ewayOfBill(await billFull(b, co), co);
+      if (b && (dc.dcType === 'against-bill' || dc.dcType === 'with-bill') && !String(dc.vehicleNo || '').trim() && String(b.vehicleNo || '').trim()) dc = { ...dc, vehicleNo: b.vehicleNo };   // a DC against a bill prints the bill's vehicle
       if (what === 'dc') { await printDC({ dc, company: selectedCompany, user, withValue, ewayFrom: billEwb }); return; }
       if (what === 'ewb') { printEwayOnly((await ewayOfDc(dc, co)) || billEwb, dc.customerName); return; }
       const billArgs = { b, order: soMap[String(b.orderId)], company: selectedCompany, user };
@@ -383,7 +385,7 @@ export default function BetaDC() {
               onSaved={(dc, text) => { setReload(x => x + 1); setNote({ text, dc }); if (editing) { setEditing(null); navigate('/beta/delivery-challan?tab=list'); } }} />}
         </div>
       )}
-      {tab === 'list' && <DCList dcs={dcs && [...dcs, ...gaps]} soMap={soMap} companyId={companyId} slot={slot} q={listQ} setQ={setListQ} onPrint={doPrint} onPortal={doPortal} onJson={doJson} onGenerate={doGenerate} onEwb={doEwb} onHelper={() => setHelperBox(true)} busyJob={!!job && !['done', 'failed'].includes(job.status)}
+      {tab === 'list' && <DCList dcs={dcs && [...dcs, ...gaps]} bills={bills} soMap={soMap} companyId={companyId} slot={slot} q={listQ} setQ={setListQ} onPrint={doPrint} onPortal={doPortal} onJson={doJson} onGenerate={doGenerate} onEwb={doEwb} onHelper={() => setHelperBox(true)} busyJob={!!job && !['done', 'failed'].includes(job.status)}
         onEdit={dc => { setNote(null); setEditing(dc); }}
         onDeleted={dc => { dropDcGrns(companyId, dc.dcId).finally(() => setReload(x => x + 1)); setNote({ text: `Deleted DC ${dc.dcNo || dc.dcId} — it stays at the end of the list (struck through) and its quantities are back to "to send".` }); }} setNote={t => setNote(t ? { text: t } : null)} me={user}
         onChanged={text => { setReload(x => x + 1); setNote({ text }); }} />}
@@ -1045,7 +1047,7 @@ function MoreCell({ parts }) {
   );
 }
 
-function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote, me, onChanged }) {
+function DCList({ dcs, bills, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJson, onGenerate, onEwb, onHelper, busyJob, onEdit, onDeleted, setNote, me, onChanged }) {
   const [printMenu, setPrintMenu] = useState(false);
   const [ewMenu, setEwMenu] = useState(false);
   const pdfIn = useRef(null);   // "upload portal e-way bill PDF" picks the file here
@@ -1071,8 +1073,8 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
   const list = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter(d => (!fySel.length || fySel.includes(fyOf(d.dcDate) || d._fy))
-      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${d.invoiceNo || ''} ${d.delivered ? 'delivered' : ''} ${(d.items || []).map(i => i.description).join(' ')} ${(({ name, site, addr }) => `${name} ${site} ${addr}`)(shipTo(d))}`.toLowerCase().includes(x))));
-  }, [all, fySel, q]);
+      && (!w.length || w.every(x => `${d.dcNo} ${d.dcId} ${d.customerName} ${d.orderNo} ${d.clientOrderNo || ''} ${d.ewayBillNo || ''} ${d.vehicleNo || ''} ${(b => (b && d.dcType !== 'before-bill' ? `${b.ewayBillNo || ''} ${b.vehicleNo || ''}` : ''))(billOfDc(d, bills))} ${d.invoiceNo || ''} ${d.delivered ? 'delivered' : ''} ${(d.items || []).map(i => i.description).join(' ')} ${(({ name, site, addr }) => `${name} ${site} ${addr}`)(shipTo(d))}`.toLowerCase().includes(x))));
+  }, [all, fySel, q, bills]);
   const sel = list.find(d => String(d.dcId) === selId && !gone(d)) || null;   // a deleted DC cannot be printed / edited / sent again
   const live = list.filter(d => !gone(d));
   const doDelete = async d => {
@@ -1208,6 +1210,8 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
             : !list.length ? <tbody><tr><td colSpan={14} className="sb-empty">{q ? `No DC matches “${q}”.` : 'No delivery challans yet.'}</td></tr></tbody> : null}
           {dcs !== null && list.map(d => {
             const so = soMap[String(d.linkedSalesOrderId)] || {};
+            const bl = d.dcType === 'against-bill' || d.dcType === 'with-bill' ? billOfDc(d, bills) : null;   // a DC made against / with a bill shows the bill's e-way bill and vehicle when it has none of its own
+            const bEwb = !d.ewayBillNo && String(bl?.ewayBillNo || '').trim(), bVeh = !d.vehicleNo && String(bl?.vehicleNo || '').trim();
             return (
               <tbody key={d.dcId} className={`og${selId === String(d.dcId) && !gone(d) ? ' sel' : ''}${gone(d) ? ' gone' : ''}`} onClick={() => setSelId(gone(d) ? null : String(d.dcId))} onDoubleClick={() => { if (gone(d)) return; setSelId(String(d.dcId)); onEdit(d); }}
                 title={d._gap ? 'Deleted before deleted DCs were kept — its details are not available' : gone(d) ? `Deleted${d.deletedBy ? ` by ${d.deletedBy}` : ''}${d.deletedAt ? ` on ${sdate(d.deletedAt)}` : ''} — kept in the list, sends nothing` : 'Click to select · double-click to edit'} aria-selected={selId === String(d.dcId)}>
@@ -1220,7 +1224,8 @@ function DCList({ dcs, soMap, companyId, slot, q, setQ, onPrint, onPortal, onJso
                   <td><MoreCell parts={(d.items || []).map(li => `${li.description || li.itemName} × ${num(li.qty)}`)} /></td>
                   <td><MoreCell parts={[...(d.addons || []).filter(a => n(a.qty) > 0).map(a => `${a.description} × ${num(a.qty)}`), ...(d.miscItems || []).map(m => `Misc: ${m.itemName} × ${num(m.qty)}`)]} /></td>
                   <td className="r">{num(qtyOf(d))}</td><td className="nw">{d.ewayBillNo ? (d.ewayStatus === 'cancelled' ? <span title="This e-way bill is cancelled on the portal"><span className="ew-no-x">{d.ewayBillNo}</span><span className="ew-cx">✕ Cancelled</span></span>
-                    : d.ewayStatus === 'expired' ? <span title="Not active on the portal — its validity is over (not cancelled)">{d.ewayBillNo}<span className="ew-cx ew-exp">Validity over</span></span> : d.ewayBillNo) : <span className="mut">—</span>}</td><td className="nw">{dash(d.vehicleNo)}</td>
+                    : d.ewayStatus === 'expired' ? <span title="Not active on the portal — its validity is over (not cancelled)">{d.ewayBillNo}<span className="ew-cx ew-exp">Validity over</span></span> : d.ewayBillNo) : bEwb ? <span title={`E-way bill of bill ${bl.billNo || bl.billId}`}>{bEwb}<span className="ew-fb">From bill</span></span> : <span className="mut">—</span>}</td>
+                  <td className="nw">{bVeh ? <span title={`Vehicle of bill ${bl.billNo || bl.billId}`}>{bVeh}<span className="ew-fb">From bill</span></span> : dash(d.vehicleNo)}</td>
                   <td className="c keep">{d._gap ? <span className="px-tag del" title="Deleted before deleted DCs were kept — details not available">Deleted earlier</span> : gone(d) ? <span className="px-tag del" title={`Deleted${d.deletedBy ? ` by ${d.deletedBy}` : ''}${d.deletedAt ? ` on ${sdate(d.deletedAt)}` : ''}`}>Deleted{d.deletedAt ? ` ${sdate(d.deletedAt)}` : ''}</span>
                     : <span className={`dc-tag ${d.dcType === 'before-bill' || !d.dcType ? 'mf' : 'ab'}`}>{TYPE[d.dcType] || 'Material first'}</span>}</td>
                   <td>{d.invoiceNo || d.linkedInvoiceNo ? <span className="bno">{d.invoiceNo || d.linkedInvoiceNo}</span> : gone(d) ? <span className="mut">—</span> : <span className="mut">Bill pending</span>}</td>

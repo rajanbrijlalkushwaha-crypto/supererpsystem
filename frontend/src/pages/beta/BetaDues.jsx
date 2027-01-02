@@ -13,6 +13,7 @@ import { Svg } from '../../components/ui/Icon';
 import { printOrderAdvice, cnCounts, cnOrderOf, jvByOrder } from './BetaDuesPrint';
 import { printDuesReport } from './BetaCertPrint';
 import BetaReceipt from './BetaReceipt';
+import { EndClient, endLabel, viaWords } from './endClient';
 
 const TEAL = '#03444f';
 const F = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -207,7 +208,7 @@ export default function BetaDues() {
   const rows = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inFy.filter(r => (showCleared || r.dues > 0.5)
-      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party} ${r.o.customerPO} ${r.o.quotationRef || ''} ${fdate(r.o.poDate)} ${r.items.map(it => it.name).join(' ')} ${PAY[r.pay][0]}`.toLowerCase().includes(x))));
+      && (!w.length || w.every(x => `${r.o.orderNo} ${r.o.customerName || r.o.party}${viaWords(r.o)} ${r.o.customerPO} ${r.o.quotationRef || ''} ${fdate(r.o.poDate)} ${r.items.map(it => it.name).join(' ')} ${PAY[r.pay][0]}`.toLowerCase().includes(x))));
   }, [inFy, q, showCleared]);
 
   const sum = k => rows.reduce((s, r) => s + r[k], 0);
@@ -226,7 +227,7 @@ export default function BetaDues() {
   /* the printed list: company header, totals, each order with its products — the top bar's "Print list" prints it too */
   const printDues = () => printDuesReport({
     kind: 'client', company: selectedCompany, user, filter: filterText.replace(/\s+\|\s+/g, ' · '),
-    rows: rows.map(r => ({ no: String(r.o.orderNo || r.o.orderId), date: fdate(r.o.orderDate), party: r.o.customerName || r.o.party || '—',
+    rows: rows.map(r => ({ no: String(r.o.orderNo || r.o.orderId), date: fdate(r.o.orderDate), party: endLabel(r.o, r.o.party) || '—',
       ref: r.o.customerPO || (r.o.quotationRef ? `Quote: ${r.o.quotationRef}` : ''), refSub: r.o.customerPO ? (r.o.poDate ? `dt. ${fdate(r.o.poDate)}` : '') : (r.o.quotationRef && r.o.quotationDate ? `dt. ${fdate(r.o.quotationDate)}` : ''),
       items: r.items.map(it => ({ name: it.name, qty: `${num(it.qty)}${it.unit ? ` ${it.unit}` : ''}`, rate: it.rate, taxable: it.taxable })),
       other: r.other, gst: r.gst, value: r.value, paid: r.received, dues: r.dues, status: PAY[r.pay][0] })),
@@ -291,7 +292,7 @@ export default function BetaDues() {
                       <tr key={i}>
                         {i === 0 && <>
                           <td rowSpan={span} className="top no" title={r.o.orderNo}>{r.o.orderNo || r.o.orderId}</td>
-                          <td rowSpan={span} className="top cl">{dash(r.o.customerName || r.o.party)}</td>
+                          <td rowSpan={span} className="top cl"><EndClient so={r.o} fallback={r.o.party} /></td>
                           <td rowSpan={span} className="top nw">{fdate(r.o.poDate)}</td>
                           <td rowSpan={span}>{r.o.customerPO ? r.o.customerPO : r.o.quotationRef ? <span title="No client PO — our quotation ref."><span className="mut">Quote: </span>{r.o.quotationRef}</span> : dash('')}</td>
                         </>}
